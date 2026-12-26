@@ -1,0 +1,64 @@
+"""Downloads incidents from Hugging Face, keeping the answers apart from the snapshots."""
+
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from huggingface_hub import snapshot_download
+
+from firstfault.data.snapshot import SNAPSHOT_FILES
+from firstfault.data.split import DATASET, REVISION, load_split
+
+REPOSITORY = Path(__file__).parents[3]
+FREEZE_TAG = "refs/tags/frozen"
+
+
+class LockedIncidentError(RuntimeError):
+    """A locked incident was requested before the code was frozen."""
+
+
+@dataclass(frozen=True)
+class DataFolder:
+    root: Path = REPOSITORY / "data"
+
+    @property
+    def snapshots(self) -> Path:
+        return self.root / "snapshots"
+
+    @property
+    def answers(self) -> Path:
+        return self.root / "answers"
+
+    def snapshot(self, incident: str) -> Path:
+        return self.snapshots / "sre" / incident
+
+    def answer(self, incident: str) -> Path:
+        return self.answers / "sre" / incident / "ground_truth.yaml"
+
+
+def download_incidents(incidents: Sequence[str], folder: DataFolder) -> None:
+    """Fetch each snapshot before its answer, so an answer on disk means a complete snapshot."""
+    if set(incidents) & set(load_split().locked) and not is_frozen(REPOSITORY):
+        raise LockedIncidentError("Freeze and tag the code before downloading locked incidents")
+    for incident in incidents:
+        _fetch([f"sre/{incident}/{pattern}" for pattern in SNAPSHOT_FILES], folder.snapshots)
+        _fetch([f"sre/{incident}/ground_truth.yaml"], folder.answers)
+
+
+def is_frozen(repository: Path) -> bool:
+    """True once the freeze tag exists, for as long as src/ still matches it."""
+    diff = subprocess.run(
+        ["git", "diff", "--quiet", FREEZE_TAG, "--", "src"], cwd=repository, capture_output=True
+    )
+    return diff.returncode == 0
+
+
+def _fetch(patterns: list[str], folder: Path) -> None:
+    snapshot_download(
+        DATASET,
+        repo_type="dataset",
+        revision=REVISION,
+        allow_patterns=patterns,
+        local_dir=folder,
+    )
