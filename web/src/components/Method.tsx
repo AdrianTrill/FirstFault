@@ -1,5 +1,5 @@
 const FAIRNESS = [
-  ['Same model on both sides', 'Only the tools and the workflow differ.'],
+  ['Same model on both sides', 'Only the tools, the instructions and the workflow differ.'],
   [
     'Locked incidents',
     'The 28 test incidents were not downloaded until the code was frozen and tagged.',

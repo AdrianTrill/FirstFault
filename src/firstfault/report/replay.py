@@ -93,7 +93,9 @@ def build_replay(
     causes = [cause.name for cause in diagnosis.root_causes]
     nodes = _nodes(graph, causes, [s.name for s in suspects], failing_nodes(connection, graph))
     shown = {node.id for node in nodes}
-    entries = collect_entries(connection)
+    # The database returns ties in any order. Sorting them keeps the saved file the same.
+    entries = sorted(collect_entries(connection), key=lambda entry: (entry.start, entry.ref))
+    links = sorted(graph.edges(data=True), key=lambda link: link[:2])
     cited = {ref for suspect in suspects for ref in suspect.citations}
     cited |= {ref for cause in diagnosis.root_causes for ref in cause.citations}
     return Replay(
@@ -107,7 +109,7 @@ def build_replay(
         nodes=nodes,
         edges=[
             Edge(source=source, target=target, why=data["why"])
-            for source, target, data in graph.edges(data=True)
+            for source, target, data in links
             if {source, target} <= shown
         ],
         rows={ref: read_citation(connection, ref) or "" for ref in sorted(cited)},
