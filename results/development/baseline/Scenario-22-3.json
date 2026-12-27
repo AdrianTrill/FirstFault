@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-22",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad Deployment is the independent upstream cause of the incident. Its single replica pod ad-554b849958-l9ft5 began being OOMKilled at 17:53:00 and entered CrashLoopBackOff, so the Deployment dropped to 0 available replicas (Available=False, MinimumReplicasUnavailable at 17:57:12) and the ad Service had only not-ready endpoints. Because the frontend calls AdService/GetAds on every /api/data request, the ad outage made the frontend return HTTP 500 for /api/data, which is exactly what the incident's RequestErrorRate alerts on frontend and frontend-proxy report (activeAt 17:54:55); the ad Service itself reported NoRequestsDetected (17:56:32) and Kubernetes reported KubePodCrashLooping for pod ad-554b849958-l9ft5 (17:57:00) and CrashLoopBackOffPodsDetected in otel-demo (17:57:08). The OOM kills start exactly when the chaos-mesh Schedule otel-demo-ad-memory-stress resumed injecting memory stress into this pod at 17:53:00 and repeat every minute, while the container's 450Mi limit left only ~95Mi of headroom over its ~354Mi steady-state working set. The other firing alerts (CPUThrottlingHigh on frontend, KubeControllerManagerDown, KubeSchedulerDown, PrometheusNotConnectedToAlertmanagers, KubeClientCertificateExpiration, Watchdog/InfoInhibitor) were already active before 17:53 and are pre-existing baseline/environment noise, not tied to the incident onset.\",\n      \"evidence\": \"Chaos: Schedule otel-demo-ad-memory-stress spawned StressChaos jw6mq at 17:53:00 and 'Successfully apply chaos for otel-demo/ad-554b849958-l9ft5/ad' at 17:53:00.177, repeated every minute through 18:01 (7n9mk, 8b272, sh425, w8tqb, w4ct8, w98sl, 9ncrx). Pod: last ad log 17:53:00.133; container OOMKilled (exitCode 137, reason OOMKilled), restartCount 4 at 17:57:24 snapshot with new container IDs at 17:53:03, 17:54:23, 17:55:39, 17:57:00, 17:58:40, 18:02:44; working set was steady at ~354MiB until 17:52:57 and each new container climbed rapidly (e.g. 2.5MiB->46.8MiB in 18s) against the 450Mi limit; 23 'Back-off restarting failed container ad in pod ad-554b849958-l9ft5' Warning events from 17:54:09 to 18:01:48. Workload: Deployment ad status Available=False reason MinimumReplicasUnavailable at 17:57:12; Endpoints ad shows 0 ready addresses / only notReadyAddresses at 17:57:24; Service ad has 1 replica. Alerts: KubePodCrashLooping pod=ad-554b849958-l9ft5 activeAt 17:57:00, CrashLoopBackOffPodsDetected (otel-demo) activeAt 17:57:08, NoRequestsDetected service_name=ad activeAt 17:56:32, RequestErrorRate frontend and frontend-proxy activeAt 17:54:55. Impact correlation: frontend grpc.oteldemo.AdService/GetAds error counter stayed flat at 367 through 17:53:32 then rose to 977 by 18:04:32; all 529 frontend-proxy HTTP 500 responses (17:53:02-18:02:10) were on /api/data; no other service error counter increased and no other otel-demo Service lost ready endpoints; all Nodes Ready with MemoryPressure/DiskPressure False.\"\n    }\n  ]\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 69,
+  "seconds": 368.5,
+  "input_tokens": 5039263,
+  "output_tokens": 37801,
+  "public_cost_usd": 0.0673,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": "ad-pod-1",
+        "reasoning": "The generated Deployment/ad in namespace otel-demo confidently matches GT entity ad-pod-1, whose Pod filter 'ad-.*' covers ad workloads in otel-demo. The Deployment/Pod workload-kind equivalence applies, and the explicit alias group links ad-pod-1 with ad-service-1."
+      }
+    ]
+  },
+  "draft_scores": {}
+}
