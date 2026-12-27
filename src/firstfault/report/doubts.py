@@ -16,7 +16,7 @@ from firstfault.scoring.second_opinion import agrees
 
 def worst_case(runs: Sequence[RunRecord], data: DataFolder, with_rule: Set[str]) -> str:
     """Compare the agents again, with every unconfirmed match counted as wrong."""
-    strict = [_strictly(run, load_ground_truth(data.answer(run.incident))) for run in runs]
+    strict = only_confirmed(runs, data)
     ours, theirs = incident_scores(strict, FIRSTFAULT), incident_scores(strict, BASELINE)
     if ours.keys() != theirs.keys():
         return ""
@@ -28,6 +28,10 @@ def worst_case(runs: Sequence[RunRecord], data: DataFolder, with_rule: Set[str])
         f"Worst case, with unconfirmed matches counted as wrong: {paired_difference(ours, theirs)} "
         f"overall, {elsewhere} where the rule about edits doesn't apply.\n"
     )
+
+
+def only_confirmed(runs: Sequence[RunRecord], data: DataFolder) -> list[RunRecord]:
+    return [_strictly(run, load_ground_truth(data.answer(run.incident))) for run in runs]
 
 
 def _strictly(run: RunRecord, truth: GroundTruth) -> RunRecord:

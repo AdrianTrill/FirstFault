@@ -105,8 +105,11 @@ def test_site_takes_results_from_the_final_test_and_steps_from_development() -> 
     ours = run("A", 1, 0.9, "firstfault", suspects=0.2, tests=0.6)
     development = [run("A", 1, 0.5), ours, run("A", 1, 0.7, "with-steps")]
 
-    site = site_results(final, development, with_rule=set())
+    strict = [run("X", 1, 0.0), run("X", 1, 0.5, "firstfault")]
+
+    site = site_results(final, development, set(), strict, agreement=(1, 2))
 
     assert (site.baseline.mean, site.firstfault.mean, site.difference.mean) == (0.0, 1.0, 1.0)
+    assert site.worst_case.mean == site.worst_case_others.mean == 0.5
     assert [(i.incident, i.baseline, i.firstfault) for i in site.incidents] == [("X", 0.0, 1.0)]
     assert [step.score for step in site.steps] == [0.5, 0.2, 0.6, 0.9, 0.7]

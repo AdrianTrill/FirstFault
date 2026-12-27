@@ -1,6 +1,6 @@
 # FirstFault
 
-An AI agent that finds the root cause of Kubernetes incidents, measured on the public [ITBench-AA](https://artificialanalysis.ai/evaluations/itbench-aa) benchmark.
+An AI agent that finds the root cause of Kubernetes incidents, measured on the public [ITBench-AA](https://artificialanalysis.ai/evaluations/itbench-aa) benchmark. [Watch one investigation, step by step](https://adriantrill.github.io/FirstFault/).
 
 ## Result
 
@@ -113,11 +113,13 @@ uv run firstfault report
 uv run pytest               # needs Docker running, but no API
 ```
 
+The website is in [web](web). Run it with `npm ci` and `npm run dev`.
+
 To repeat the final test, run `git checkout frozen`. Then add `--locked` to `download` and `--final` to the other commands.
 
 ## Data
 
-The incidents, the agent prompt and the grading prompt come from [ITBench-AA](https://huggingface.co/datasets/ArtificialAnalysis/ITBench-AA) by Artificial Analysis, based on IBM's [ITBench](https://github.com/itbench-hub/ITBench). The dataset is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [results](results) quote short excerpts from it.
+The incidents, the agent prompt and the grading prompt come from [ITBench-AA](https://huggingface.co/datasets/ArtificialAnalysis/ITBench-AA) by Artificial Analysis, based on IBM's [ITBench](https://github.com/itbench-hub/ITBench). The dataset is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [results](results) and the [website](https://adriantrill.github.io/FirstFault/) quote short excerpts from it.
 
 ## License
 
