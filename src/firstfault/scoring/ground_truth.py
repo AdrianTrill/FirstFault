@@ -9,6 +9,10 @@ from pydantic import BaseModel, model_validator
 
 class Entity(BaseModel, frozen=True):
     id: str
+    kind: str = ""
+    namespace: str | None = None
+    name: str | None = None
+    filter: tuple[str, ...] = ()
     root_cause: bool = False
 
 

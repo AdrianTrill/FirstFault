@@ -1,0 +1,41 @@
+"""Checks the matcher against the ground truth's own name patterns.
+
+The official matcher is GPT-5.5. Ours is the free DeepSeek model, so its work is double-checked.
+"""
+
+import re
+
+from firstfault.scoring.ground_truth import Entity, GroundTruth
+from firstfault.scoring.matcher import Match
+
+POD_SUFFIX = "-5d4f8c7b9f-x2x4z"
+# The grading prompt treats these two kinds as the same workload.
+WORKLOADS = {"Deployment", "Pod"}
+
+
+def agrees(match: Match, truth: GroundTruth) -> bool:
+    """True if the patterns lead to the same scoring group as the matcher, or both find none."""
+    by_pattern = {
+        entity.id for entity in truth.groups if _fits(match.submitted_entity_name, entity)
+    }
+    if match.normalized_gt_entity_id is None:
+        return not by_pattern
+    return any(
+        match.normalized_gt_entity_id in group.members and group.members & by_pattern
+        for group in truth.scoring_groups()
+    )
+
+
+def _fits(submitted: str, entity: Entity) -> bool:
+    namespace, _, rest = submitted.partition("/")
+    kind, _, name = rest.partition("/")
+    # The grading prompt also lets a chaos schedule stand for the experiment it spawned.
+    is_schedule = (namespace, kind) == ("chaos-mesh", "Schedule")
+    if kind != entity.kind and not is_schedule and not {kind, entity.kind} <= WORKLOADS:
+        return False
+    if entity.namespace not in (None, namespace):
+        return False
+    names = {name, name + POD_SUFFIX, re.sub(r"-[a-z0-9]{6,10}-[a-z0-9]{5}$", "", name)}
+    return entity.name in names or any(
+        re.fullmatch(pattern, candidate) for pattern in entity.filter for candidate in names
+    )

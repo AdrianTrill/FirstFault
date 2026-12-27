@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
-from stirrup.core.models import LLMClient, TextBlock, UserMessage
+from stirrup.core.models import LLMClient, UserMessage, joined_text
 
 from firstfault.scoring.ground_truth import GroundTruth
 
@@ -45,8 +45,7 @@ async def match_entities(answer: Answer, truth: GroundTruth, matcher: LLMClient)
     known_ids = {None, *(member for group in truth.scoring_groups() for member in group.members)}
     for _ in range(ATTEMPTS):
         message = await matcher.generate([UserMessage(content=prompt)], tools={})
-        text = "".join(block.text for block in message.blocks if isinstance(block, TextBlock))
-        matches = _parse_reply(text)
+        matches = _parse_reply(joined_text(message.blocks) or "")
         if [match.submitted_entity_name for match in matches] == names and known_ids.issuperset(
             match.normalized_gt_entity_id for match in matches
         ):

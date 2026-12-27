@@ -1,11 +1,30 @@
 """The firstfault command line."""
 
+import asyncio
 from typing import Annotated
 
 import typer
 
-from firstfault.data.download import DataFolder, LockedIncidentError, download_incidents
+from firstfault.baseline.agent import investigate as investigate_baseline
+from firstfault.data.download import (
+    DataFolder,
+    LockedIncidentError,
+    download_incidents,
+    is_frozen,
+)
 from firstfault.data.split import load_split
+from firstfault.harness import Harness, Investigate
+from firstfault.model import ModelClient
+from firstfault.report.summary import to_markdown
+from firstfault.runs import RESULTS, TRANSCRIPTS
+from firstfault.scoring.batch import matcher_agreement, score_runs
+from firstfault.settings import REPOSITORY, ModelSettings
+
+Only = Annotated[list[str] | None, typer.Option(help="Run just this incident. Repeatable.")]
+Parallel = Annotated[int, typer.Option(help="How many runs to play at once.")]
+Final = Annotated[
+    bool, typer.Option("--final", help="Use the 28 locked incidents. Refused until the freeze.")
+]
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -28,3 +47,52 @@ def download(
         download_incidents(split.locked if locked else split.development, DataFolder())
     except LockedIncidentError as error:
         raise typer.BadParameter(str(error), param_hint="--locked") from error
+
+
+@app.command()
+def baseline(only: Only = None, parallel: Parallel = 3, final: Final = False) -> None:
+    """Play the benchmark's standard agent, three times per incident."""
+    _play("baseline", investigate_baseline, only, parallel, final)
+
+
+@app.command()
+def score(final: Final = False) -> None:
+    """Score the runs that have no score yet."""
+    matcher = ModelClient(ModelSettings(), effort="high")
+    asyncio.run(score_runs(RESULTS["final" if final else "development"], DataFolder(), matcher))
+
+
+@app.command()
+def report(final: Final = False) -> None:
+    """Show the scores, cost and time of every agent, and save them next to the runs."""
+    results = RESULTS["final" if final else "development"]
+    runs = results.load()
+    agreed, names = matcher_agreement(runs, DataFolder())
+    text = (
+        f"{to_markdown(runs)}\n"
+        f"Matcher check: {agreed} of {names} names agree with the ground truth's patterns.\n"
+    )
+    (results.root / "summary.md").write_text(text)
+    typer.echo(text)
+
+
+def _play(
+    agent: str, investigate: Investigate, only: list[str] | None, parallel: int, final: bool
+) -> None:
+    if final and not is_frozen(REPOSITORY):
+        raise typer.BadParameter("Freeze and tag the code first", param_hint="--final")
+    split = load_split()
+    results = RESULTS["final" if final else "development"]
+    settings = ModelSettings()
+    harness = Harness(
+        data=DataFolder(),
+        results=results,
+        transcripts=TRANSCRIPTS / results.root.name,
+        make_client=lambda: ModelClient(settings, effort="max"),
+        parallel=parallel,
+    )
+    incidents = only or (split.locked if final else split.development)
+    failed = asyncio.run(harness.run_missing(agent, investigate, incidents))
+    if failed:
+        typer.echo(f"{failed} runs failed because of the setup. Fix it and run this again.")
+        raise typer.Exit(1)

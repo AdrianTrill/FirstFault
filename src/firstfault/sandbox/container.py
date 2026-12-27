@@ -17,7 +17,8 @@ from firstfault.data.snapshot import copy_snapshot
 
 DOCKERFILE = Path(__file__).parent / "image" / "Dockerfile"
 HOME = "/home/user"
-MEMORY_LIMIT = "6g"
+# Three runs at once have to fit in the 8 GB that Docker gets.
+MEMORY_LIMIT = "2500m"
 
 
 class SandboxError(RuntimeError):

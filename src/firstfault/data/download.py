@@ -9,13 +9,21 @@ from huggingface_hub import snapshot_download
 
 from firstfault.data.snapshot import SNAPSHOT_FILES
 from firstfault.data.split import DATASET, REVISION, load_split
+from firstfault.settings import REPOSITORY
 
-REPOSITORY = Path(__file__).parents[3]
 FREEZE_TAG = "refs/tags/frozen"
 
 
 class LockedIncidentError(RuntimeError):
     """A locked incident was requested before the code was frozen."""
+
+
+@dataclass(frozen=True)
+class Incident:
+    """What an agent may use: the allowed files, and a folder for databases built from them."""
+
+    snapshot: Path
+    databases: Path
 
 
 @dataclass(frozen=True)
@@ -32,6 +40,9 @@ class DataFolder:
 
     def snapshot(self, incident: str) -> Path:
         return self.snapshots / "sre" / incident
+
+    def incident(self, name: str) -> Incident:
+        return Incident(self.snapshot(name), self.root / "databases")
 
     def answer(self, incident: str) -> Path:
         return self.answers / "sre" / incident / "ground_truth.yaml"

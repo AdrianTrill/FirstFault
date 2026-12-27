@@ -2,12 +2,11 @@
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from stirrup.core.models import AssistantMessage, ChatMessage, TextBlock, Tool
 
+from fakes import FakeModel
 from firstfault.scoring.ground_truth import GroundTruth, load_ground_truth
 from firstfault.scoring.matcher import Match, MatcherError
 from firstfault.scoring.score import score_answer, score_matches
@@ -112,23 +111,6 @@ def test_ground_truth_without_a_root_cause_is_rejected(tmp_path: Path) -> None:
         load("groups: [{id: a}]", tmp_path)
 
 
-class FakeMatcher:
-    """Replays prepared replies and records the prompts it was given."""
-
-    model_slug = "fake"
-    context_window_tokens = 1
-
-    def __init__(self, *replies: str) -> None:
-        self.replies = list(replies)
-        self.prompts: list[str] = []
-
-    async def generate(
-        self, messages: list[ChatMessage], tools: dict[str, Tool[Any, Any]]
-    ) -> AssistantMessage:
-        self.prompts.append(str(messages[0].content))
-        return AssistantMessage(blocks=[TextBlock(text=self.replies.pop(0))])
-
-
 CONFIG = "shop/ConfigMap/payment-config"
 CACHE = "shop/Deployment/cache"
 ANSWER = json.dumps(
@@ -151,17 +133,18 @@ GOOD_REPLY = reply((CONFIG, "config-1"), (CACHE, "cache-pod-1"))
 async def test_no_usable_answer_scores_0_without_asking_the_matcher(
     text: str | None, truth: GroundTruth
 ) -> None:
-    matcher = FakeMatcher()
+    matcher = FakeModel()
 
     assert (await score_answer(text, truth, matcher)).value == 0
-    assert matcher.prompts == []
+    assert matcher.calls == []
 
 
 async def test_matcher_sees_the_official_prompt_with_both_documents(truth: GroundTruth) -> None:
-    matcher = FakeMatcher(f"```json\n{GOOD_REPLY}\n```")
+    matcher = FakeModel(f"```json\n{GOOD_REPLY}\n```")
 
     assert (await score_answer(ANSWER, truth, matcher)).value == 1
-    [prompt] = matcher.prompts
+    [([message], _)] = matcher.calls
+    prompt = str(message.content)
     assert prompt.startswith("You are an expert AI evaluator")
     assert '"id": "web-service-1"' in prompt
     assert f'"name": "{CONFIG}"' in prompt
@@ -181,6 +164,6 @@ async def test_matcher_sees_the_official_prompt_with_both_documents(truth: Groun
 async def test_bad_matcher_replies_are_retried_and_never_scored(
     bad_reply: str, truth: GroundTruth
 ) -> None:
-    assert (await score_answer(ANSWER, truth, FakeMatcher(bad_reply, GOOD_REPLY))).value == 1
+    assert (await score_answer(ANSWER, truth, FakeModel(bad_reply, GOOD_REPLY))).value == 1
     with pytest.raises(MatcherError):
-        await score_answer(ANSWER, truth, FakeMatcher(bad_reply, bad_reply, bad_reply))
+        await score_answer(ANSWER, truth, FakeModel(bad_reply, bad_reply, bad_reply))
