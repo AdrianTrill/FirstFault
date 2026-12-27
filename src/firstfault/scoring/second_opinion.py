@@ -15,9 +15,10 @@ WORKLOADS = {"Deployment", "Pod"}
 
 def agrees(match: Match, truth: GroundTruth) -> bool:
     """True if the patterns lead to the same scoring group as the matcher, or both find none."""
-    by_pattern = {
-        entity.id for entity in truth.groups if _fits(match.submitted_entity_name, entity)
-    }
+    fitting = [entity for entity in truth.groups if _fits(match.submitted_entity_name, entity)]
+    # A deployment can stand for its pods, but not if the ground truth lists the deployment itself.
+    exact = [e for e in fitting if f"/{e.kind}/" in match.submitted_entity_name]
+    by_pattern = {entity.id for entity in exact or fitting}
     if match.normalized_gt_entity_id is None:
         return not by_pattern
     return any(
@@ -33,7 +34,7 @@ def _fits(submitted: str, entity: Entity) -> bool:
     is_schedule = (namespace, kind) == ("chaos-mesh", "Schedule")
     if kind != entity.kind and not is_schedule and not {kind, entity.kind} <= WORKLOADS:
         return False
-    if entity.namespace not in (None, namespace):
+    if entity.kind != "Namespace" and entity.namespace not in (None, namespace):
         return False
     names = {name, name + POD_SUFFIX, re.sub(r"-[a-z0-9]{6,10}-[a-z0-9]{5}$", "", name)}
     return entity.name in names or any(

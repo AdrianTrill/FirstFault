@@ -11,7 +11,7 @@ from firstfault.scoring.ground_truth import load_ground_truth
 from firstfault.scoring.score import score_answer
 from firstfault.scoring.second_opinion import agrees
 
-PARALLEL = 8
+PARALLEL = 3
 
 
 async def score_runs(results: RunStore, data: DataFolder, matcher: LLMClient) -> None:

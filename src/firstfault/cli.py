@@ -5,6 +5,7 @@ from typing import Annotated
 
 import typer
 
+from firstfault.agent.investigation import Design, investigator
 from firstfault.baseline.agent import investigate as investigate_baseline
 from firstfault.data.download import (
     DataFolder,
@@ -15,6 +16,8 @@ from firstfault.data.download import (
 from firstfault.data.split import load_split
 from firstfault.harness import Harness, Investigate
 from firstfault.model import ModelClient
+from firstfault.report.edits import incidents_with_rule
+from firstfault.report.export import write_site_data
 from firstfault.report.summary import to_markdown
 from firstfault.runs import RESULTS, TRANSCRIPTS
 from firstfault.scoring.batch import matcher_agreement, score_runs
@@ -56,6 +59,19 @@ def baseline(only: Only = None, parallel: Parallel = 3, final: Final = False) ->
 
 
 @app.command()
+def run(
+    only: Only = None,
+    parallel: Parallel = 4,
+    design: Annotated[
+        Design, typer.Option(help="An earlier version, to measure what each part adds.")
+    ] = Design.FULL,
+    final: Final = False,
+) -> None:
+    """Play FirstFault, three times per incident."""
+    _play(design.value, investigator(design), only, parallel, final)
+
+
+@app.command()
 def score(final: Final = False) -> None:
     """Score the runs that have no score yet."""
     matcher = ModelClient(ModelSettings(), effort="high")
@@ -63,17 +79,26 @@ def score(final: Final = False) -> None:
 
 
 @app.command()
-def report(final: Final = False) -> None:
+def report(
+    final: Final = False,
+    site: Annotated[
+        str | None,
+        typer.Option(help="Also write the website's data, replaying a run such as Scenario-21-1."),
+    ] = None,
+) -> None:
     """Show the scores, cost and time of every agent, and save them next to the runs."""
     results = RESULTS["final" if final else "development"]
     runs = results.load()
     agreed, names = matcher_agreement(runs, DataFolder())
+    with_rule = incidents_with_rule({run.incident for run in runs}, DataFolder())
     text = (
-        f"{to_markdown(runs)}\n"
+        f"{to_markdown(runs, with_rule)}\n"
         f"Matcher check: {agreed} of {names} names agree with the ground truth's patterns.\n"
     )
     (results.root / "summary.md").write_text(text)
     typer.echo(text)
+    if site:
+        write_site_data(site, results.root.name)
 
 
 def _play(

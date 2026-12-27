@@ -1,9 +1,15 @@
-from firstfault.report.summary import incident_scores, summarise, to_markdown
+import pytest
+
+from firstfault.report.site import site_results
+from firstfault.report.statistics import confidence_interval, paired_difference
+from firstfault.report.summary import group_results, incident_scores, summarise, to_markdown
 from firstfault.runs import Outcome, RunRecord
 from firstfault.scoring.score import Score
 
 
-def run(incident: str, repeat: int, score: float | None, agent: str = "baseline") -> RunRecord:
+def run(
+    incident: str, repeat: int, score: float | None, agent: str = "baseline", **drafts: float
+) -> RunRecord:
     return RunRecord(
         agent=agent,
         incident=incident,
@@ -16,6 +22,7 @@ def run(incident: str, repeat: int, score: float | None, agent: str = "baseline"
         output_tokens=0,
         public_cost_usd=0.1,
         score=None if score is None else Score(value=score),
+        draft_scores={step: Score(value=value) for step, value in drafts.items()},
     )
 
 
@@ -32,9 +39,74 @@ def test_unscored_runs_stay_out_of_the_averages() -> None:
     assert (summary.runs, summary.score, summary.turns, summary.minutes) == (1, 1.0, 10, 1)
 
 
-def test_markdown_puts_the_agents_side_by_side() -> None:
-    text = to_markdown([run("A", 1, 0.5), run("A", 1, 1.0, agent="other"), run("B", 1, 0.0)])
+def test_a_run_that_stopped_before_a_step_scores_0_for_it() -> None:
+    runs = [run("A", 1, 1.0, "firstfault", suspects=0.5), run("A", 2, 0.0, "firstfault")]
 
-    assert "| Incident | baseline | other |" in text
-    assert "| A | 50% | 100% |" in text
-    assert "| B | 0% |  |" in text
+    assert incident_scores(runs, "firstfault", "suspects") == {"A": 0.25}
+
+
+def test_report_shows_agents_steps_and_incidents() -> None:
+    text = to_markdown(
+        [
+            *(run(name, 1, 0.5) for name in "AB"),
+            *(run(name, 1, 0.75, "with-steps") for name in "AB"),
+            *(run(name, 1, 1.0, "firstfault", suspects=0.25, tests=0.8) for name in "AB"),
+        ],
+        with_rule={"A"},
+    )
+
+    assert "| baseline | 50.0% (50.0% to 50.0%) |" in text
+    assert "paired by incident: 50.0% (50.0% to 50.0%)" in text
+    assert "| + suspects listed, all named | 25.0% |" in text
+    assert "| + symptoms dropped = FirstFault | 100.0% |" in text
+    assert "| FirstFault without the rule about edits | 75.0% |" in text
+    assert "| A | 50% | 100% | 75% |" in text
+    assert "in one conversation" not in text
+
+
+def test_incidents_with_the_rule_about_edits_are_shown_apart() -> None:
+    runs = [
+        *(run(name, 1, score) for name, score in (("A", 0.0), ("B", 0.5), ("C", 0.5))),
+        *(run(name, 1, 1.0, "firstfault") for name in "ABC"),
+    ]
+
+    applies, others = group_results(runs, {"A", "not played"})
+
+    assert (applies.incidents, applies.baseline, applies.difference.mean) == (1, 0.0, 1.0)
+    assert (others.incidents, others.baseline, others.difference.mean) == (2, 0.5, 0.5)
+
+
+def test_interval_covers_the_spread_between_incidents() -> None:
+    interval = confidence_interval({str(i): float(i % 2) for i in range(28)})
+
+    # For 28 coin flips the exact interval is about 0.5 +- 1.96 * 0.5 / sqrt(28).
+    assert interval.mean == 0.5
+    assert interval.low == pytest.approx(0.5 - 0.185, abs=0.04)
+    assert interval.high == pytest.approx(0.5 + 0.185, abs=0.04)
+
+
+def test_pairing_removes_the_difference_between_easy_and_hard_incidents() -> None:
+    theirs = {str(i): i / 28 for i in range(28)}
+    ours = {name: value + 0.1 for name, value in theirs.items()}
+
+    interval = paired_difference(ours, theirs)
+
+    assert interval.low == pytest.approx(0.1)
+    assert interval.high == pytest.approx(0.1)
+
+
+def test_agents_must_be_compared_on_the_same_incidents() -> None:
+    with pytest.raises(ValueError, match="same incidents"):
+        paired_difference({"A": 1.0}, {"B": 1.0})
+
+
+def test_site_takes_results_from_the_final_test_and_steps_from_development() -> None:
+    final = [run("X", 1, 0.0), run("X", 1, 1.0, "firstfault", suspects=0.1)]
+    ours = run("A", 1, 0.9, "firstfault", suspects=0.2, tests=0.6)
+    development = [run("A", 1, 0.5), ours, run("A", 1, 0.7, "with-steps")]
+
+    site = site_results(final, development, with_rule=set())
+
+    assert (site.baseline.mean, site.firstfault.mean, site.difference.mean) == (0.0, 1.0, 1.0)
+    assert [(i.incident, i.baseline, i.firstfault) for i in site.incidents] == [("X", 0.0, 1.0)]
+    assert [step.score for step in site.steps] == [0.5, 0.2, 0.6, 0.9, 0.7]

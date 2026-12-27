@@ -11,6 +11,8 @@ TRUTH = GroundTruth(
         Entity(id="cache-service-1", kind="Service", namespace="shop", filter=(r"cache\b",)),
         Entity(id="web-service-1", kind="Service", namespace="shop", filter=(r"web\b",)),
         Entity(id="slow-web", kind="NetworkChaos", namespace="chaos-mesh", filter=("slow-web",)),
+        Entity(id="api-deployment", kind="Deployment", namespace="shop", filter=("api.*",)),
+        Entity(id="api-pod-1", kind="Pod", namespace="shop", filter=("api.*",)),
         Entity(id="budget-1", kind="Namespace", namespace="shop", name="shop", root_cause=True),
     ),
     aliases=(frozenset({"cache-pod-1", "cache-service-1"}),),
@@ -28,6 +30,10 @@ TRUTH = GroundTruth(
         ("shop/Deployment/cache", "cache-service-1", True),
         ("shop/Pod/cache-6b8f7d9c4d-k2v9p", "cache-pod-1", True),
         ("shop/Namespace/shop", "budget-1", True),
+        ("cluster/Namespace/shop", "budget-1", True),
+        # The deployment is listed itself here, so its pod is the wrong match.
+        ("shop/Deployment/api", "api-deployment", True),
+        ("shop/Deployment/api", "api-pod-1", False),
         ("chaos-mesh/Schedule/slow-web", "slow-web", True),
         ("shop/Schedule/slow-web", None, True),
         # web\\b also matches the start of web-admin, which is a different service.

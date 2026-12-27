@@ -1,8 +1,15 @@
-"""A made-up incident. Tests never use benchmark data."""
+"""Made-up incidents. Tests never use benchmark data."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
+import duckdb
 import pytest
+
+from firstfault.data.download import Incident
+from firstfault.data.load import load_incident
+from firstfault.sandbox.database import open_locked
+from shop import write_shop
 
 SECRET = "planted-answer"
 EVIDENCE = "planted-evidence"
@@ -38,3 +45,16 @@ def incident(tmp_path_factory: pytest.TempPathFactory) -> Path:
         path.parent.mkdir(exist_ok=True)
         path.write_text(text)
     return folder
+
+
+@pytest.fixture(scope="session")
+def shop(tmp_path_factory: pytest.TempPathFactory) -> Incident:
+    """The made-up shop outage, for tests that need an incident with a story."""
+    folder = tmp_path_factory.mktemp("shop")
+    return Incident(snapshot=write_shop(folder, "nested"), databases=folder / "databases")
+
+
+@pytest.fixture
+def shop_db(shop: Incident) -> Iterator[duckdb.DuckDBPyConnection]:
+    with open_locked(load_incident(shop.snapshot, shop.databases)) as connection:
+        yield connection

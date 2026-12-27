@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from fakes import FakeModel
 from firstfault.scoring.ground_truth import GroundTruth, load_ground_truth
-from firstfault.scoring.matcher import Match, MatcherError
+from firstfault.scoring.matcher import ATTEMPTS, VOTES, Match, MatcherError
 from firstfault.scoring.score import score_answer, score_matches
 
 pytestmark = pytest.mark.anyio
@@ -140,10 +140,11 @@ async def test_no_usable_answer_scores_0_without_asking_the_matcher(
 
 
 async def test_matcher_sees_the_official_prompt_with_both_documents(truth: GroundTruth) -> None:
-    matcher = FakeModel(f"```json\n{GOOD_REPLY}\n```")
+    matcher = FakeModel(*[f"```json\n{GOOD_REPLY}\n```"] * VOTES)
 
     assert (await score_answer(ANSWER, truth, matcher)).value == 1
-    [([message], _)] = matcher.calls
+    ([message], _) = matcher.calls[0]
+    assert len(matcher.calls) == VOTES
     prompt = str(message.content)
     assert prompt.startswith("You are an expert AI evaluator")
     assert '"id": "web-service-1"' in prompt
@@ -164,6 +165,25 @@ async def test_matcher_sees_the_official_prompt_with_both_documents(truth: Groun
 async def test_bad_matcher_replies_are_retried_and_never_scored(
     bad_reply: str, truth: GroundTruth
 ) -> None:
-    assert (await score_answer(ANSWER, truth, FakeModel(bad_reply, GOOD_REPLY))).value == 1
+    recovers = FakeModel(bad_reply, *[GOOD_REPLY] * VOTES)
+    assert (await score_answer(ANSWER, truth, recovers)).value == 1
     with pytest.raises(MatcherError):
-        await score_answer(ANSWER, truth, FakeModel(bad_reply, bad_reply, bad_reply))
+        await score_answer(ANSWER, truth, FakeModel(*[bad_reply] * ATTEMPTS * VOTES))
+
+
+@pytest.mark.parametrize(
+    ("votes", "expected"),
+    [
+        pytest.param(["web-pod-1", "cache-pod-1", "cache-pod-1"], 1, id="one slip is outvoted"),
+        pytest.param(["web-pod-1", "web-pod-1", "cache-pod-1"], 0, id="the majority counts"),
+        pytest.param(
+            [None, "cache-pod-1", "cache-deployment-1"], 1, id="aliases vote for the same group"
+        ),
+    ],
+)
+async def test_each_name_is_matched_by_majority(
+    votes: list[str | None], expected: float, truth: GroundTruth
+) -> None:
+    matcher = FakeModel(*(reply((CONFIG, "config-1"), (CACHE, vote)) for vote in votes))
+
+    assert (await score_answer(ANSWER, truth, matcher)).value == expected

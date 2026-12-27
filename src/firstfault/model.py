@@ -15,6 +15,8 @@ from firstfault.settings import ModelSettings
 CONTEXT_WINDOW = 262_144
 MAX_OUTPUT_TOKENS = 64_000
 RETRIES = 30
+# Longer than any full-length reply takes. Without it, a lost connection would hang a run forever.
+TIMEOUT_SECONDS = 900
 
 
 class Conversations(LLMClient, Protocol):
@@ -32,6 +34,7 @@ class ModelClient(ChatCompletionsClient):
             base_url=settings.base_url,
             api_key=settings.api_key.get_secret_value(),
             reasoning_effort=effort,
+            timeout=TIMEOUT_SECONDS,
             max_retries=RETRIES,
             # DeepSeek's recommended values, which the rules page puts before its own default.
             kwargs={"temperature": 1.0, "top_p": 1.0},

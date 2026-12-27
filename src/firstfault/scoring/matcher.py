@@ -1,9 +1,14 @@
 """Maps the entities an agent named onto the ground truth, using the official grading prompt.
 
+Each answer is matched three times and the majority counts, because about one match in 170 was a
+slip: the same name, matched differently than in every other run.
+
 The model only matches names. It never sees which agent wrote the answer and never scores it.
 """
 
 import json
+from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
@@ -12,6 +17,7 @@ from stirrup.core.models import LLMClient, UserMessage, joined_text
 from firstfault.scoring.ground_truth import GroundTruth
 
 PROMPT = Path(__file__).with_name("grading_prompt.txt").read_text()
+VOTES = 3
 ATTEMPTS = 3
 
 
@@ -40,6 +46,20 @@ class MatcherReply(BaseModel):
 
 
 async def match_entities(answer: Answer, truth: GroundTruth, matcher: LLMClient) -> list[Match]:
+    # One after another: our server hung when it got the same request several times at once.
+    replies = [await _ask(answer, truth, matcher) for _ in range(VOTES)]
+    return [_majority(votes, truth) for votes in zip(*replies, strict=True)]
+
+
+def _majority(votes: Sequence[Match], truth: GroundTruth) -> Match:
+    """Count votes per scoring group, because aliases are the same answer."""
+    groups = {id_: group.members for group in truth.scoring_groups() for id_ in group.members}
+    chosen = [groups.get(vote.normalized_gt_entity_id or "") for vote in votes]
+    winner, _ = Counter(chosen).most_common(1)[0]
+    return votes[chosen.index(winner)]
+
+
+async def _ask(answer: Answer, truth: GroundTruth, matcher: LLMClient) -> list[Match]:
     prompt = _build_prompt(answer, truth)
     names = [factor.name for factor in answer.contributing_factors]
     known_ids = {None, *(member for group in truth.scoring_groups() for member in group.members)}
