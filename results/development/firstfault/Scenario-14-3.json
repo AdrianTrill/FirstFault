@@ -1,0 +1,61 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-14",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"At 17:49:47 flagd-config was rewritten (adFailure off\\u2192on, paymentFailure off\\u2192100%) as a single external intervention together with the same-minute restart of the ad and payment Deployments; the mounted snapshot (objects:215) confirms adFailure=on reached the pods. The replaced single-replica ad and payment pods broke checkout's calls (spans:211745) and produced the 17:51 frontend/frontend-proxy error spike (service_health:270, 305) and 17:52 checkout/payment p95 spikes (service_health:131, 376), with ad only coming up at 17:56:10 and then running at ~15,000 ms p95 with 24.5% errors (service_health:67-68) once the flag took effect. Per the edit-plus-restart rule, the edited ConfigMap is the root cause even though the restart caused most of the immediate damage and the flag evaluations loaded late.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:49:47 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.adFailure.defaultVariant old_value=off new_value=on | [changes:49] row_id=49 time=2025-12-15 17:49:47 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentFailure.defaultVariant old_value=off new_value=100% | [changes:50] row_id=50 time=2025-12-15 17:49:49 action=updated kind=Deployment namespace=otel-demo name=ad field=spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt old_value=(not set) new_value=2025-12-15T17:49:49Z | [changes:51] row_id=51 time=2025-12-15 17:49:49 action=updated kind=Deployment namespace=otel-demo name=payment field=spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt old_value=(not set) new_value=2025-12-15T17:49:49Z | [objects:215] row_id=215 seen_at=2025-12-15 17:50:44.517943 kind=ConfigMap namespace=otel-demo name=flagd-config body={\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"demo.flagd.json\\\":\\\"{\\\\\\\"$schema\\\\\\\": \\\\\\\"https://flagd.dev/schema/v0/flags.json\\\\\\\", \\\\\\\"flags\\\\\\\": {\\\\\\\"adFailure\\\\\\\": {\\\\\\\"defaultVariant\\\\\\\": \\\\\\\"on\\\\\\\", \\\\\\\"description\\\\\\\": \\\\\\\"Fail ad service\\\\\\\" | [events:360] row_id=360 time=2025-12-15 17:49:49 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=ad message=Scaled up replica set ad-6cb57f76d from 0 to 1 source=deployment-controller | [spans:211745] row_id=211745 time=2025-12-15 17:49:56.300841 trace_id=7305c26659946e1d4bf0ef197f14723b span_id=8ab4cadfc352eeb9 parent_span_id=24beb9074102f92e service=checkout name=oteldemo.PaymentService/Charge kind=Client duration_ms=0.487818 status=Error status_message=connection error: desc = \\\"transport: Erro | [logs:87649] row_id=87649 time=2025-12-15 17:56:10.226369 service=ad namespace=otel-demo pod=ad-6cb57f76d-xmcq6 severity=INFO body=Ad service started, listening on 8080 trace_id= attributes={} | [service_health:270] row_id=270 time=2025-12-15 17:51:00 service=frontend calls=3040 errors=408 error_share=0.1342 p95_ms=200.0 | [service_health:305] row_id=305 time=2025-12-15 17:51:00 service=frontend-proxy calls=1465 errors=200 error_share=0.1365 p95_ms=800.0 | [service_health:131] row_id=131 time=2025-12-15 17:52:00 service=checkout calls=584 errors=4 error_share=0.0068 p95_ms=5000.0 | [service_health:376] row_id=376 time=2025-12-15 17:52:00 service=payment calls=96 errors=0 error_share=0.0 p95_ms=2000.0 | [service_health:67] row_id=67 time=2025-12-15 17:58:00 service=ad calls=208 errors=0 error_share=0.0 p95_ms=15000.0\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"At 17:49:47 someone edited otel-demo/ConfigMap/flagd-config to set adFailure=on and paymentFailure=100%, then restarted the ad and payment Deployments in the same minute to make them pick up the flags - one intervention whose root is this ConfigMap. The restarts took the only ad and payment pods out of service (checkout got connection-refused on Charge at 17:49:56, payment's server was back at 17:51:02, and ad did not listen until 17:56:10), so frontend and frontend-proxy error share jumped to ~13% at 17:51 and checkout/payment p95 rose to 5000/2000 ms at 17:52; the restart did most of the damage. The new flag values then loaded late (payment kept logging successful transactions, while ad p95 hit 15,000 ms at 17:58 and ad error share rose to 8-24% at 17:58-17:59), so the failure is still attributable to the flagd-config edit rather than to the restarted workloads.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:49:47 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.adFailure.defaultVariant old_value=off new_value=on | [changes:49] row_id=49 time=2025-12-15 17:49:47 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentFailure.defaultVariant old_value=off new_value=100% | [changes:50] row_id=50 time=2025-12-15 17:49:49 action=updated kind=Deployment namespace=otel-demo name=ad field=spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt old_value=(not set) new_value=2025-12-15T17:49:49Z | [changes:51] row_id=51 time=2025-12-15 17:49:49 action=updated kind=Deployment namespace=otel-demo name=payment field=spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt old_value=(not set) new_value=2025-12-15T17:49:49Z | [spans:211745] row_id=211745 time=2025-12-15 17:49:56.300841 trace_id=7305c26659946e1d4bf0ef197f14723b span_id=8ab4cadfc352eeb9 parent_span_id=24beb9074102f92e service=checkout name=oteldemo.PaymentService/Charge kind=Client duration_ms=0.487818 status=Error status_message=connection error: desc = \\\"transport: Erro | [logs:72497] row_id=72497 time=2025-12-15 17:51:02.223000 service=payment namespace=otel-demo pod=payment-9c8ffb665-qrm84 severity=info body=payment gRPC server started on port 8080 trace_id= attributes={} | [logs:87649] row_id=87649 time=2025-12-15 17:56:10.226369 service=ad namespace=otel-demo pod=ad-6cb57f76d-xmcq6 severity=INFO body=Ad service started, listening on 8080 trace_id= attributes={} | [service_health:270] row_id=270 time=2025-12-15 17:51:00 service=frontend calls=3040 errors=408 error_share=0.1342 p95_ms=200.0 | [service_health:305] row_id=305 time=2025-12-15 17:51:00 service=frontend-proxy calls=1465 errors=200 error_share=0.1365 p95_ms=800.0 | [service_health:131] row_id=131 time=2025-12-15 17:52:00 service=checkout calls=584 errors=4 error_share=0.0068 p95_ms=5000.0 | [service_health:376] row_id=376 time=2025-12-15 17:52:00 service=payment calls=96 errors=0 error_share=0.0 p95_ms=2000.0 | [service_health:67] row_id=67 time=2025-12-15 17:58:00 service=ad calls=208 errors=0 error_share=0.0 p95_ms=15000.0\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"At 17:49:47 someone edited otel-demo/ConfigMap/flagd-config to set adFailure=on and paymentFailure=100%, then restarted the ad and payment Deployments in the same minute to make them pick up the flags - one intervention whose root is this ConfigMap. The restarts took the only ad and payment pods out of service (checkout got connection-refused on Charge at 17:49:56, payment's server was back at 17:51:02, and ad did not listen until 17:56:10), so frontend and frontend-proxy error share jumped to ~13% at 17:51 and checkout/payment p95 rose to 5000/2000 ms at 17:52; the restart did most of the damage. The new flag values then loaded late (payment kept logging successful transactions, while ad p95 hit 15,000 ms at 17:58 and ad error share rose to 8-24% at 17:58-17:59), so the failure is still attributable to the flagd-config edit rather than to the restarted workloads.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:49:47 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.adFailure.defaultVariant old_value=off new_value=on | [changes:49] row_id=49 time=2025-12-15 17:49:47 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentFailure.defaultVariant old_value=off new_value=100% | [changes:50] row_id=50 time=2025-12-15 17:49:49 action=updated kind=Deployment namespace=otel-demo name=ad field=spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt old_value=(not set) new_value=2025-12-15T17:49:49Z | [changes:51] row_id=51 time=2025-12-15 17:49:49 action=updated kind=Deployment namespace=otel-demo name=payment field=spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt old_value=(not set) new_value=2025-12-15T17:49:49Z | [spans:211745] row_id=211745 time=2025-12-15 17:49:56.300841 trace_id=7305c26659946e1d4bf0ef197f14723b span_id=8ab4cadfc352eeb9 parent_span_id=24beb9074102f92e service=checkout name=oteldemo.PaymentService/Charge kind=Client duration_ms=0.487818 status=Error status_message=connection error: desc = \\\"transport: Erro | [logs:72497] row_id=72497 time=2025-12-15 17:51:02.223000 service=payment namespace=otel-demo pod=payment-9c8ffb665-qrm84 severity=info body=payment gRPC server started on port 8080 trace_id= attributes={} | [logs:87649] row_id=87649 time=2025-12-15 17:56:10.226369 service=ad namespace=otel-demo pod=ad-6cb57f76d-xmcq6 severity=INFO body=Ad service started, listening on 8080 trace_id= attributes={} | [service_health:270] row_id=270 time=2025-12-15 17:51:00 service=frontend calls=3040 errors=408 error_share=0.1342 p95_ms=200.0 | [service_health:305] row_id=305 time=2025-12-15 17:51:00 service=frontend-proxy calls=1465 errors=200 error_share=0.1365 p95_ms=800.0 | [service_health:131] row_id=131 time=2025-12-15 17:52:00 service=checkout calls=584 errors=4 error_share=0.0068 p95_ms=5000.0 | [service_health:376] row_id=376 time=2025-12-15 17:52:00 service=payment calls=96 errors=0 error_share=0.0 p95_ms=2000.0 | [service_health:67] row_id=67 time=2025-12-15 17:58:00 service=ad calls=208 errors=0 error_share=0.0 p95_ms=15000.0\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 50,
+  "seconds": 304.7,
+  "input_tokens": 2413039,
+  "output_tokens": 39084,
+  "public_cost_usd": 0.0573,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+        "normalized_gt_entity_id": "flagd-config-1",
+        "reasoning": "The generated entity name exactly matches the Ground Truth ConfigMap entity in namespace otel-demo with name flagd-config."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+          "normalized_gt_entity_id": "flagd-config-1",
+          "reasoning": "The generated entity explicitly identifies the ConfigMap flagd-config in namespace otel-demo, which confidently matches GT group flagd-config-1 with kind ConfigMap, name flagd-config, and namespace otel-demo."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+          "normalized_gt_entity_id": "flagd-config-1",
+          "reasoning": "The generated entity name explicitly identifies otel-demo/ConfigMap/flagd-config, which matches GT group flagd-config-1 with kind ConfigMap, name flagd-config, and namespace otel-demo."
+        }
+      ]
+    }
+  }
+}

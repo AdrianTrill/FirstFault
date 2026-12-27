@@ -1,0 +1,61 @@
+{
+  "agent": "with-steps",
+  "incident": "Scenario-16",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"The shipping Deployment's QUOTE_ADDR env var was changed from http://quote:8080 to quote:0000 at 17:52:47 (changes:48), which is confirmed in the replacement pods' specs (objects:475 vs objects:476). Shipping's quote client then fails to parse the URI (Http(InvalidUri(InvalidFormat)), url.full \\\":///\\\", spans:246580) and returns 500 on /get-quote, driving shipping to 100% errors (service_health:546) and checkout to 0.4299 errors (service_health:138), which in turn starves quote/payment/email/accounting/fraud-detection of requests while quote itself stays healthy (service_health:469). This is the only otel-demo change in the recording with no chaos/experiment object behind it, and nothing else explains shipping's state.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [events:351] row_id=351 time=2025-12-15 17:52:47 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=shipping message=Scaled up replica set shipping-5ffdc77bc8 from 0 to 1 source=deployment-controller | [events:357] row_id=357 time=2025-12-15 17:52:54 count=1 type=Normal reason=Started namespace=otel-demo kind=Pod name=shipping-5ffdc77bc8-755zn message=Started container shipping source=kubelet | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0 | [service_health:138] row_id=138 time=2025-12-15 17:54:00 service=checkout calls=214 errors=92 error_share=0.4299 p95_ms=100.0\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's container env QUOTE_ADDR was edited from http://quote:8080 to quote:0000; the rollout (events:351/357) replaced the shipping pod and from 17:52:57 every shipping POST /get-quote failed with Http(http::Error(InvalidUri(InvalidFormat))) because 'quote:0000' is not a parseable URL, returning 500 (spans:246580). Shipping went to 100% errors from 17:54 (service_health:546), which broke checkout PlaceOrder (42.99% errors at 17:54, service_health:138) and cascaded to frontend/frontend-proxy error-rate alerts and the NoRequestsDetected alerts for quote, payment, email, accounting and fraud-detection.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [events:351] row_id=351 time=2025-12-15 17:52:47 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=shipping message=Scaled up replica set shipping-5ffdc77bc8 from 0 to 1 source=deployment-controller | [events:357] row_id=357 time=2025-12-15 17:52:54 count=1 type=Normal reason=Started namespace=otel-demo kind=Pod name=shipping-5ffdc77bc8-755zn message=Started container shipping source=kubelet | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0 | [service_health:138] row_id=138 time=2025-12-15 17:54:00 service=checkout calls=214 errors=92 error_share=0.4299 p95_ms=100.0\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's container env QUOTE_ADDR was edited from http://quote:8080 to quote:0000; the rollout (events:351/357) replaced the shipping pod and from 17:52:57 every shipping POST /get-quote failed with Http(http::Error(InvalidUri(InvalidFormat))) because 'quote:0000' is not a parseable URL, returning 500 (spans:246580). Shipping went to 100% errors from 17:54 (service_health:546), which broke checkout PlaceOrder (42.99% errors at 17:54, service_health:138) and cascaded to frontend/frontend-proxy error-rate alerts and the NoRequestsDetected alerts for quote, payment, email, accounting and fraud-detection.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [events:351] row_id=351 time=2025-12-15 17:52:47 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=shipping message=Scaled up replica set shipping-5ffdc77bc8 from 0 to 1 source=deployment-controller | [events:357] row_id=357 time=2025-12-15 17:52:54 count=1 type=Normal reason=Started namespace=otel-demo kind=Pod name=shipping-5ffdc77bc8-755zn message=Started container shipping source=kubelet | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0 | [service_health:138] row_id=138 time=2025-12-15 17:54:00 service=checkout calls=214 errors=92 error_share=0.4299 p95_ms=100.0\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 36,
+  "seconds": 207.8,
+  "input_tokens": 1467383,
+  "output_tokens": 29757,
+  "public_cost_usd": 0.0452,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/shipping",
+        "normalized_gt_entity_id": "shipping-deployment-1",
+        "reasoning": "The generated entity is an otel-demo Deployment named shipping, which confidently matches the GT Deployment group shipping-deployment-1 with namespace otel-demo and filter shipping\\b."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/shipping",
+          "normalized_gt_entity_id": "shipping-deployment-1",
+          "reasoning": "The generated entity is a Deployment in namespace otel-demo with name shipping, which confidently matches GT group shipping-deployment-1 (kind Deployment, namespace otel-demo, filter shipping\\b)."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/shipping",
+          "normalized_gt_entity_id": "shipping-deployment-1",
+          "reasoning": "The generated entity is a Deployment named shipping in namespace otel-demo, which clearly matches the GT Deployment entity shipping-deployment-1 with filter shipping\\b in namespace otel-demo."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-102",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ResourceQuota/otel-demo-memory\",\n      \"reasoning\": \"The otel-demo-memory ResourceQuota was created at 17:54:21 with hard=1503238553600m (~1433.6Mi) while the namespace already used 1901Mi, so it was over budget the moment it existed (KubeQuotaExceeded at 132.6%). After the same-minute ad scale-down/restart, the ReplicaSet could not create its 225Mi pod \\u2014 45 'exceeded quota: otel-demo-memory' FailedCreate events through 18:00:09 \\u2014 leaving ad with no endpoints. That maps directly to the customer impact: /api/data returned 500 on 114/114 requests in 17:56-17:58 (first 500 at 17:54:34, logs:61370) versus 0/115 before 17:54 and 0 errors on all other frontend-proxy routes, with frontend error share rising from 0% to 8%. Nothing upstream explains it: the quota depends on nothing, was created by an external manager with a milli-unit value and never edited, so the edited quota object \\u2014 not the ad Deployment restarted in the same intervention \\u2014 is the root cause.\",\n      \"evidence\": \"[changes:33] row_id=33 time=2025-12-15 17:54:21 action=created kind=ResourceQuota namespace=otel-demo name=otel-demo-memory field= old_value=(not set) new_value={\\\"spec\\\": {\\\"hard\\\": {\\\"memory\\\": \\\"1503238553600m\\\"}}} | [objects:517] row_id=517 seen_at=2025-12-15 17:59:05.784004 kind=ResourceQuota namespace=otel-demo name=otel-demo-memory body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"ResourceQuota\\\",\\\"metadata\\\":{\\\"creationTimestamp\\\":\\\"2025-12-15T17:54:21Z\\\",\\\"managedFields\\\":[{\\\"apiVersion\\\":\\\"v1\\\",\\\"fieldsType\\\":\\\"FieldsV1\\\",\\\"fieldsV1\\\":{\\\"f:spec\\\":{\\\"f:hard\\\": | [events:319] row_id=319 time=2025-12-15 17:54:31 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=ad message=Scaled down replica set ad-554b849958 from 1 to 0 source=deployment-controller | [events:323] row_id=323 time=2025-12-15 17:54:41 count=1 type=Warning reason=FailedCreate namespace=otel-demo kind=ReplicaSet name=ad-554b849958 message=Error creating: pods \\\"ad-554b849958-768hf\\\" is forbidden: exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi, limited: memory=1503238 | [alerts:100] row_id=100 name=KubeQuotaExceeded severity=warning namespace=otel-demo subject=otel-demo-memory started=2025-12-15 17:55:01.141257 last_seen=2025-12-15 18:11:48 description=Namespace otel-demo is using 132.6% of its memory quota on cluster . labels={\\\"alertname\\\": \\\"KubeQuotaExceeded\\\", \\\"container\\\": \\\"ku | [logs:61370] row_id=61370 time=2025-12-15 17:54:34.105502 service=frontend-proxy namespace=otel-demo pod=frontend-proxy-6b4d584985-vmrpz severity= body=[2025-12-15T17:54:34.105Z] \\\"GET /api/data?contextKeys=accessories HTTP/1.1\\\" 500 - via_upstream - \\\"-\\\" 0 21 100 100 \\\"-\\\" \\\"python-requests/2.32.5\\\" \\\"eb411946-fd77-919 | [service_health:225] row_id=225 time=2025-12-15 17:56:00 service=frontend calls=2731 errors=214 error_share=0.0784 p95_ms=400.0\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ResourceQuota/otel-demo-memory\",\n      \"reasoning\": \"Created at 17:54:21 with hard memory 1503238553600m (~1433 MiB, i.e. the 'm' suffix makes it 1000x smaller than the apparent 1.4 TB value) while the namespace already had 1901Mi of memory requests, so the quota was over budget the moment it existed and every new otel-demo pod was rejected. When the ad Deployment was restarted (replicas 1->0 at 17:54:31, back to 1 at 17:54:41) the ReplicaSet FailedCreate loop ran until 18:00:09, leaving ad with no endpoints, frontend /api/data returning 500 from 17:54:34, and frontend/frontend-proxy error share at ~8%.\",\n      \"evidence\": \"[changes:33] row_id=33 time=2025-12-15 17:54:21 action=created kind=ResourceQuota namespace=otel-demo name=otel-demo-memory field= old_value=(not set) new_value={\\\"spec\\\": {\\\"hard\\\": {\\\"memory\\\": \\\"1503238553600m\\\"}}} | [objects:517] row_id=517 seen_at=2025-12-15 17:59:05.784004 kind=ResourceQuota namespace=otel-demo name=otel-demo-memory body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"ResourceQuota\\\",\\\"metadata\\\":{\\\"creationTimestamp\\\":\\\"2025-12-15T17:54:21Z\\\",\\\"managedFields\\\":[{\\\"apiVersion\\\":\\\"v1\\\",\\\"fieldsType\\\":\\\"FieldsV1\\\",\\\"fieldsV1\\\":{\\\"f:spec\\\":{\\\"f:hard\\\": | [events:319] row_id=319 time=2025-12-15 17:54:31 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=ad message=Scaled down replica set ad-554b849958 from 1 to 0 source=deployment-controller | [events:323] row_id=323 time=2025-12-15 17:54:41 count=1 type=Warning reason=FailedCreate namespace=otel-demo kind=ReplicaSet name=ad-554b849958 message=Error creating: pods \\\"ad-554b849958-768hf\\\" is forbidden: exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi, limited: memory=1503238 | [alerts:100] row_id=100 name=KubeQuotaExceeded severity=warning namespace=otel-demo subject=otel-demo-memory started=2025-12-15 17:55:01.141257 last_seen=2025-12-15 18:11:48 description=Namespace otel-demo is using 132.6% of its memory quota on cluster . labels={\\\"alertname\\\": \\\"KubeQuotaExceeded\\\", \\\"container\\\": \\\"ku | [logs:61370] row_id=61370 time=2025-12-15 17:54:34.105502 service=frontend-proxy namespace=otel-demo pod=frontend-proxy-6b4d584985-vmrpz severity= body=[2025-12-15T17:54:34.105Z] \\\"GET /api/data?contextKeys=accessories HTTP/1.1\\\" 500 - via_upstream - \\\"-\\\" 0 21 100 100 \\\"-\\\" \\\"python-requests/2.32.5\\\" \\\"eb411946-fd77-919 | [service_health:225] row_id=225 time=2025-12-15 17:56:00 service=frontend calls=2731 errors=214 error_share=0.0784 p95_ms=400.0\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ResourceQuota/otel-demo-memory\",\n      \"reasoning\": \"Created at 17:54:21 with hard memory 1503238553600m (~1433 MiB, i.e. the 'm' suffix makes it 1000x smaller than the apparent 1.4 TB value) while the namespace already had 1901Mi of memory requests, so the quota was over budget the moment it existed and every new otel-demo pod was rejected. When the ad Deployment was restarted (replicas 1->0 at 17:54:31, back to 1 at 17:54:41) the ReplicaSet FailedCreate loop ran until 18:00:09, leaving ad with no endpoints, frontend /api/data returning 500 from 17:54:34, and frontend/frontend-proxy error share at ~8%.\",\n      \"evidence\": \"[changes:33] row_id=33 time=2025-12-15 17:54:21 action=created kind=ResourceQuota namespace=otel-demo name=otel-demo-memory field= old_value=(not set) new_value={\\\"spec\\\": {\\\"hard\\\": {\\\"memory\\\": \\\"1503238553600m\\\"}}} | [objects:517] row_id=517 seen_at=2025-12-15 17:59:05.784004 kind=ResourceQuota namespace=otel-demo name=otel-demo-memory body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"ResourceQuota\\\",\\\"metadata\\\":{\\\"creationTimestamp\\\":\\\"2025-12-15T17:54:21Z\\\",\\\"managedFields\\\":[{\\\"apiVersion\\\":\\\"v1\\\",\\\"fieldsType\\\":\\\"FieldsV1\\\",\\\"fieldsV1\\\":{\\\"f:spec\\\":{\\\"f:hard\\\": | [events:319] row_id=319 time=2025-12-15 17:54:31 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=ad message=Scaled down replica set ad-554b849958 from 1 to 0 source=deployment-controller | [events:323] row_id=323 time=2025-12-15 17:54:41 count=1 type=Warning reason=FailedCreate namespace=otel-demo kind=ReplicaSet name=ad-554b849958 message=Error creating: pods \\\"ad-554b849958-768hf\\\" is forbidden: exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi, limited: memory=1503238 | [alerts:100] row_id=100 name=KubeQuotaExceeded severity=warning namespace=otel-demo subject=otel-demo-memory started=2025-12-15 17:55:01.141257 last_seen=2025-12-15 18:11:48 description=Namespace otel-demo is using 132.6% of its memory quota on cluster . labels={\\\"alertname\\\": \\\"KubeQuotaExceeded\\\", \\\"container\\\": \\\"ku | [logs:61370] row_id=61370 time=2025-12-15 17:54:34.105502 service=frontend-proxy namespace=otel-demo pod=frontend-proxy-6b4d584985-vmrpz severity= body=[2025-12-15T17:54:34.105Z] \\\"GET /api/data?contextKeys=accessories HTTP/1.1\\\" 500 - via_upstream - \\\"-\\\" 0 21 100 100 \\\"-\\\" \\\"python-requests/2.32.5\\\" \\\"eb411946-fd77-919 | [service_health:225] row_id=225 time=2025-12-15 17:56:00 service=frontend calls=2731 errors=214 error_share=0.0784 p95_ms=400.0\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 39,
+  "seconds": 263.8,
+  "input_tokens": 1946558,
+  "output_tokens": 33758,
+  "public_cost_usd": 0.0503,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/ResourceQuota/otel-demo-memory",
+        "normalized_gt_entity_id": null,
+        "reasoning": "The generated entity is a ResourceQuota named otel-demo-memory in namespace otel-demo. The only related Ground Truth root-cause entity is otel-demo-namespace-1, which has kind Namespace and filter otel-demo. No Ground Truth ResourceQuota entity exists, and the name/kind do not explicitly match the Namespace entity, so this is not a confident match under the normalization rules."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 0.0,
+      "true_positives": 0,
+      "false_positives": 1,
+      "missed_root_causes": 1,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/ResourceQuota/otel-demo-memory",
+          "normalized_gt_entity_id": null,
+          "reasoning": "The generated entity is a ResourceQuota named otel-demo-memory in namespace otel-demo. The Ground Truth root-cause entity is a Namespace with kind Namespace and filter otel-demo, and there is no explicit ResourceQuota entity or alias mapping to confidently match this generated entity."
+        }
+      ]
+    },
+    "tests": {
+      "value": 0.0,
+      "true_positives": 0,
+      "false_positives": 1,
+      "missed_root_causes": 1,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/ResourceQuota/otel-demo-memory",
+          "normalized_gt_entity_id": null,
+          "reasoning": "The generated entity is a ResourceQuota named otel-demo-memory in namespace otel-demo, while the only matching GT root-cause entity is a Namespace with filter otel-demo. There is no explicit GT alias or confident kind/name match for a ResourceQuota entity, so it cannot be normalized to the Namespace entity."
+        }
+      ]
+    }
+  }
+}

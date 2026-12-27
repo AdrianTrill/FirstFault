@@ -1,0 +1,61 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-16",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's pod-template env QUOTE_ADDR was edited from http://quote:8080 to the literal, unparseable value quote:0000 (changes:48); the replacement ReplicaSet/pod carries that value (objects:286) while the old pod still served quote calls successfully until it was SIGTERMed at 17:52:54. The new pod's first request parsed \\\"quote:0000/getquote\\\" and failed at URI-parse time with InvalidUri(InvalidFormat) in 0.016 ms (logs:79853, spans:246580) \\u2014 the first shipping error in the recording, with all later shipping error spans failing identically and shipping's error share reaching 1.0 with p95 collapsing to 2 ms (service_health:546). This propagated upward as checkout's \\\"shipping quote failure\\\" (spans:246549) and frontend/frontend-proxy errors, and starved quote/payment/email/accounting/fraud-detection of traffic; no parent config object (Helm values, ConfigMap, experiment CR) records QUOTE_ADDR, so the Deployment is the most specific object that introduced the bad value, with the agent namespace/RBAC at 17:51 merely the actor and the rollout (events:351) only delivery.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [objects:286] row_id=286 seen_at=2025-12-15 17:55:44.028059 kind=Deployment namespace=otel-demo name=shipping body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"2\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [logs:79853] row_id=79853 time=2025-12-15 17:52:57.625789 service=shipping namespace=otel-demo pod=shipping-5ffdc77bc8-755zn severity=INFO body=Requesting quote trace_id=76a8b3c6a09f80e92f82d7599201a673 attributes={\\\"name\\\": \\\"RequestingQuote\\\", \\\"quote_service_addr\\\": \\\"quote:0000/getquote\\\"} | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [spans:246549] row_id=246549 time=2025-12-15 17:52:57.538665 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=8b7df79dca0da8f4 parent_span_id=b213fe08d1a074a5 service=checkout name=oteldemo.CheckoutService/PlaceOrder kind=Server duration_ms=87.439181 status=Error status_message=shipping quote failure: failed POST | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0 | [events:351] row_id=351 time=2025-12-15 17:52:47 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=shipping message=Scaled up replica set shipping-5ffdc77bc8 from 0 to 1 source=deployment-controller\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's QUOTE_ADDR env var was edited from http://quote:8080 to the invalid URI quote:0000 (changes:48; the post-rollout object still carries quote:0000, objects:286). The replacement pod started at 17:52:55 and every subsequent /get-quote call failed instantly with Http(http::Error(InvalidUri(InvalidFormat))) (spans:246580), so shipping returned 500s to checkout ('shipping quote failure', spans:246549) and shipping's error share hit 100% (service_health:546), cascading to checkout/frontend/frontend-proxy errors and zero traffic to quote, payment, email, accounting and fraud-detection. The rollout itself (events:351, logs:79853) is only the delivery mechanism; the edited env value on the Deployment is the root cause.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [objects:286] row_id=286 seen_at=2025-12-15 17:55:44.028059 kind=Deployment namespace=otel-demo name=shipping body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"2\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [events:351] row_id=351 time=2025-12-15 17:52:47 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=shipping message=Scaled up replica set shipping-5ffdc77bc8 from 0 to 1 source=deployment-controller | [logs:79853] row_id=79853 time=2025-12-15 17:52:57.625789 service=shipping namespace=otel-demo pod=shipping-5ffdc77bc8-755zn severity=INFO body=Requesting quote trace_id=76a8b3c6a09f80e92f82d7599201a673 attributes={\\\"name\\\": \\\"RequestingQuote\\\", \\\"quote_service_addr\\\": \\\"quote:0000/getquote\\\"} | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [spans:246549] row_id=246549 time=2025-12-15 17:52:57.538665 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=8b7df79dca0da8f4 parent_span_id=b213fe08d1a074a5 service=checkout name=oteldemo.CheckoutService/PlaceOrder kind=Server duration_ms=87.439181 status=Error status_message=shipping quote failure: failed POST | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's QUOTE_ADDR env var was edited from http://quote:8080 to the invalid URI quote:0000 (changes:48; the post-rollout object still carries quote:0000, objects:286). The replacement pod started at 17:52:55 and every subsequent /get-quote call failed instantly with Http(http::Error(InvalidUri(InvalidFormat))) (spans:246580), so shipping returned 500s to checkout ('shipping quote failure', spans:246549) and shipping's error share hit 100% (service_health:546), cascading to checkout/frontend/frontend-proxy errors and zero traffic to quote, payment, email, accounting and fraud-detection. The rollout itself (events:351, logs:79853) is only the delivery mechanism; the edited env value on the Deployment is the root cause.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [objects:286] row_id=286 seen_at=2025-12-15 17:55:44.028059 kind=Deployment namespace=otel-demo name=shipping body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"2\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [events:351] row_id=351 time=2025-12-15 17:52:47 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=shipping message=Scaled up replica set shipping-5ffdc77bc8 from 0 to 1 source=deployment-controller | [logs:79853] row_id=79853 time=2025-12-15 17:52:57.625789 service=shipping namespace=otel-demo pod=shipping-5ffdc77bc8-755zn severity=INFO body=Requesting quote trace_id=76a8b3c6a09f80e92f82d7599201a673 attributes={\\\"name\\\": \\\"RequestingQuote\\\", \\\"quote_service_addr\\\": \\\"quote:0000/getquote\\\"} | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [spans:246549] row_id=246549 time=2025-12-15 17:52:57.538665 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=8b7df79dca0da8f4 parent_span_id=b213fe08d1a074a5 service=checkout name=oteldemo.CheckoutService/PlaceOrder kind=Server duration_ms=87.439181 status=Error status_message=shipping quote failure: failed POST | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 40,
+  "seconds": 204.8,
+  "input_tokens": 1929395,
+  "output_tokens": 28089,
+  "public_cost_usd": 0.0456,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/shipping",
+        "normalized_gt_entity_id": "shipping-deployment-1",
+        "reasoning": "The generated entity is a Deployment in namespace otel-demo with name matching the GT filter 'shipping\\b'. It confidently matches GT entity shipping-deployment-1, which is also in the explicit alias group containing shipping-service-1 and shipping-pod-1."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/shipping",
+          "normalized_gt_entity_id": "shipping-deployment-1",
+          "reasoning": "The generated entity is a Deployment named shipping in the otel-demo namespace, which confidently matches the GT Deployment entity shipping-deployment-1 with filter shipping\\b in namespace otel-demo."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/shipping",
+          "normalized_gt_entity_id": "shipping-deployment-1",
+          "reasoning": "Generated entity is in namespace otel-demo with kind Deployment and name shipping, which confidently matches GT group shipping-deployment-1 (kind Deployment, namespace otel-demo, filter shipping\\b)."
+        }
+      ]
+    }
+  }
+}

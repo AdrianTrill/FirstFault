@@ -6,7 +6,8 @@
   "outcome": {
     "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ResourceQuota/otel-demo-memory\",\n      \"reasoning\": \"The namespace memory ResourceQuota 'otel-demo-memory' is undersized and is the independent upstream cause of the outage. Its hard limit is 1503238553600m (~1433.6Mi), while the otel-demo namespace's steady-state pod memory requests are 1901Mi (2126Mi including the ad pod) - i.e. the namespace was already at 132.6% of quota before any new pod was admitted. Because usage already exceeded the hard limit, the admission controller rejected every new pod in the namespace. When the ad Deployment's pod was removed at 17:54:31Z, ReplicaSet ad-554b849958 could not create a replacement ('exceeded quota: otel-demo-memory'), so Deployment ad stayed at 0 available replicas, Service ad lost all endpoints, and the frontend's ad-dependent /api/data route returned HTTP 500 for every request. The ReplicaSet FailedCreate, Deployment ad unavailability, NoRequestsDetected on Service ad and the frontend/frontend-proxy error-rate alerts are all downstream of the quota and are therefore not listed separately.\",\n      \"evidence\": \"ResourceQuota otel-demo/otel-demo-memory: creationTimestamp 2025-12-15T17:54:21Z (created by the 'agent' fault-injection identity that received RBAC access to otel-demo at 17:52:45Z), spec.hard.memory=1503238553600m (~1433.6Mi), status.used.memory=1901Mi = 132.6% of hard limit. Sum of memory requests of the 20 remaining otel-demo pods = 1901Mi (2126Mi with the ad pod's 225Mi), so no pod could be admitted. Kubernetes events (otel-demo): Deployment/ad 'Scaled down replica set ad-554b849958 from 1 to 0' and pod ad-554b849958-p226w 'Killing' at 17:54:31Z; ReplicaSet ad-554b849958 FailedCreate from 17:54:41Z through 18:00:09Z: 'Error creating: pods ... is forbidden: exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi, limited: memory=1503238553600m'. Logs/traces: ad pod logs stop at 17:54:30.6Z (ad had served ~110-148 requests/min until then); frontend-proxy access logs show 0 HTTP 500s before 17:54Z and 436 HTTP 500s, all on /api/data (the route that calls AdService/GetAds), from 17:54:34Z to 18:02:17Z (~55/min), starting 3.5s after the ad pod was killed. Alerts explained: KubeQuotaExceeded (namespace otel-demo, resourcequota otel-demo-memory, value 132.6%) fired 15:59-16:46Z and 18:09-18:11Z - the quota fault itself; KubeDeploymentReplicasMismatch on Deployment ad (16:09-16:40Z), NoRequestsDetected on Service ad (15:51-16:45Z and 18:02-18:11Z) and RequestErrorRate on frontend/frontend-proxy (15:46-16:45Z and 17:26-18:11Z) - all downstream consequences of pods being blocked and ad having no endpoints. Unrelated background alerts: KubeSchedulerDown/KubeControllerManagerDown fired the whole window while pods continued to be scheduled (jaeger 17:34Z, data-recorders 17:41Z/18:01Z) and controllers kept reconciling, PrometheusNotConnectedToAlertmanagers and KubeClientCertificateExpiration are monitoring/cluster-hygiene issues, CPUThrottlingHigh on cart (info, 26-27%) was transient with no matching error/latency impact, and low-value single-interval RequestErrorRate blips on ad/recommendation/fraud-detection/payment/accounting correspond to pre-existing sparse flagd stream errors, not to the user-visible failure.\"\n    }\n  ]\n}",
     "finished": true,
-    "memory_kills": 0
+    "memory_kills": 0,
+    "drafts": {}
   },
   "turns": 50,
   "seconds": 250.6,
@@ -22,8 +23,9 @@
       {
         "submitted_entity_name": "otel-demo/ResourceQuota/otel-demo-memory",
         "normalized_gt_entity_id": null,
-        "reasoning": "The generated entity is a ResourceQuota named otel-demo-memory, while the Ground Truth root-cause entity is a Namespace with id otel-demo-namespace-1 and filter otel-demo. There is no confident match by name, kind, or explicit alias metadata to normalize this ResourceQuota entity to the Namespace entity."
+        "reasoning": "The generated entity is a ResourceQuota named otel-demo-memory. The closest GT entity is the Namespace otel-demo-namespace-1 with kind Namespace and filter otel-demo. Since the kind and explicit identifying name do not clearly correspond to the GT Namespace entity, this is not a confident match."
       }
     ]
-  }
+  },
+  "draft_scores": {}
 }

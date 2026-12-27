@@ -1,0 +1,61 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-13",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"At 17:47:45 the flagd-config ConfigMap was edited so paymentFailure went off\\u2192100% (\\\"Fail payment service charge requests\\\") and paymentUnreachable went off\\u2192on (\\\"Payment service is unavailable\\\"); the flags were still present in objects:215 at 17:49:53. flagd serves these flags to payment and checkout (FLAGD_HOST=flagd), so payment charge requests failed and p95 latency jumped to 10 s (service_health:375) with a 9.4% error rate (alerts:35) and \\\"14 UNAVAILABLE: Connection dropped\\\" (logs:71187), propagating to checkout and frontend. The simultaneous rollout restart of payment (changes:50) is part of the same 17:47:45 intervention and did most of the visible damage (throughput fell to 0 in 17:48 and had recovered by 17:50-17:55 while the flags stayed on, i.e. the new setting loaded late or not at all), but it is not a separate cause \\u2014 the edited object flagd-config is the single upstream root cause.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:47:45 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentFailure.defaultVariant old_value=off new_value=100% | [changes:49] row_id=49 time=2025-12-15 17:47:45 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentUnreachable.defaultVariant old_value=off new_value=on | [objects:215] row_id=215 seen_at=2025-12-15 17:49:53.050605 kind=ConfigMap namespace=otel-demo name=flagd-config body={\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"demo.flagd.json\\\":\\\"{\\\\\\\"$schema\\\\\\\": \\\\\\\"https://flagd.dev/schema/v0/flags.json\\\\\\\", \\\\\\\"flags\\\\\\\": {\\\\\\\"adFailure\\\\\\\": {\\\\\\\"defaultVariant\\\\\\\": \\\\\\\"off\\\\\\\", \\\\\\\"description\\\\\\\": \\\\\\\"Fail ad service\\\\ | [service_health:375] row_id=375 time=2025-12-15 17:50:00 service=payment calls=9 errors=0 error_share=0.0 p95_ms=10000.0 | [alerts:35] row_id=35 name=RequestErrorRate severity=warning namespace=otel-demo subject=payment started=2025-12-15 17:51:32.812025 last_seen=2025-12-15 17:53:42 description=Request error rate in service payment in namespace otel-demo is above 0 (current: 0.09430500000000001) labels={\\\"alertname\\\": \\\"RequestErrorR | [logs:71187] row_id=71187 time=2025-12-15 17:50:02.851000 service=payment namespace=otel-demo pod=payment-79d86bf97f-9pm9t severity=warn body=14 UNAVAILABLE: Connection dropped trace_id=38d114135bd16ed4d2cf09303273454c attributes={'err': '{\\\"code\\\":14,\\\"details\\\":\\\"Connection dropped\\\",\\\"message\\\":\\\"14 UNAVAILABLE: Conne\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"At 17:47:45 flagd-config was edited to set flags.paymentFailure.defaultVariant from 'off' to '100%' and flags.paymentUnreachable.defaultVariant from 'off' to 'on' (the persisted ConfigMap in objects:215 shows defaultVariant '100%' and 'on'), and flagd serves those flags to both payment and checkout. Within minutes payment's RequestErrorRate alert fires at 9.4% (alerts:35), payment p95 latency jumps to 10 s (service_health:375) with a '14 UNAVAILABLE: Connection dropped' log (logs:71187), and checkout/frontend error rates spike as downstream victims. The payment Deployment restart at the same 17:47:45 minute is part of the same intervention and is not a separate cause; it may account for the brief 17:49 outage, but the object whose setting was edited, flagd-config, is the root cause.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:47:45 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentFailure.defaultVariant old_value=off new_value=100% | [changes:49] row_id=49 time=2025-12-15 17:47:45 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentUnreachable.defaultVariant old_value=off new_value=on | [objects:215] row_id=215 seen_at=2025-12-15 17:49:53.050605 kind=ConfigMap namespace=otel-demo name=flagd-config body={\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"demo.flagd.json\\\":\\\"{\\\\\\\"$schema\\\\\\\": \\\\\\\"https://flagd.dev/schema/v0/flags.json\\\\\\\", \\\\\\\"flags\\\\\\\": {\\\\\\\"adFailure\\\\\\\": {\\\\\\\"defaultVariant\\\\\\\": \\\\\\\"off\\\\\\\", \\\\\\\"description\\\\\\\": \\\\\\\"Fail ad service\\\\ | [alerts:35] row_id=35 name=RequestErrorRate severity=warning namespace=otel-demo subject=payment started=2025-12-15 17:51:32.812025 last_seen=2025-12-15 17:53:42 description=Request error rate in service payment in namespace otel-demo is above 0 (current: 0.09430500000000001) labels={\\\"alertname\\\": \\\"RequestErrorR | [service_health:375] row_id=375 time=2025-12-15 17:50:00 service=payment calls=9 errors=0 error_share=0.0 p95_ms=10000.0 | [logs:71187] row_id=71187 time=2025-12-15 17:50:02.851000 service=payment namespace=otel-demo pod=payment-79d86bf97f-9pm9t severity=warn body=14 UNAVAILABLE: Connection dropped trace_id=38d114135bd16ed4d2cf09303273454c attributes={'err': '{\\\"code\\\":14,\\\"details\\\":\\\"Connection dropped\\\",\\\"message\\\":\\\"14 UNAVAILABLE: Conne\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"At 17:47:45 flagd-config was edited to set flags.paymentFailure.defaultVariant from 'off' to '100%' and flags.paymentUnreachable.defaultVariant from 'off' to 'on' (the persisted ConfigMap in objects:215 shows defaultVariant '100%' and 'on'), and flagd serves those flags to both payment and checkout. Within minutes payment's RequestErrorRate alert fires at 9.4% (alerts:35), payment p95 latency jumps to 10 s (service_health:375) with a '14 UNAVAILABLE: Connection dropped' log (logs:71187), and checkout/frontend error rates spike as downstream victims. The payment Deployment restart at the same 17:47:45 minute is part of the same intervention and is not a separate cause; it may account for the brief 17:49 outage, but the object whose setting was edited, flagd-config, is the root cause.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:47:45 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentFailure.defaultVariant old_value=off new_value=100% | [changes:49] row_id=49 time=2025-12-15 17:47:45 action=updated kind=ConfigMap namespace=otel-demo name=flagd-config field=data.demo.flagd.json.flags.paymentUnreachable.defaultVariant old_value=off new_value=on | [objects:215] row_id=215 seen_at=2025-12-15 17:49:53.050605 kind=ConfigMap namespace=otel-demo name=flagd-config body={\\\"apiVersion\\\":\\\"v1\\\",\\\"data\\\":{\\\"demo.flagd.json\\\":\\\"{\\\\\\\"$schema\\\\\\\": \\\\\\\"https://flagd.dev/schema/v0/flags.json\\\\\\\", \\\\\\\"flags\\\\\\\": {\\\\\\\"adFailure\\\\\\\": {\\\\\\\"defaultVariant\\\\\\\": \\\\\\\"off\\\\\\\", \\\\\\\"description\\\\\\\": \\\\\\\"Fail ad service\\\\ | [alerts:35] row_id=35 name=RequestErrorRate severity=warning namespace=otel-demo subject=payment started=2025-12-15 17:51:32.812025 last_seen=2025-12-15 17:53:42 description=Request error rate in service payment in namespace otel-demo is above 0 (current: 0.09430500000000001) labels={\\\"alertname\\\": \\\"RequestErrorR | [service_health:375] row_id=375 time=2025-12-15 17:50:00 service=payment calls=9 errors=0 error_share=0.0 p95_ms=10000.0 | [logs:71187] row_id=71187 time=2025-12-15 17:50:02.851000 service=payment namespace=otel-demo pod=payment-79d86bf97f-9pm9t severity=warn body=14 UNAVAILABLE: Connection dropped trace_id=38d114135bd16ed4d2cf09303273454c attributes={'err': '{\\\"code\\\":14,\\\"details\\\":\\\"Connection dropped\\\",\\\"message\\\":\\\"14 UNAVAILABLE: Conne\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 50,
+  "seconds": 249.6,
+  "input_tokens": 2353552,
+  "output_tokens": 36502,
+  "public_cost_usd": 0.0511,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+        "normalized_gt_entity_id": "flagd-config",
+        "reasoning": "The generated entity name explicitly matches the ground-truth ConfigMap group with id/name flagd-config in namespace otel-demo."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+          "normalized_gt_entity_id": "flagd-config",
+          "reasoning": "The generated entity name explicitly matches the ground-truth ConfigMap entity flagd-config in namespace otel-demo."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+          "normalized_gt_entity_id": "flagd-config",
+          "reasoning": "The generated entity name explicitly identifies the otel-demo ConfigMap flagd-config, which matches the ground-truth group with id flagd-config and kind ConfigMap in namespace otel-demo."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-102",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ResourceQuota/otel-demo-memory\",\n      \"reasoning\": \"The otel-demo-memory ResourceQuota was created at 17:54:21 with a hard memory limit of 1503238553600m (~1433 MiB), below the namespace's own standing pod requests (status used=1901Mi), so once the ad pod was killed in the same intervention at 17:54:31 every replacement ReplicaSet pod was rejected with \\\"exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi\\\", leaving ad with no running pods from 17:54:41 through 18:00:09 and firing KubeQuotaExceeded at 132.6%. Ad logs stop at 17:54:30 and ad traffic falls to zero by 17:56, while frontend-proxy /api/data calls jump from ~0/min to 23-68/min of 500s from 17:54:50 and the frontend error share rises 0% -> 4.6% -> 8.8%, with every other otel-demo dependency remaining healthy. The ad Deployment/ReplicaSet restart and the frontend/frontend-proxy errors are downstream symptoms of this single external quota change, which has no parent object explaining its value.\",\n      \"evidence\": \"[changes:33] row_id=33 time=2025-12-15 17:54:21 action=created kind=ResourceQuota namespace=otel-demo name=otel-demo-memory field= old_value=(not set) new_value={\\\"spec\\\": {\\\"hard\\\": {\\\"memory\\\": \\\"1503238553600m\\\"}}} | [objects:517] row_id=517 seen_at=2025-12-15 17:59:05.784004 kind=ResourceQuota namespace=otel-demo name=otel-demo-memory body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"ResourceQuota\\\",\\\"metadata\\\":{\\\"creationTimestamp\\\":\\\"2025-12-15T17:54:21Z\\\",\\\"managedFields\\\":[{\\\"apiVersion\\\":\\\"v1\\\",\\\"fieldsType\\\":\\\"FieldsV1\\\",\\\"fieldsV1\\\":{\\\"f:spec\\\":{\\\"f:hard\\\": | [events:319] row_id=319 time=2025-12-15 17:54:31 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=ad message=Scaled down replica set ad-554b849958 from 1 to 0 source=deployment-controller | [events:323] row_id=323 time=2025-12-15 17:54:41 count=1 type=Warning reason=FailedCreate namespace=otel-demo kind=ReplicaSet name=ad-554b849958 message=Error creating: pods \\\"ad-554b849958-768hf\\\" is forbidden: exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi, limited: memory=1503238 | [alerts:100] row_id=100 name=KubeQuotaExceeded severity=warning namespace=otel-demo subject=otel-demo-memory started=2025-12-15 17:55:01.141257 last_seen=2025-12-15 18:11:48 description=Namespace otel-demo is using 132.6% of its memory quota on cluster . labels={\\\"alertname\\\": \\\"KubeQuotaExceeded\\\", \\\"container\\\": \\\"ku | [logs:61258] row_id=61258 time=2025-12-15 17:54:30.578611 service=ad namespace=otel-demo pod=ad-554b849958-p226w severity=INFO body=Targeted ad request received for [books] trace_id=d113264447b5f24e4e89fd43dddce669 attributes={} | [logs:62086] row_id=62086 time=2025-12-15 17:54:50.150784 service=frontend-proxy namespace=otel-demo pod=frontend-proxy-6b4d584985-vmrpz severity= body=[2025-12-15T17:54:50.150Z] \\\"GET /api/data?contextKeys=binoculars HTTP/1.1\\\" 500 - via_upstream - \\\"-\\\" 0 21 82 82 \\\"-\\\" \\\"python-requests/2.32.5\\\" \\\"9adabec3-bedb-9e00-8 | [service_health:223] row_id=223 time=2025-12-15 17:54:00 service=frontend calls=2746 errors=0 error_share=0.0 p95_ms=400.0 | [service_health:226] row_id=226 time=2025-12-15 17:57:00 service=frontend calls=3111 errors=226 error_share=0.0726 p95_ms=200.0\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ResourceQuota/otel-demo-memory\",\n      \"reasoning\": \"This ResourceQuota was created at 17:54:21 with hard memory \\\"1503238553600m\\\" (~1.4 GiB, apparently a milli-unit typo for ~1.4 TiB), which is already below the namespace's own memory requests (2126Mi before, 1901Mi after the ad pod was removed) as shown by the quota status hard=1503238553600m / used=1901Mi. In the same intervention the ad Deployment was restarted (scaled 1->0 at 17:54:31, 0->1 at 17:54:41), and every replacement pod was rejected with \\\"exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi\\\", leaving ad with no endpoints, which caused frontend /api/data 500s (~8% frontend errors from 17:55) and the KubeQuotaExceeded alert at 132.6%.\",\n      \"evidence\": \"[changes:33] row_id=33 time=2025-12-15 17:54:21 action=created kind=ResourceQuota namespace=otel-demo name=otel-demo-memory field= old_value=(not set) new_value={\\\"spec\\\": {\\\"hard\\\": {\\\"memory\\\": \\\"1503238553600m\\\"}}} | [objects:517] row_id=517 seen_at=2025-12-15 17:59:05.784004 kind=ResourceQuota namespace=otel-demo name=otel-demo-memory body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"ResourceQuota\\\",\\\"metadata\\\":{\\\"creationTimestamp\\\":\\\"2025-12-15T17:54:21Z\\\",\\\"managedFields\\\":[{\\\"apiVersion\\\":\\\"v1\\\",\\\"fieldsType\\\":\\\"FieldsV1\\\",\\\"fieldsV1\\\":{\\\"f:spec\\\":{\\\"f:hard\\\": | [events:323] row_id=323 time=2025-12-15 17:54:41 count=1 type=Warning reason=FailedCreate namespace=otel-demo kind=ReplicaSet name=ad-554b849958 message=Error creating: pods \\\"ad-554b849958-768hf\\\" is forbidden: exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi, limited: memory=1503238 | [events:319] row_id=319 time=2025-12-15 17:54:31 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=ad message=Scaled down replica set ad-554b849958 from 1 to 0 source=deployment-controller | [alerts:100] row_id=100 name=KubeQuotaExceeded severity=warning namespace=otel-demo subject=otel-demo-memory started=2025-12-15 17:55:01.141257 last_seen=2025-12-15 18:11:48 description=Namespace otel-demo is using 132.6% of its memory quota on cluster . labels={\\\"alertname\\\": \\\"KubeQuotaExceeded\\\", \\\"container\\\": \\\"ku\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ResourceQuota/otel-demo-memory\",\n      \"reasoning\": \"This ResourceQuota was created at 17:54:21 with hard memory \\\"1503238553600m\\\" (~1.4 GiB, apparently a milli-unit typo for ~1.4 TiB), which is already below the namespace's own memory requests (2126Mi before, 1901Mi after the ad pod was removed) as shown by the quota status hard=1503238553600m / used=1901Mi. In the same intervention the ad Deployment was restarted (scaled 1->0 at 17:54:31, 0->1 at 17:54:41), and every replacement pod was rejected with \\\"exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi\\\", leaving ad with no endpoints, which caused frontend /api/data 500s (~8% frontend errors from 17:55) and the KubeQuotaExceeded alert at 132.6%.\",\n      \"evidence\": \"[changes:33] row_id=33 time=2025-12-15 17:54:21 action=created kind=ResourceQuota namespace=otel-demo name=otel-demo-memory field= old_value=(not set) new_value={\\\"spec\\\": {\\\"hard\\\": {\\\"memory\\\": \\\"1503238553600m\\\"}}} | [objects:517] row_id=517 seen_at=2025-12-15 17:59:05.784004 kind=ResourceQuota namespace=otel-demo name=otel-demo-memory body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"ResourceQuota\\\",\\\"metadata\\\":{\\\"creationTimestamp\\\":\\\"2025-12-15T17:54:21Z\\\",\\\"managedFields\\\":[{\\\"apiVersion\\\":\\\"v1\\\",\\\"fieldsType\\\":\\\"FieldsV1\\\",\\\"fieldsV1\\\":{\\\"f:spec\\\":{\\\"f:hard\\\": | [events:323] row_id=323 time=2025-12-15 17:54:41 count=1 type=Warning reason=FailedCreate namespace=otel-demo kind=ReplicaSet name=ad-554b849958 message=Error creating: pods \\\"ad-554b849958-768hf\\\" is forbidden: exceeded quota: otel-demo-memory, requested: memory=225Mi, used: memory=1901Mi, limited: memory=1503238 | [events:319] row_id=319 time=2025-12-15 17:54:31 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=ad message=Scaled down replica set ad-554b849958 from 1 to 0 source=deployment-controller | [alerts:100] row_id=100 name=KubeQuotaExceeded severity=warning namespace=otel-demo subject=otel-demo-memory started=2025-12-15 17:55:01.141257 last_seen=2025-12-15 18:11:48 description=Namespace otel-demo is using 132.6% of its memory quota on cluster . labels={\\\"alertname\\\": \\\"KubeQuotaExceeded\\\", \\\"container\\\": \\\"ku\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 42,
+  "seconds": 221.4,
+  "input_tokens": 1998524,
+  "output_tokens": 26448,
+  "public_cost_usd": 0.0458,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/ResourceQuota/otel-demo-memory",
+        "normalized_gt_entity_id": null,
+        "reasoning": "The generated entity is a ResourceQuota named otel-demo-memory. The GT root-cause entity is a Namespace with id otel-demo-namespace-1, kind Namespace, and filter otel-demo. There is no explicit GT ResourceQuota entity or alias mapping this ResourceQuota to the Namespace entity, so this is not a confident match."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 0.0,
+      "true_positives": 0,
+      "false_positives": 1,
+      "missed_root_causes": 1,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/ResourceQuota/otel-demo-memory",
+          "normalized_gt_entity_id": null,
+          "reasoning": "The generated entity is a ResourceQuota named otel-demo-memory in namespace otel-demo, but the Ground Truth has no ResourceQuota entity. It does not confidently match the Namespace entity because the kind differs, and no alias or explicit equivalence links ResourceQuota to the namespace entity."
+        }
+      ]
+    },
+    "tests": {
+      "value": 0.0,
+      "true_positives": 0,
+      "false_positives": 1,
+      "missed_root_causes": 1,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/ResourceQuota/otel-demo-memory",
+          "normalized_gt_entity_id": null,
+          "reasoning": "The generated entity is a ResourceQuota named otel-demo-memory. The Ground Truth root-cause entity is a Namespace with id otel-demo-namespace-1 and kind Namespace. Although related to the namespace memory quota fault, there is no Ground Truth ResourceQuota entity and the kind/name do not confidently match the Namespace entity."
+        }
+      ]
+    }
+  }
+}

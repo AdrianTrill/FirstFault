@@ -1,0 +1,66 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-16",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"The shipping Deployment's QUOTE_ADDR was changed from http://quote:8080 to the scheme-less quote:0000, and the rollout's new pod carried that value. Its quote client then failed every call immediately with InvalidUri(InvalidFormat) and url.full \\\":///\\\", collapsing shipping to 100% errors and driving the shipping, checkout, and frontend error alerts; quote's lack of traffic is only a downstream symptom of this broken client address.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [events:357] row_id=357 time=2025-12-15 17:52:54 count=1 type=Normal reason=Started namespace=otel-demo kind=Pod name=shipping-5ffdc77bc8-755zn message=Started container shipping source=kubelet | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0 | [alerts:29] row_id=29 name=RequestErrorRate severity=warning namespace=otel-demo subject=shipping started=2025-12-15 17:55:07.148307 last_seen=2025-12-15 17:57:59 description=Request error rate in service shipping in namespace otel-demo is above 0 (current: 0.911111111111111) labels={\\\"alertname\\\": \\\"RequestErrorR\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's container env QUOTE_ADDR was edited from http://quote:8080 to the malformed value quote:0000, and the rollout immediately replaced the shipping pod (events 17:52:47-17:52:54). Every /get-quote call handled by the new pod then failed in microseconds with Http(http::Error(InvalidUri(InvalidFormat))) on the outbound POST (span url.full ':///'), so shipping returned 500 to checkout: shipping error share hits 100% from 17:54 and RequestErrorRate fires on shipping, checkout and frontend. The bad address makes the quote URL unparseable, so no network or quote-side problem is needed to explain the outage.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [spans:246579] row_id=246579 time=2025-12-15 17:52:57.625715 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=0692a9fda65b3c34 parent_span_id=3900cd229687ff6b service=shipping name=/get-quote kind=Server duration_ms=0.118108 status=Error status_message=Internal Server Error attributes={\\\"client.address\\\": \\\"100.96.4 | [events:357] row_id=357 time=2025-12-15 17:52:54 count=1 type=Normal reason=Started namespace=otel-demo kind=Pod name=shipping-5ffdc77bc8-755zn message=Started container shipping source=kubelet | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0 | [alerts:29] row_id=29 name=RequestErrorRate severity=warning namespace=otel-demo subject=shipping started=2025-12-15 17:55:07.148307 last_seen=2025-12-15 17:57:59 description=Request error rate in service shipping in namespace otel-demo is above 0 (current: 0.911111111111111) labels={\\\"alertname\\\": \\\"RequestErrorR\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/quote\",\n      \"reasoning\": \"Strongest alternative explanation: quote is shipping's only downstream dependency, its call volume collapses to 0 at 17:54 and NoRequestsDetected fires on it, so a broken/unreachable quote service would produce the same shipping failure and is worth testing next. The recorded traces argue against it (quote served 2,955 spans with 0 errors and the last successful shipping->quote POST completed at 17:52:51, just as the shipping pod was replaced), so this branch should be confirmed healthy and then discarded.\",\n      \"evidence\": \"[alerts:32] row_id=32 name=NoRequestsDetected severity=warning namespace=otel-demo subject=quote started=2025-12-15 17:55:22.343770 last_seen=2025-12-15 18:16:43 description=Service quote in namespace otel-demo has 0 requests labels={\\\"alertname\\\": \\\"NoRequestsDetected\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\"service_name\\\": \\\" | [service_health:471] row_id=471 time=2025-12-15 17:54:00 service=quote calls=0 errors=0 error_share=1.0 p95_ms=None | [spans:245887] row_id=245887 time=2025-12-15 17:52:51.123608 trace_id=294ae1252915e98aa23ca62272bfe877 span_id=a544e911ba10feb3 parent_span_id=5dfb970670a1bc58 service=shipping name=POST quote kind=Client duration_ms=1.791843 status=Unset status_message= attributes={\\\"http.request.method\\\": \\\"POST\\\", \\\"http.response.st\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's container env QUOTE_ADDR was edited from http://quote:8080 to the malformed value quote:0000, and the rollout immediately replaced the shipping pod (events 17:52:47-17:52:54). Every /get-quote call handled by the new pod then failed in microseconds with Http(http::Error(InvalidUri(InvalidFormat))) on the outbound POST (span url.full ':///'), so shipping returned 500 to checkout: shipping error share hits 100% from 17:54 and RequestErrorRate fires on shipping, checkout and frontend. The bad address makes the quote URL unparseable, so no network or quote-side problem is needed to explain the outage.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [spans:246579] row_id=246579 time=2025-12-15 17:52:57.625715 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=0692a9fda65b3c34 parent_span_id=3900cd229687ff6b service=shipping name=/get-quote kind=Server duration_ms=0.118108 status=Error status_message=Internal Server Error attributes={\\\"client.address\\\": \\\"100.96.4 | [events:357] row_id=357 time=2025-12-15 17:52:54 count=1 type=Normal reason=Started namespace=otel-demo kind=Pod name=shipping-5ffdc77bc8-755zn message=Started container shipping source=kubelet | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0 | [alerts:29] row_id=29 name=RequestErrorRate severity=warning namespace=otel-demo subject=shipping started=2025-12-15 17:55:07.148307 last_seen=2025-12-15 17:57:59 description=Request error rate in service shipping in namespace otel-demo is above 0 (current: 0.911111111111111) labels={\\\"alertname\\\": \\\"RequestErrorR\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 49,
+  "seconds": 236.5,
+  "input_tokens": 1850809,
+  "output_tokens": 38300,
+  "public_cost_usd": 0.0548,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/shipping",
+        "normalized_gt_entity_id": "shipping-deployment-1",
+        "reasoning": "The generated Deployment name is in namespace otel-demo and matches the GT shipping Deployment filter 'shipping\\b' and kind Deployment, making it a confident match to shipping-deployment-1."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 0.5,
+      "true_positives": 1,
+      "false_positives": 1,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/shipping",
+          "normalized_gt_entity_id": "shipping-deployment-1",
+          "reasoning": "Confident match: generated Deployment name 'shipping' in namespace otel-demo corresponds to GT Deployment entity shipping-deployment-1 with filter 'shipping\\b' and namespace otel-demo."
+        },
+        {
+          "submitted_entity_name": "otel-demo/Deployment/quote",
+          "normalized_gt_entity_id": null,
+          "reasoning": "No confident match: the Ground Truth contains no quote Deployment/group entity, and no explicit alias or metadata links this generated quote entity to a GT entity."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/shipping",
+          "normalized_gt_entity_id": "shipping-deployment-1",
+          "reasoning": "Generated entity is a Deployment named shipping in namespace otel-demo, which confidently matches GT group shipping-deployment-1 with kind Deployment, namespace otel-demo, and filter shipping\\b."
+        }
+      ]
+    }
+  }
+}
