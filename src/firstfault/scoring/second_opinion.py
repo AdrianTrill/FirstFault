@@ -4,6 +4,7 @@ The official matcher is GPT-5.5. Ours is the free DeepSeek model, so its work is
 """
 
 import re
+from fnmatch import fnmatch
 
 from firstfault.scoring.ground_truth import Entity, GroundTruth
 from firstfault.scoring.matcher import Match
@@ -38,5 +39,13 @@ def _fits(submitted: str, entity: Entity) -> bool:
         return False
     names = {name, name + POD_SUFFIX, re.sub(r"-[a-z0-9]{6,10}-[a-z0-9]{5}$", "", name)}
     return entity.name in names or any(
-        re.fullmatch(pattern, candidate) for pattern in entity.filter for candidate in names
+        _matches(pattern, candidate) for pattern in entity.filter for candidate in names
     )
+
+
+def _matches(pattern: str, name: str) -> bool:
+    """Some filters are written like *-web, which is not a valid regular expression."""
+    try:
+        return re.fullmatch(pattern, name) is not None
+    except re.error:
+        return fnmatch(name, pattern)

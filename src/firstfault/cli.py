@@ -16,6 +16,7 @@ from firstfault.data.download import (
 from firstfault.data.split import load_split
 from firstfault.harness import Harness, Investigate
 from firstfault.model import ModelClient
+from firstfault.report.doubts import worst_case
 from firstfault.report.edits import incidents_with_rule
 from firstfault.report.export import write_site_data
 from firstfault.report.summary import to_markdown
@@ -93,7 +94,8 @@ def report(
     with_rule = incidents_with_rule({run.incident for run in runs}, DataFolder())
     text = (
         f"{to_markdown(runs, with_rule)}\n"
-        f"Matcher check: {agreed} of {names} names agree with the ground truth's patterns.\n"
+        f"Matcher check: {agreed} of {names} names agree with the ground truth's patterns.\n\n"
+        f"{worst_case(runs, DataFolder(), with_rule)}"
     )
     (results.root / "summary.md").write_text(text)
     typer.echo(text)
