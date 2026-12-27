@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-3",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad Deployment's pod template runs the Java ad container with a 50m CPU limit and a 256Mi memory limit and defines no readiness probe. The container is pinned at its CPU quota (97% of CFS periods throttled), its working set climbs to 236MB (88% of the 256Mi limit) and it is OOMKilled (exit 137) at 21:36:58Z, so the ad gRPC server never accepts connections. Because no readiness probe is configured, the non-serving pod stays in the ad Service endpoints, so callers get ECONNREFUSED instead of being routed to a healthy backend. Every frontend error after the alert starts is grpc.oteldemo.AdService/GetAds on /api/data, which is exactly what drives the firing HighRequestErrorRate alerts on frontend and frontend-proxy (the proxy only relays the frontend's 5xx). Frontend and frontend-proxy are downstream symptoms; the ad workload's resource/probe configuration is the independent upstream cause.\",\n      \"evidence\": \"Alerts: HighRequestErrorRate (critical) firing for otel-demo/frontend and otel-demo/frontend-proxy since 2026-03-12T21:35:27Z through 21:58Z (values ~0.9-2.8); trace-derived error_rate metrics for both services jumped from 0.0 at 21:34:30 to 64 (frontend) and 180 (frontend-proxy) at 21:35:00. Traces: 284 frontend client spans grpc.oteldemo.AdService/GetAds with status Error (21:32:57-21:38:31, median duration 0.46 ms = fail-fast), each under an errored 'GET /api/data' span (284); after 21:35:27 100% of the 1155 error spans are this ad path (frontend GetAds + /api/data -> frontend-proxy ingress/'router frontend egress' -> load-generator GET) and 10 frontend tcp.connect spans report 'connect ECONNREFUSED 100.67.41.86:8080', which is the ClusterIP of the ad Service; no ad-service spans exist in the window. Pod status: pod ad-85d5cc9454-sz5hc container 'ad' lastState terminated reason=OOMKilled exitCode=137 finishedAt=2026-03-12T21:36:58Z, restartCount=1 and restarted at 21:36:59Z (K8s events: Created/Started container ad at 21:36:59); the pod still reports Ready because no readiness probe is defined. Metrics: ad container CPU pinned at ~0.048-0.049 cores against its 50m limit (21:33-21:37), container_cpu_cfs_throttled_periods_total/container_cpu_cfs_periods_total = 2400/2467 (97.3%) at 21:36:48; container_memory_working_set_bytes grew 3MB -> 236MB (88% of the 256Mi limit) by 21:36:48 just before the kill and container_memory_max_usage_bytes = 268435456 = exactly the 256Mi limit. Deployment spec: ad container resources.limits cpu=50m memory=256Mi (requests identical, QoS Guaranteed), no readinessProbe/livenessProbe.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 38,
+  "seconds": 244.9,
+  "input_tokens": 2526182,
+  "output_tokens": 45710,
+  "public_cost_usd": 0.0578,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": null,
+        "reasoning": "The generated entity name is Deployment/ad in namespace otel-demo. The ground-truth entities for this component use filters matching adservice (Pod filter adservice-.* and Service filter adservice\\b). There is no explicit alias or metadata linking the workload name 'ad' to the adservice GT entities, and Deployment-to-Pod equivalence requires the workload name to correspond, which it does not here."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

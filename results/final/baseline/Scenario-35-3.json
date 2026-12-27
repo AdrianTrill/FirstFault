@@ -1,0 +1,36 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-35",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad Deployment is the failing workload at the centre of the incident: its only pod ad-554b849958-fcl25 was OOMKilled (exit 137) at 17:54:35Z and never served again, which is the direct cause of every incident alert (ad NoRequestsDetected, ad CPUThrottlingHigh, frontend/frontend-proxy RequestErrorRate). Its pod template is independently misconfigured for a JVM service: a 450Mi memory limit (471,859,200 bytes) against a steady ~310MB working set, a 50m CPU limit that left the restarted JVM 97.7-99.96% CFS-throttled, and no readiness/liveness probes, so the Service kept routing frontend traffic to a container that could not answer. The chaos injection (listed separately) supplied the memory pressure, but it does not explain why a 310MB JVM died at 421MB, why the replacement container stayed CPU-starved at its 50m ceiling, or why traffic was still sent to the dead pod; removing those Deployment-level misconfigurations would have prevented the fatal OOMKill and the prolonged outage, so this entity is not reducible to the chaos experiment.\",\n      \"evidence\": \"OOMKill: pod ad-554b849958-fcl25 containerStatuses show lastState.terminated.reason=OOMKilled, exitCode=137, startedAt 17:17:34Z, finishedAt 17:54:35Z, restartCount=1, new container started 17:54:36Z (k8s_objects_raw.tsv). Resources: limits cpu=50m / memory=450Mi (container_memory_max_usage_bytes repeatedly equals 471,859,200 B after restart); working set flat ~310MB from 17:29-17:53Z, then 333.9MB at 17:54:17Z and 420.7MB at 17:54:29Z immediately before the kill; post-restart CPU pinned at ~0.047 cores of the 0.05 limit with CFS throttling ~97.7% (12,087/18,104 periods) versus ~13.5% before. Alerts: NoRequestsDetected service ad 18:02-18:11Z (value 0), CPUThrottlingHigh pod ad-554b849958-fcl25 18:10-18:11Z (99.96%), RequestErrorRate frontend-proxy from 17:42Z escalating to 1.5-4.6 after 17:57Z and frontend 17:58-18:10Z (1.35-4.57). Logs: ad log stream stops at 17:54:32.817Z (0 lines afterwards vs ~100-138/min before). Span metrics: frontend grpc.oteldemo.AdService/GetAds error spans go from 0/min before 17:56Z to 44-68/min afterwards while CartService/CheckoutService error spans stay at 0. Unrelated baseline alerts not caused by this entity: Watchdog, InfoInhibitor, KubeSchedulerDown/KubeControllerManagerDown (scheduler and controller-manager pods running, last restart 2025-12-11), PrometheusNotConnectedToAlertmanagers, KubeClientCertificateExpiration, and CPUThrottlingHigh on frontend-675fd7b5c5-cmhqq (steady ~27-37% across the entire window, no step change at 17:54Z).\"\n    },\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-ad-jvm-chaos\",\n      \"reasoning\": \"The Chaos Mesh Schedule otel-demo-ad-jvm-chaos is the independent upstream trigger of the outage. It had been dormant since 16:47Z (its earlier experiments were aimed at the previous pod ad-554b849958-f68hh, replaced during the 17:17Z redeploy) and resumed at 17:54:00Z, injecting JVMChaos into the live ad pod at 17:54:10Z. Ad memory jumped from 310MB to 421MB within 20 seconds and the container was OOMKilled 25 seconds later; the Schedule then re-injected the same chaos roughly every 60 seconds through 18:03Z, so the JVM never recovered and the ad service stayed dead. The 25 minutes before the resumption were completely healthy (flat memory, ~100 ad logs/min, no frontend 500s) and no other workload shows any fault, so this experiment is necessary to explain the sudden 17:54Z memory spike and the subsequent unrecoverable state.\",\n      \"evidence\": \"k8s events (namespace chaos-mesh, chaos-mesh.org/v1alpha1): last experiment before the gap was JVMChaos otel-demo-ad-jvm-chaos-g98db Recovered at 16:46:59Z and no chaos events occur between 16:47:05Z and 17:54:00Z; Schedule otel-demo-ad-jvm-chaos 'Spawned otel-demo-ad-jvm-chaos-4c7dg' at 17:54:00Z; JVMChaos 'Successfully apply chaos for otel-demo/ad-554b849958-fcl25/ad' at 17:54:10Z (4c7dg), 17:55:10Z (tdvvl), 17:56:15Z (7fjbx), 17:57:09Z (7zk5w), 17:58:06Z (t8tf2), 17:59:05Z (9jglq), 18:00:18Z (9626f), 18:01:20Z (t4jlc), 18:02:16Z (452d7) and 18:03:07Z (qttkp), each followed by TimeUp/Recovered ~50-60s later. Correlation: ad working set 310.5MB at 17:54:00Z -> 333.9MB at 17:54:17Z -> 420.7MB at 17:54:29Z -> OOMKilled 17:54:35Z; first frontend-proxy HTTP 500 on GET /api/data at 17:54:33Z; 241 HTTP 500s on /api/data between 17:54 and 17:58Z versus only 4 isolated 500s in the preceding 25 minutes; ad logs cease at 17:54:32.817Z. The earlier 16:29-16:46Z experiments targeted the old pod ad-554b849958-f68hh and produced no incident, confirming that the 17:54Z resumption against pod fcl25 is the change that started the failure.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 71,
+  "seconds": 387.2,
+  "input_tokens": 4899651,
+  "output_tokens": 65792,
+  "public_cost_usd": 0.0973,
+  "score": {
+    "value": 0.5,
+    "true_positives": 1,
+    "false_positives": 1,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": "ad-pod-1",
+        "reasoning": "Deployment/ad in namespace otel-demo matches the GT Pod entity ad-pod-1 with namespace otel-demo and filter ad-.* under workload kind equivalence."
+      },
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-ad-jvm-chaos",
+        "normalized_gt_entity_id": "otel-demo-ad-jvm-chaos",
+        "reasoning": "The generated chaos-mesh Schedule name otel-demo-ad-jvm-chaos matches the GT JVMChaos root-cause entity filter and namespace chaos-mesh; chaos Schedule matching the spawned chaos resource name is a confident match."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

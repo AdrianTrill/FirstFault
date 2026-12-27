@@ -2,7 +2,45 @@
 
 An AI agent that finds the root cause of Kubernetes incidents, measured on the public [ITBench-AA](https://artificialanalysis.ai/evaluations/itbench-aa) benchmark.
 
-**Status:** in development. Both agents are measured on the 12 development incidents. The final test on the 28 locked incidents comes next.
+## Result
+
+Both agents played 28 incidents that stayed locked until the code was frozen, three times each, with the same model:
+
+| | Standard agent | FirstFault |
+| --- | --- | --- |
+| Score | 32.8% | **72.6%** |
+| 95% interval | 20% to 47% | 58% to 86% |
+| Turns per run | 71 | 64 |
+| Minutes per run | 8.9 | 7.4 |
+| Cost per run | $0.09 | $0.09 |
+
+FirstFault scores **39.8 points higher** (95% interval, paired by incident: 23 to 56). It does better on 17 incidents, the same on 8 and worse on 3.
+
+The model is DeepSeek V4.1 Flash (1017) at maximum reasoning effort. It is self-hosted, so the runs were free. The cost is what the same tokens would cost at the median public price. Every run and its score is in [results/final](results/final). Don't compare the scores with the public leaderboard, which also covers 19 private incidents.
+
+### How much comes from one rule
+
+FirstFault is told that when a setting is edited and services are restarted within the same minute, the edited object is the root cause. That rule was written after seeing what the development answers expect. So its effect is shown apart, as decided before the test:
+
+| Incidents | Number | Standard agent | FirstFault | Lead (95% interval) |
+| --- | --- | --- | --- | --- |
+| The rule applies | 8 | 14.2% | 91.7% | 77.4 (56 to 93) |
+| All others | 20 | 40.3% | 65.0% | 24.7 (7 to 44) |
+
+### How far to trust the answer matcher
+
+A model decides whether a named entity is one of the expected ones. As a check, every match is compared with the name patterns in the answer files. 209 of 220 agree. The other 11 are all FirstFault's, and all were decided in its favour. Most are clearly right, such as an experiment with exactly the expected name. A few are debatable.
+
+Even if all 11 are counted as wrong, FirstFault leads by 27.9 points (13 to 43). But where the rule doesn't apply, only 8.1 points remain (-3 to 20), which could be chance.
+
+### Where it fails
+
+FirstFault found the real cause in 64 of 84 runs, the standard agent in 39. The other 20 went wrong like this:
+
+- **Never suspected (9 runs).** Six of these are unavoidable: in Scenario-26 and Scenario-27, the expected experiment appears nowhere in the recorded data. The other three are Scenario-3.
+- **Suspected, then dismissed by its test (6 runs).** Three of these are Scenario-80, a network fault between two services.
+- **No answer (4 runs).** It ran out of turns. Three of these are Scenario-31, a network policy that blocks the front end.
+- **Rejected by the matcher (1 run).** In Scenario-29, the matcher refused a name that it accepted in another run.
 
 ## How it works
 
@@ -13,23 +51,9 @@ An AI agent that finds the root cause of Kubernetes incidents, measured on the p
 
 All steps together get the same model and the same 100 turns as the standard agent.
 
-## Results on the development incidents
+## What each part adds
 
-DeepSeek V4.1 Flash (1017) at maximum reasoning effort, three runs on each of the 12 incidents:
-
-| | Standard agent | FirstFault |
-| --- | --- | --- |
-| Score | 30.1% | **73.6%** |
-| 95% interval | 8% to 55% | 51% to 93% |
-| Turns per run | 68 | 60 |
-| Minutes per run | 7.8 | 5.8 |
-| Cost per run | $0.09 | $0.08 |
-
-The difference is 43.5 points (95% interval, paired by incident: 18.5 to 69.4). FirstFault was tuned on these incidents, so expect less on the locked ones.
-
-The model is self-hosted, so the runs were free. The cost is what the same tokens would cost at the median public price. Every run and its score is in [results/development](results/development). Don't compare the scores with the public leaderboard, which also covers 19 private incidents.
-
-### What each part adds
+Measured on the 12 development incidents, three runs each. FirstFault was tuned on them.
 
 | Version | Score |
 | --- | --- |
@@ -43,52 +67,53 @@ The model is self-hosted, so the runs were free. The cost is what the same token
 | FirstFault without the rule about edits | 44.4% |
 
 - **The tools help most.** Replacing the shell with SQL and the dependency graph adds 26 points (7 to 49).
-- **The four steps add nothing measurable.** One plain conversation with the same tools and rule scores the same. Without the rule, the steps even lower the score. They stay for the final test because they were the planned design, and a tie is no reason to change it.
-- **The rule about edits came from the answers.** It says that when a setting is edited and services are restarted within the same minute, the edited object is the root cause. It was written after seeing what the development answers expect, so results are also shown apart:
+- **The four steps add nothing measurable.** One plain conversation with the same tools and rule scores the same. Without the rule, the steps even lower the score. They stayed because they were the planned design, and a tie was no reason to change it.
 
-| Incidents | Number | Standard agent | FirstFault |
-| --- | --- | --- | --- |
-| The rule applies | 5 | 8.9% | 76.7% |
-| All others | 7 | 45.2% | 71.4% |
-
-### Doubts about some expected answers
+## Doubts about some expected answers
 
 - **Scenario-13** expects a feature flag that was edited to make every payment fail. But once the payment service is back up, it shows no errors. The flag server copies its settings from the config map only when it starts, and no restart of it was recorded. The outage fits the restart of the payment service better. The rule about edits follows the benchmark anyway.
 - **Scenario-1 and Scenario-9** have an edit to the same flag, but expect different answers: the load generator in one, the config map in the other.
 - **Scenario-102** expects the namespace, while the official prompt's own example says to name the resource quota. Both agents name the quota and score 0.
 
-### Where this differs from the official setup
+## Where this differs from the official setup
 
-- **Answer matcher.** The official one is GPT-5.5. This project uses the same DeepSeek model for matching, to avoid paid APIs. Each answer is matched three times and the majority counts. As a check, every match is compared with the ground truth's own name patterns. So far, all 291 agree.
+- **Answer matcher.** The official one is GPT-5.5. This project uses the same DeepSeek model for matching, to avoid paid APIs. Each answer is matched three times and the majority counts. The section on the answer matcher above shows how far to trust it.
 - **Context window.** The server allows 262,144 tokens, less than the model's maximum, so Stirrup summarises long runs earlier.
 - **Sandbox.** The rules name no base image or memory limit. This uses `python:3.12-slim` with 2.5 GB.
 - **Cases the rules leave open.** A missing or invalid answer scores 0. A repeated name counts once. Alias groups that share a member are merged. An answer file counts even if the agent never calls the finish tool.
 
 ## How the test stays fair
 
-- **Locked incidents.** 12 of the 40 public incidents are for development. The other 28 can't be downloaded until the code is frozen. The [split](src/firstfault/data/split.json) was drawn with a fixed seed and committed before any data was downloaded.
+- **Locked incidents.** 12 of the 40 public incidents are for development. The other 28 couldn't be downloaded until the code was frozen, at the tag [`frozen`](https://github.com/AdrianTrill/FirstFault/tree/frozen). The [split](src/firstfault/data/split.json) was drawn with a fixed seed and committed before any data was downloaded.
 - **No answers in reach.** Answers are stored apart from the incidents, and only an explicit list of files is copied into the sandbox.
 - **No internet.** The standard agent's commands run in a Docker container without a network. FirstFault's SQL runs on a DuckDB connection that can't open files or change its own settings.
 - **Official scoring.** Names are matched with the published grading prompt, and the score is computed in Python: 0 if any root cause is missed, otherwise the share of named entities that are real root causes.
 - **Setup failures don't count.** A run that breaks because of the setup is logged and repeated, never scored as a wrong answer.
-- **Analysis fixed in advance.** The report's code, including the split by the rule about edits, was written before the locked incidents were downloaded.
 
 The [tests](tests) try to break each of these rules.
 
+### What happened during the final test
+
+- The model server failed for a few minutes. The 7 runs it interrupted were repeated.
+- One command of the standard agent hit the sandbox's memory limit. That run was repeated with 6 GB, before any score was known.
+- After scoring, the check on the answer matcher crashed on a pattern that isn't a valid regular expression. Fixing it changed no score. The worst case above was added after the test.
+
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/), Docker, about 10 GB of free disk space and any OpenAI-compatible API.
+You need [uv](https://docs.astral.sh/uv/), Docker, any OpenAI-compatible API, and 10 GB of free disk space for the development incidents or 35 GB for all.
 
 ```sh
 uv sync
 cp .env.example .env        # then fill in your API's address and key
-uv run firstfault download  # the 12 development incidents, about 9 GB
+uv run firstfault download  # the 12 development incidents
 uv run firstfault baseline  # 36 runs; continues where it stopped
 uv run firstfault run       # the same for FirstFault
 uv run firstfault score
 uv run firstfault report
 uv run pytest               # needs Docker running, but no API
 ```
+
+To repeat the final test, run `git checkout frozen`. Then add `--locked` to `download` and `--final` to the other commands.
 
 ## Data
 

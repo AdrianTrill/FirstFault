@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-3",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad Deployment's container resource limits are set far too low: CPU limit 50m (identical to the request) and memory limit 256Mi (identical to the request), instead of the otel-demo defaults (CPU limit 300m, memory limit 300Mi). This produced two failure modes in its single ad pod: (1) the ad container was CFS-throttled ~97.3% of scheduling periods (3386/3480) versus 5-10% for every other limit-bearing pod, starving the ad service of CPU; and (2) its working set climbed steadily to 236MB and hit the 256Mi cgroup limit exactly, so the container was OOMKilled (exit 137) at 21:36:58Z and restarted at 21:36:59Z, after which memory again grew from ~47MB to ~159MB within 60s, re-entering the same kill cycle. With no healthy ad backend, 100% of the frontend's AdService/GetAds calls failed (284/284 error spans, ~0.5ms fast-fail, zero ad-server spans) and therefore 100% of GET /api/data requests failed (284/284), which is exactly what surfaced as the critical HighRequestErrorRate alerts on frontend and frontend-proxy. Those two services are downstream symptoms (the proxy only mirrors frontend 5xx), and the ad pod is merely the instance that inherited this Deployment's limits, so the ad Deployment is the minimal upstream entity that independently introduced the incident.\",\n      \"evidence\": \"Pod ad-85d5cc9454-sz5hc status: restartCount=1; lastState.terminated.reason=OOMKilled, exitCode=137, startedAt 2026-03-12T21:32:43Z, finishedAt 2026-03-12T21:36:58Z (current run started 21:36:59Z). Deployment ad spec: resources.limits cpu=50m memory=256Mi, resources.requests cpu=50m memory=256Mi. Metrics: container_cpu_cfs_throttled_periods_total 3386 of container_cpu_cfs_periods_total 3480 (~97.3% throttled; by contrast accounting=10.2%, recommendation=5.6%, kafka-exporter=4.7%); container_memory_max_usage_bytes = 268,435,456 B = exactly the 256Mi limit; container_memory_working_set_bytes peaked 236MB (88% of limit) just before the OOMKill and re-grew 47MB->159MB in 60s afterwards (node_namespace_pod_container:container_memory_working_set_bytes). Traces: 284/284 grpc.oteldemo.AdService/GetAds spans status=Error between 21:32:57Z and 21:38:31Z with median duration 0.46ms (fast-fail, not timeout); 284/284 GET /api/data spans Error; zero spans emitted by the ad service itself; 10 frontend tcp.connect spans 'connect ECONNREFUSED 100.67.41.86:8080' where 100.67.41.86 is the ad Service ClusterIP. Alerts: HighRequestErrorRate severity=critical for otel-demo/frontend and otel-demo/frontend-proxy (activeAt 2026-03-12T21:35:27Z, firing in every snapshot through 21:58Z); InfoInhibitor on otel-demo pod ad-85d5cc9454-sz5hc (activeAt 2026-03-12T21:33:07Z), indicating an info-level CPUThrottlingHigh-class alert on the ad pod. Kubernetes events: ad container re-Created/Started at 21:36:59Z on ad-85d5cc9454-sz5hc, consistent with the OOMKill restart.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 43,
+  "seconds": 606.1,
+  "input_tokens": 2958883,
+  "output_tokens": 39967,
+  "public_cost_usd": 0.0577,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": null,
+        "reasoning": "The generated entity name is otel-demo/Deployment/ad. The Ground Truth ad-service entities use filters matching adservice (adservice\\b for Service and adservice-.* for Pod). A Deployment named ad does not explicitly match those filters, and no alias group links 'ad' to adservice or ad-pod-1/ad-service-1. Therefore no confident match can be established."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

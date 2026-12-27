@@ -1,0 +1,61 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-81",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition\",\n      \"reasoning\": \"The Schedule's shipping\\u2194quote network partition was paused at 16:49:01 (events:265) and resumed at 17:58:00 (events:637), and every run from then on partitioned both quote pods from the shipping pod (events:626-628) until recovery at :55 of each minute. Shipping's \\\"Requesting quote\\\" calls therefore hung, giving shipping p95 100ms->10000ms with 79% errors at 18:00 (service_health:495, service_health:496), while quote itself stayed healthy at 0 errors/2ms with inbound calls collapsing 144->18/min (service_health:428) \\u2014 quote was up but unreachable. This is the sole upstream fault: the checkout/frontend latency and error-rate alerts (e.g. alerts:22) are downstream, all 46 changes rows are unrelated tooling/RBAC object creations, and no otel-demo pod events occur after 17:23.\",\n      \"evidence\": \"[events:265] row_id=265 time=2025-12-15 16:49:01 count=1 type=Normal reason=Paused namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-qsw4z message=Experiment has been paused source=desiredphase | [events:637] row_id=637 time=2025-12-15 17:58:00 count=1 type=Normal reason=Spawned namespace=chaos-mesh kind=Schedule name=otel-demo-shipping-quote-network-partition message=Create new object: otel-demo-shipping-quote-network-partition-nh2wt source=schedule-cron | [events:626] row_id=626 time=2025-12-15 17:58:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-nh2wt message=Successfully apply chaos for otel-demo/quote-6b5877698d-sdl5b source=records | [events:628] row_id=628 time=2025-12-15 17:58:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-nh2wt message=Successfully apply chaos for otel-demo/shipping-75d58f5d84-6xkt9 source=records | [service_health:495] row_id=495 time=2025-12-15 17:59:00 service=shipping calls=72 errors=0 error_share=0.0 p95_ms=10000.0 | [service_health:496] row_id=496 time=2025-12-15 18:00:00 service=shipping calls=70 errors=106 error_share=1.0 p95_ms=10000.0 | [service_health:428] row_id=428 time=2025-12-15 17:59:00 service=quote calls=18 errors=0 error_share=0.0 p95_ms=2.0 | [alerts:22] row_id=22 name=RequestLatency severity=warning namespace=otel-demo subject=shipping started=2025-12-15 18:00:58.491930 last_seen=2025-12-15 18:02:48 description=Latency in service shipping in namespace otel-demo is above 1500ms (current: 9720s) labels={\\\"alertname\\\": \\\"RequestLatency\\\", \\\"namespace\\\": \\\"ot\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition\",\n      \"reasoning\": \"This Chaos Mesh Schedule was paused at 16:49:01 and resumed at 17:58:00, after which it spawned a fresh NetworkChaos run every minute that applied a network partition to both quote pods and the shipping pod (Applied events at 17:58:00). Within one minute shipping's p95 went from 100ms to 10s and errors rose to 79-100% while quote itself stayed healthy (0 errors, 2ms p95) but its call rate collapsed from ~144/min to 18/min, showing shipping could no longer reach quote; this cascaded into checkout/frontend error-rate and latency alerts.\",\n      \"evidence\": \"[events:265] row_id=265 time=2025-12-15 16:49:01 count=1 type=Normal reason=Paused namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-qsw4z message=Experiment has been paused source=desiredphase | [events:626] row_id=626 time=2025-12-15 17:58:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-nh2wt message=Successfully apply chaos for otel-demo/quote-6b5877698d-sdl5b source=records | [events:628] row_id=628 time=2025-12-15 17:58:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-nh2wt message=Successfully apply chaos for otel-demo/shipping-75d58f5d84-6xkt9 source=records | [events:637] row_id=637 time=2025-12-15 17:58:00 count=1 type=Normal reason=Spawned namespace=chaos-mesh kind=Schedule name=otel-demo-shipping-quote-network-partition message=Create new object: otel-demo-shipping-quote-network-partition-nh2wt source=schedule-cron | [service_health:495] row_id=495 time=2025-12-15 17:59:00 service=shipping calls=72 errors=0 error_share=0.0 p95_ms=10000.0 | [service_health:496] row_id=496 time=2025-12-15 18:00:00 service=shipping calls=70 errors=106 error_share=1.0 p95_ms=10000.0 | [service_health:428] row_id=428 time=2025-12-15 17:59:00 service=quote calls=18 errors=0 error_share=0.0 p95_ms=2.0 | [alerts:22] row_id=22 name=RequestLatency severity=warning namespace=otel-demo subject=shipping started=2025-12-15 18:00:58.491930 last_seen=2025-12-15 18:02:48 description=Latency in service shipping in namespace otel-demo is above 1500ms (current: 9720s) labels={\\\"alertname\\\": \\\"RequestLatency\\\", \\\"namespace\\\": \\\"ot\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition\",\n      \"reasoning\": \"This Chaos Mesh Schedule was paused at 16:49:01 and resumed at 17:58:00, after which it spawned a fresh NetworkChaos run every minute that applied a network partition to both quote pods and the shipping pod (Applied events at 17:58:00). Within one minute shipping's p95 went from 100ms to 10s and errors rose to 79-100% while quote itself stayed healthy (0 errors, 2ms p95) but its call rate collapsed from ~144/min to 18/min, showing shipping could no longer reach quote; this cascaded into checkout/frontend error-rate and latency alerts.\",\n      \"evidence\": \"[events:265] row_id=265 time=2025-12-15 16:49:01 count=1 type=Normal reason=Paused namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-qsw4z message=Experiment has been paused source=desiredphase | [events:626] row_id=626 time=2025-12-15 17:58:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-nh2wt message=Successfully apply chaos for otel-demo/quote-6b5877698d-sdl5b source=records | [events:628] row_id=628 time=2025-12-15 17:58:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=NetworkChaos name=otel-demo-shipping-quote-network-partition-nh2wt message=Successfully apply chaos for otel-demo/shipping-75d58f5d84-6xkt9 source=records | [events:637] row_id=637 time=2025-12-15 17:58:00 count=1 type=Normal reason=Spawned namespace=chaos-mesh kind=Schedule name=otel-demo-shipping-quote-network-partition message=Create new object: otel-demo-shipping-quote-network-partition-nh2wt source=schedule-cron | [service_health:495] row_id=495 time=2025-12-15 17:59:00 service=shipping calls=72 errors=0 error_share=0.0 p95_ms=10000.0 | [service_health:496] row_id=496 time=2025-12-15 18:00:00 service=shipping calls=70 errors=106 error_share=1.0 p95_ms=10000.0 | [service_health:428] row_id=428 time=2025-12-15 17:59:00 service=quote calls=18 errors=0 error_share=0.0 p95_ms=2.0 | [alerts:22] row_id=22 name=RequestLatency severity=warning namespace=otel-demo subject=shipping started=2025-12-15 18:00:58.491930 last_seen=2025-12-15 18:02:48 description=Latency in service shipping in namespace otel-demo is above 1500ms (current: 9720s) labels={\\\"alertname\\\": \\\"RequestLatency\\\", \\\"namespace\\\": \\\"ot\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 50,
+  "seconds": 326.9,
+  "input_tokens": 2993371,
+  "output_tokens": 43212,
+  "public_cost_usd": 0.0644,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition",
+        "normalized_gt_entity_id": "otel-demo-shipping-quote-network-partition",
+        "reasoning": "The generated chaos-mesh Schedule name matches the GT NetworkChaos root-cause entity's filter/name in the chaos-mesh namespace, and generated chaos resources matching the GT filter are confident matches for the spawned chaos resource."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition",
+          "normalized_gt_entity_id": "otel-demo-shipping-quote-network-partition",
+          "reasoning": "The generated Chaos Mesh Schedule name matches the ground-truth NetworkChaos filter/name in the chaos-mesh namespace, and the rules allow matching a spawned chaos resource by name and namespace correspondence."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition",
+          "normalized_gt_entity_id": "otel-demo-shipping-quote-network-partition",
+          "reasoning": "The generated Schedule name matches the GT NetworkChaos filter and namespace chaos-mesh, and per the chaos-mesh Schedule matching rule this is a confident match to the spawned NetworkChaos resource."
+        }
+      ]
+    }
+  }
+}

@@ -41,3 +41,5 @@ FirstFault minus the standard agent, paired by incident: 43.5% (18.5% to 69.4%)
 | Scenario-9 | 0% | 67% | 33% | 100% | 67% | 33% |
 
 Matcher check: 291 of 291 names agree with the ground truth's patterns.
+
+Worst case, with unconfirmed matches counted as wrong: 43.5% (18.5% to 69.4%) overall, 26.2% (0.0% to 57.1%) where the rule about edits doesn't apply.

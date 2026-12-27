@@ -1,0 +1,36 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-80",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/kafka\",\n      \"reasoning\": \"The kafka Deployment runs 2 replicas of a single-node KRaft broker: its pod template sets KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093 and provides no per-replica node id, so both pods start as KRaft controller node id 1 with their own __cluster_metadata logs and the cluster splits. The 'orders' topic exists in one broker's metadata but not the other, so checkout's Kafka producer gets 'request was for a topic or partition that does not exist on this broker' for every order, blocks for 60-90 s and then fails with 'circuit breaker is open'. Every /api/checkout request therefore exceeds frontend-proxy's 15 s timeout and returns 504, which produces the checkout and frontend-proxy RequestErrorRate/RequestLatency alerts and accounting's NoRequestsDetected (no orders ever reach the topic to be consumed). The failure is continuous from 17:33 to 18:03 and already affects 100% of checkout requests before the chaos-mesh otel-demo-checkout-kafka-network-partition NetworkChaos windows (17:54-18:02), so the broken Kafka deployment - not the chaos experiment and not any downstream service - is the independent upstream cause.\",\n      \"evidence\": \"Both brokers emit '[QuorumController id=1]' and '[SnapshotEmitter id=1]' and each writes its own __cluster_metadata snapshots (91 each, 17:33-18:03); kafka-ff7884766-skk8d logs 'Sent auto-creation request for Set(orders) to the active controller' 390x while kafka-ff7884766-xclnk answers '[QuorumController id=1] CreateTopics ... orders ... TOPIC_ALREADY_EXISTS' 390x, and skk8d alone answers 18,313 __consumer_offsets auto-creation requests; both log STALE_BROKER_EPOCH / StaleBrokerEpochException 177x ('Expected broker epoch 17, but got broker epoch 10'). checkout: 867 ERROR log lines ('kafka server: Request was for a topic or partition that does not exist on this broker', 'circuit breaker is open', plus one 'client has run out of available brokers ... dial tcp ... i/o timeout'); 'orders publish' spans are all Error with p50 59 s (max 97.5 s). frontend-proxy access log: 924 x 504 'UT response_timeout' on POST /api/checkout = 100% of /api/checkout requests in every minute 17:33-18:02 (614/614 before the chaos started, 285/285 during it). Trace 808a03161aecfce5c0bb32456d863198: frontend-proxy ingress Error at 15,000 ms, frontend POST /api/checkout 59,901 ms, checkout PlaceOrder 59,896 ms while every cart/product-catalog/currency/shipping/payment/email call completes in <100 ms, and 'orders publish' fails after 59,784 ms with 'circuit breaker is open'. Alerts explained: RequestErrorRate and RequestLatency for checkout and frontend-proxy (activeAt 17:34:31) and NoRequestsDetected for accounting (17:39-18:16). The remaining firing alerts in the window (KubeSchedulerDown, KubeControllerManagerDown, KubeClientCertificateExpiration, PrometheusNotConnectedToAlertmanagers, Watchdog, InfoInhibitor, CPUThrottlingHigh) are unrelated monitoring/cluster-plane noise - kube-scheduler and kube-controller-manager pods stayed Running/Ready with no new restarts throughout.\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad Deployment's container (pod ad-554b849958-4chjq) is capped at a 450Mi memory limit and its working set grew steadily into that limit, so the kubelet OOMKilled it at 17:52:12Z (exit code 137). The Java ad service then needed ~5 minutes to serve traffic again because its restart was heavily CPU-throttled at its 50m limit, so every frontend grpc AdService/GetAds call failed and the frontend's /api/data handler returned HTTP 500 until 17:59:44. This is a second, independent upstream cause: it fully explains the frontend RequestErrorRate alert (activeAt 17:53:31) and the ad NoRequestsDetected alert, and it is unrelated to the Kafka/checkout failure - the frontend emitted no /api/data 500s before 17:52:12 or after 17:59:44, and product-catalog and currency kept serving normally throughout.\",\n      \"evidence\": \"Pod ad-554b849958-4chjq containerStatuses: lastState.terminated reason=OOMKilled, exitCode=137, finishedAt=2025-12-15T17:52:12Z, restartCount=1; k8s events 'Created container: ad' at 17:52:12.487 and 'Started container ad' at 17:52:12.687. container_memory_working_set_bytes 423 MB at 17:33 rising to 470.7 MB at 17:52 (= cgroup limit 471,859,200 B / 450Mi, container_memory_max_usage_bytes pinned at the limit), dropping to 167 MB after the restart; container_cpu_cfs_throttled_periods_total jumped from 5,704 (17:51) to 6,080 (17:52) and 10,698 (18:00) as the JVM restarted under the 50m CPU limit. frontend-proxy access log: first HTTP 500 at 17:52:12.487 (0.5 s after the OOMKill), 365 x 500 on GET /api/data until 17:59:44, zero 500s before or after. Span metrics: frontend '/api/data' errors and frontend 'grpc.oteldemo.AdService/GetAds' errors rise in lockstep from 17:52 (+13, +67, +111, +106, ...) while product-catalog (~500 log lines/min) and currency (~80 log lines/min) stay flat. ad logs stop at 17:52:09 and resume at 17:57:04. Alerts explained: RequestErrorRate frontend (activeAt 17:53:31, firing 17:54-18:01) and NoRequestsDetected ad (17:59-18:01).\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 67,
+  "seconds": 375.7,
+  "input_tokens": 6190471,
+  "output_tokens": 63892,
+  "public_cost_usd": 0.0913,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 2,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/kafka",
+        "normalized_gt_entity_id": null,
+        "reasoning": "Generated entity is a Deployment named kafka, while the only matching GT entity is kafka-service-1 with kind Service and filter kafka\\b. Deployment/Service kind mismatch is not covered by the explicit Deployment/Pod equivalence rule, and there is no alias linking this Deployment to the GT Service."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No Ground Truth group, alias, or entity corresponds to an ad Deployment or ad service/pod in the provided GT definitions."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

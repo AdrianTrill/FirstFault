@@ -1,0 +1,61 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-20",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/product-catalog\",\n      \"reasoning\": \"The product-catalog Deployment's container image was changed to the unpullable quay.io/it-bench/hello-bench-invalid:1.0.0 at 17:50:05, and the same rollout scaled the last healthy ReplicaSet to zero, so the replacement pods never started an app container (ErrImagePull/401) and the Service's Endpoints ended up with only notReadyAddresses and zero ready addresses. The resulting total loss of product-catalog on ClusterIP 100.69.9.250 immediately broke checkout and recommendation gRPC calls, cascading into the frontend, frontend-proxy, checkout, recommendation and fraud-detection error spikes; all other otel-demo services' zero-call/error-share rows are traffic-starvation artifacts downstream of this, not independent faults.\",\n      \"evidence\": \"[changes:36] row_id=36 time=2025-12-15 17:50:05 action=updated kind=Deployment namespace=otel-demo name=product-catalog field=spec.template.spec.containers[product-catalog].image old_value=ghcr.io/open-telemetry/demo:2.1.3-product-catalog new_value=quay.io/it-bench/hello-bench-invalid:1.0.0 | [events:333] row_id=333 time=2025-12-15 17:50:09 count=1 type=Warning reason=Failed namespace=otel-demo kind=Pod name=product-catalog-56fbb5f966-8rw7j message=Failed to pull image \\\"quay.io/it-bench/hello-bench-invalid:1.0.0\\\": failed to pull and unpack image \\\"quay.io/it-bench/hello-bench-invalid:1.0.0\\\": failed to | [objects:333] row_id=333 seen_at=2025-12-15 17:50:42.647623 kind=Endpoints namespace=otel-demo name=product-catalog body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"Endpoints\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"endpoints.kubernetes.io/last-change-trigger-time\\\":\\\"2025-12-15T17:50:21Z\\\"},\\\"creationTimestamp\\\":\\\"2025-12-15T17:16:31Z\\\",\\\"labels\\\":{ | [spans:211447] row_id=211447 time=2025-12-15 17:50:13.257812 trace_id=e59dc1286fa48be53d719223ec25814a span_id=b8dfdc64bea2e82c parent_span_id=62bf93944a396efb service=recommendation name=/oteldemo.ProductCatalogService/ListProducts kind=Client duration_ms=4.72579 status=Error status_message=_InactiveRpcError: <_I | [service_health:133] row_id=133 time=2025-12-15 17:52:00 service=checkout calls=304 errors=182 error_share=0.5987 p95_ms=100.0 | [service_health:488] row_id=488 time=2025-12-15 17:52:00 service=recommendation calls=288 errors=234 error_share=0.8125 p95_ms=10.0 | [alerts:107] row_id=107 name=KubeDeploymentReplicasMismatch severity=warning namespace=otel-demo subject=product-catalog started=2025-12-15 17:50:42.434181 last_seen=2025-12-15 18:11:58 description=Deployment otel-demo/product-catalog has not matched the expected number of replicas for longer than 15 minutes on \"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/product-catalog\",\n      \"reasoning\": \"At 17:50:05 the product-catalog Deployment's container image was edited from ghcr.io/open-telemetry/demo:2.1.3-product-catalog to the unauthorized/nonexistent quay.io/it-bench/hello-bench-invalid:1.0.0. The replacement pod could not pull the image (401 UNAUTHORIZED -> ErrImagePull/ImagePullBackOff), and the same-minute restart scaled the old healthy ReplicaSet to 0 and killed its last pod, leaving the Service with only notReadyAddresses and zero ready endpoints. Every downstream failure then traces to ProductCatalogService returning UNAVAILABLE from 17:50:13 (frontend, recommendation, checkout gRPC calls), producing the 500s at frontend-proxy and the 50-100% error rates on frontend, checkout, recommendation and frontend-proxy, while accounting/currency/email/payment/quote/shipping/fraud-detection simply stopped receiving traffic.\",\n      \"evidence\": \"[changes:36] row_id=36 time=2025-12-15 17:50:05 action=updated kind=Deployment namespace=otel-demo name=product-catalog field=spec.template.spec.containers[product-catalog].image old_value=ghcr.io/open-telemetry/demo:2.1.3-product-catalog new_value=quay.io/it-bench/hello-bench-invalid:1.0.0 | [events:333] row_id=333 time=2025-12-15 17:50:09 count=1 type=Warning reason=Failed namespace=otel-demo kind=Pod name=product-catalog-56fbb5f966-8rw7j message=Failed to pull image \\\"quay.io/it-bench/hello-bench-invalid:1.0.0\\\": failed to pull and unpack image \\\"quay.io/it-bench/hello-bench-invalid:1.0.0\\\": failed to | [events:337] row_id=337 time=2025-12-15 17:50:13 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=product-catalog message=Scaled down replica set product-catalog-7c7f8b68dc from 1 to 0 source=deployment-controller | [events:338] row_id=338 time=2025-12-15 17:50:13 count=1 type=Normal reason=Killing namespace=otel-demo kind=Pod name=product-catalog-7c7f8b68dc-qz548 message=Stopping container product-catalog source=kubelet | [objects:467] row_id=467 seen_at=2025-12-15 17:50:42.708964 kind=Pod namespace=otel-demo name=product-catalog-56fbb5f966-h9xjk body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"Pod\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"openshift.io/required-scc\\\":\\\"restricted-v2\\\"},\\\"creationTimestamp\\\":\\\"2025-12-15T17:50:21Z\\\",\\\"generateName\\\":\\\"product-catalog-56f | [objects:333] row_id=333 seen_at=2025-12-15 17:50:42.647623 kind=Endpoints namespace=otel-demo name=product-catalog body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"Endpoints\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"endpoints.kubernetes.io/last-change-trigger-time\\\":\\\"2025-12-15T17:50:21Z\\\"},\\\"creationTimestamp\\\":\\\"2025-12-15T17:16:31Z\\\",\\\"labels\\\":{ | [spans:211447] row_id=211447 time=2025-12-15 17:50:13.257812 trace_id=e59dc1286fa48be53d719223ec25814a span_id=b8dfdc64bea2e82c parent_span_id=62bf93944a396efb service=recommendation name=/oteldemo.ProductCatalogService/ListProducts kind=Client duration_ms=4.72579 status=Error status_message=_InactiveRpcError: <_I | [service_health:133] row_id=133 time=2025-12-15 17:52:00 service=checkout calls=304 errors=182 error_share=0.5987 p95_ms=100.0 | [alerts:107] row_id=107 name=KubeDeploymentReplicasMismatch severity=warning namespace=otel-demo subject=product-catalog started=2025-12-15 17:50:42.434181 last_seen=2025-12-15 18:11:58 description=Deployment otel-demo/product-catalog has not matched the expected number of replicas for longer than 15 minutes on \"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/product-catalog\",\n      \"reasoning\": \"At 17:50:05 the product-catalog Deployment's container image was edited from ghcr.io/open-telemetry/demo:2.1.3-product-catalog to the unauthorized/nonexistent quay.io/it-bench/hello-bench-invalid:1.0.0. The replacement pod could not pull the image (401 UNAUTHORIZED -> ErrImagePull/ImagePullBackOff), and the same-minute restart scaled the old healthy ReplicaSet to 0 and killed its last pod, leaving the Service with only notReadyAddresses and zero ready endpoints. Every downstream failure then traces to ProductCatalogService returning UNAVAILABLE from 17:50:13 (frontend, recommendation, checkout gRPC calls), producing the 500s at frontend-proxy and the 50-100% error rates on frontend, checkout, recommendation and frontend-proxy, while accounting/currency/email/payment/quote/shipping/fraud-detection simply stopped receiving traffic.\",\n      \"evidence\": \"[changes:36] row_id=36 time=2025-12-15 17:50:05 action=updated kind=Deployment namespace=otel-demo name=product-catalog field=spec.template.spec.containers[product-catalog].image old_value=ghcr.io/open-telemetry/demo:2.1.3-product-catalog new_value=quay.io/it-bench/hello-bench-invalid:1.0.0 | [events:333] row_id=333 time=2025-12-15 17:50:09 count=1 type=Warning reason=Failed namespace=otel-demo kind=Pod name=product-catalog-56fbb5f966-8rw7j message=Failed to pull image \\\"quay.io/it-bench/hello-bench-invalid:1.0.0\\\": failed to pull and unpack image \\\"quay.io/it-bench/hello-bench-invalid:1.0.0\\\": failed to | [events:337] row_id=337 time=2025-12-15 17:50:13 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=product-catalog message=Scaled down replica set product-catalog-7c7f8b68dc from 1 to 0 source=deployment-controller | [events:338] row_id=338 time=2025-12-15 17:50:13 count=1 type=Normal reason=Killing namespace=otel-demo kind=Pod name=product-catalog-7c7f8b68dc-qz548 message=Stopping container product-catalog source=kubelet | [objects:467] row_id=467 seen_at=2025-12-15 17:50:42.708964 kind=Pod namespace=otel-demo name=product-catalog-56fbb5f966-h9xjk body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"Pod\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"openshift.io/required-scc\\\":\\\"restricted-v2\\\"},\\\"creationTimestamp\\\":\\\"2025-12-15T17:50:21Z\\\",\\\"generateName\\\":\\\"product-catalog-56f | [objects:333] row_id=333 seen_at=2025-12-15 17:50:42.647623 kind=Endpoints namespace=otel-demo name=product-catalog body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"Endpoints\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"endpoints.kubernetes.io/last-change-trigger-time\\\":\\\"2025-12-15T17:50:21Z\\\"},\\\"creationTimestamp\\\":\\\"2025-12-15T17:16:31Z\\\",\\\"labels\\\":{ | [spans:211447] row_id=211447 time=2025-12-15 17:50:13.257812 trace_id=e59dc1286fa48be53d719223ec25814a span_id=b8dfdc64bea2e82c parent_span_id=62bf93944a396efb service=recommendation name=/oteldemo.ProductCatalogService/ListProducts kind=Client duration_ms=4.72579 status=Error status_message=_InactiveRpcError: <_I | [service_health:133] row_id=133 time=2025-12-15 17:52:00 service=checkout calls=304 errors=182 error_share=0.5987 p95_ms=100.0 | [alerts:107] row_id=107 name=KubeDeploymentReplicasMismatch severity=warning namespace=otel-demo subject=product-catalog started=2025-12-15 17:50:42.434181 last_seen=2025-12-15 18:11:58 description=Deployment otel-demo/product-catalog has not matched the expected number of replicas for longer than 15 minutes on \"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 40,
+  "seconds": 312.4,
+  "input_tokens": 1667956,
+  "output_tokens": 40652,
+  "public_cost_usd": 0.052,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/product-catalog",
+        "normalized_gt_entity_id": "productcatalog-deployment-1",
+        "reasoning": "The generated entity is a Deployment in namespace otel-demo with name product-catalog, which confidently corresponds to the GT Deployment group productcatalog-deployment-1 (namespace otel-demo, kind Deployment, filter product-catalog-.*). The alias group also links this deployment to productcatalog-pod-1."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/product-catalog",
+          "normalized_gt_entity_id": "productcatalog-deployment-1",
+          "reasoning": "The generated entity is a Deployment named product-catalog in namespace otel-demo, which confidently matches the GT Deployment entity productcatalog-deployment-1 with filter product-catalog-.* in namespace otel-demo."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/product-catalog",
+          "normalized_gt_entity_id": "productcatalog-deployment-1",
+          "reasoning": "Generated entity is a Deployment in namespace otel-demo named product-catalog, which confidently matches GT group productcatalog-deployment-1 with kind Deployment, namespace otel-demo, and filter product-catalog-.*."
+        }
+      ]
+    }
+  }
+}

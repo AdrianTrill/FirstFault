@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-29",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"ad is the upstream entity that fails at the incident onset and is the only workload whose behaviour changes. At 17:53:00Z the paused Chaos Mesh Schedule chaos-mesh/Schedule/otel-demo-ad-jvm-return was resumed and from 17:53:10Z it applied a JVMChaos 'return' fault to the ad pod (otel-demo/ad-554b849958-sk6fg/ad) every minute until the end of the snapshot. From that exact second the ad service's gRPC GetAds handler throws runtime exceptions and ~87% of ad requests fail. Because the frontend /api/data route calls AdService/GetAds, each ad exception becomes an HTTP 500 returned through frontend-proxy, which produces the sustained RequestErrorRate burst on ad, frontend and frontend-proxy. The exceptions disappear during the 8-11s each minute while the JVMChaos is recovered (TimeUp/Recovered at HH:MM:55-57) and before the next experiment is applied (HH:MM:02-10) - proof that the ad service, not frontend, frontend-proxy or flagd, is the failing component. The ad pod is also the only pod with a metric anomaly (CPU usage and CFS throttling more than double after 17:53).\",\n      \"evidence\": \"CHAOS EVENTS: chaos-mesh namespace - JVMChaos otel-demo-ad-jvm-return-crqrb 'Experiment has been paused' at 16:47:11Z; zero 'Applied' events between 16:47:06Z and 17:53:10Z; Schedule otel-demo-ad-jvm-return resumed at 17:53:00Z and 'Successfully apply chaos for otel-demo/ad-554b849958-sk6fg/ad' at 17:53:10Z, then every minute (17:54:04Z ... 18:01:02Z) with TimeUp ~HH:MM:55 and Recovered ~HH:MM:56. LOGS: ad is the only service emitting error logs - 0 error lines before 17:53, then 453 SEVERE 'Exception while executing runnable io.grpc.internal.ServerImpl$JumpToApplicationThreadServerStreamListener$1HalfClosed@...' from 17:53:11.767Z to 18:02:15.741Z; 453 of 523 ad requests after 17:53 failed versus 0 of 1,276 before; the exception stream has 8-11s gaps at every minute boundary (17:54:05, 17:55:05, 17:56:02 ... 18:02:06) that line up one-for-one with the JVMChaos TimeUp/Recovered windows. FRONTEND-PROXY ACCESS LOGS (Envoy): 0 HTTP 500 before 17:53, then 453 HTTP 500 - all on GET /api/data* - starting 17:53:09.752Z; 433/453 (96%) occur within 500ms of an ad exception (median 4ms), i.e. a 1:1 ad-failure -> frontend-500 mapping. SPAN METRICS (traces_span_metrics_calls_total status_code=STATUS_CODE_ERROR): ad oteldemo.AdService/GetAds SERVER counter is flat 0 new errors/min from 17:29 to 17:53, then +76 to +180 per minute (0 -> 964 by 18:03); frontend grpc.oteldemo.AdService/GetAds, GET /api/data, executing api route /api/data, GET and frontend-proxy ingress / router frontend egress error counters rise in lockstep from 17:54. ALERTS: RequestErrorRate becomes continuously firing from the 17:54:38Z snapshot through 18:11Z (ad 0.83-1.28/s, frontend 3.91-4.93/s, frontend-proxy 0.97-2.40/s), whereas before 17:54 only intermittent noise-level values 0.009-0.044 were seen. METRIC ANOMALY: ad pod CPU rises from ~0.006 to ~0.014 cores and CFS throttling from ~13% to ~44% after 17:53 (limit 50m), and CPUThrottlingHigh fires for ad-554b849958-sk6fg at 18:09-18:11Z. EXCLUDED BACKGROUND NOISE (explains the remaining alerts but not the incident): 23 sporadic frontend-proxy 503s with response flag UC spread evenly over the whole 17:29-18:02 window (16 before / 7 after 17:53, ~0.1% of 22.5k requests) driving the early low-level frontend-proxy alert; periodic flagd EventStream DEADLINE_EXCEEDED reconnects every ~10 min that drive the low-level ad/fraud-detection/recommendation alerts both before and after the incident; and pre-existing monitoring alerts active since ~17:28 with no service impact (KubeControllerManagerDown, KubeSchedulerDown, PrometheusNotConnectedToAlertmanagers, KubeClientCertificateExpiration). No pod restarts, OOMKills, node pressure, memory growth or latency change anywhere in the namespace.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 67,
+  "seconds": 540.1,
+  "input_tokens": 6235457,
+  "output_tokens": 54563,
+  "public_cost_usd": 0.0849,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": "ad-pod-1",
+        "reasoning": "Generated workload is a Deployment named 'ad' in namespace 'otel-demo'. Under workload kind equivalence, this confidently matches the GT Pod entity 'ad-pod-1' whose filter 'ad-.*' targets ad workload pods in the same namespace."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

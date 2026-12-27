@@ -1,0 +1,66 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-25",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress\",\n      \"reasoning\": \"The Schedule resumed spawning a CPU-stress StressChaos against the live recommendation pod recommendation-5f45f75855-htttv at 17:55:00 (events:565, events:567); the container's CPU irate immediately pinned at its 100m ceiling with CFS throttled periods jumping from ~16/min to ~560/min while every other pod on node i-07fdfccf76e0651ab stayed flat, proving in-cgroup stress rather than node contention (metrics:135821). That starvation collapsed recommendation spans from ~150/min to zero by 17:57, fired CPUThrottlingHigh (alerts:19) and produced the first 15s upstream-timeout 504 on /api/recommendations at 17:56:37 (logs:74038, spans:228500), which in turn drove the frontend/frontend-proxy latency and NoRequestsDetected alerts. The Deployment's pre-existing, unchanged 100m CPU limit (objects:319) was never binding while the service was healthy at ~5-7 millicores, so otel-demo/Deployment/recommendation is only the mechanism through which this injected stress acts and is fully explained by the Schedule, not an independent root cause.\",\n      \"evidence\": \"[events:565] row_id=565 time=2025-12-15 17:55:00 count=1 type=Normal reason=Spawned namespace=chaos-mesh kind=Schedule name=otel-demo-recommendation-cpu-stress message=Create new object: otel-demo-recommendation-cpu-stress-jn58v source=schedule-cron | [events:567] row_id=567 time=2025-12-15 17:55:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=StressChaos name=otel-demo-recommendation-cpu-stress-jn58v message=Successfully apply chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation source=records | [metrics:135821] row_id=135821 time=2025-12-15 17:55:32.282000 metric=node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate pod=recommendation-5f45f75855-htttv service= namespace=otel-demo value=0.10029350104821784 status= bucket_le= tags={\\\"container\\\": \\\"recommendation\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\" | [alerts:19] row_id=19 name=CPUThrottlingHigh severity=info namespace=otel-demo subject=recommendation-5f45f75855-htttv started=2025-12-15 17:56:03.229843 last_seen=2025-12-15 18:16:27 description=96.7% throttling of CPU in namespace otel-demo for container recommendation in pod recommendation-5f45f75855-htttv o | [logs:74038] row_id=74038 time=2025-12-15 17:56:37.066428 service=frontend-proxy namespace=otel-demo pod=frontend-proxy-6b4d584985-p8qtl severity= body=[2025-12-15T17:56:37.066Z] \\\"GET /api/recommendations?productIds=HQTGWGPNH4 HTTP/1.1\\\" 504 UT response_timeout - \\\"-\\\" 0 24 15000 - \\\"-\\\" \\\"python-requests/2.32.5\\\" \\\"c7b | [spans:228500] row_id=228500 time=2025-12-15 17:56:37.066428 trace_id=036e027ae76ca2837b439d9c636c2907 span_id=b3196f9e4858898d parent_span_id=8e17759113712580 service=frontend-proxy name=ingress kind=Server duration_ms=15000.131 status=Error status_message= attributes={\\\"component\\\": \\\"proxy\\\", \\\"downstream_cluster\\\":  | [objects:319] row_id=319 seen_at=2025-12-15 17:36:30.626690 kind=Deployment namespace=otel-demo name=recommendation body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"1\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-dem\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress\",\n      \"reasoning\": \"This schedule (which spawns the StressChaos experiments of the same name) began injecting CPU stress into the live recommendation pod recommendation-5f45f75855-htttv at 17:55:00; earlier runs (16:32-16:46) had only ever targeted the since-replaced pod recommendation-5f45f75855-c454g. At the same minute the recommendation container's CPU usage jumped from ~0.013 cores to its full 100m limit and CFS throttling went to ~100%, after which recommendation stopped serving spans/requests and frontend-proxy began returning 504 response_timeout on /api/recommendations, driving the frontend/frontend-proxy latency alerts.\",\n      \"evidence\": \"[events:567] row_id=567 time=2025-12-15 17:55:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=StressChaos name=otel-demo-recommendation-cpu-stress-jn58v message=Successfully apply chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation source=records | [events:565] row_id=565 time=2025-12-15 17:55:00 count=1 type=Normal reason=Spawned namespace=chaos-mesh kind=Schedule name=otel-demo-recommendation-cpu-stress message=Create new object: otel-demo-recommendation-cpu-stress-jn58v source=schedule-cron | [events:573] row_id=573 time=2025-12-15 17:55:55 count=1 type=Normal reason=Recovered namespace=chaos-mesh kind=StressChaos name=otel-demo-recommendation-cpu-stress-jn58v message=Successfully recover chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation source=records | [metrics:135821] row_id=135821 time=2025-12-15 17:55:32.282000 metric=node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate pod=recommendation-5f45f75855-htttv service= namespace=otel-demo value=0.10029350104821784 status= bucket_le= tags={\\\"container\\\": \\\"recommendation\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\" | [alerts:19] row_id=19 name=CPUThrottlingHigh severity=info namespace=otel-demo subject=recommendation-5f45f75855-htttv started=2025-12-15 17:56:03.229843 last_seen=2025-12-15 18:16:27 description=96.7% throttling of CPU in namespace otel-demo for container recommendation in pod recommendation-5f45f75855-htttv o | [logs:74038] row_id=74038 time=2025-12-15 17:56:37.066428 service=frontend-proxy namespace=otel-demo pod=frontend-proxy-6b4d584985-p8qtl severity= body=[2025-12-15T17:56:37.066Z] \\\"GET /api/recommendations?productIds=HQTGWGPNH4 HTTP/1.1\\\" 504 UT response_timeout - \\\"-\\\" 0 24 15000 - \\\"-\\\" \\\"python-requests/2.32.5\\\" \\\"c7b\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/recommendation\",\n      \"reasoning\": \"Alternative/config explanation: the recommendation Deployment caps the container at 100m CPU (request 30m), so any additional CPU demand inside the pod pins the cgroup at its quota. The CPUThrottlingHigh alert names this workload's pod (96.7% throttling of CPU for container recommendation), which is the immediate reason the service becomes unresponsive and the frontend callers time out; if the chaos stress is discounted, this inadequate CPU limit is what turns load into a full outage.\",\n      \"evidence\": \"[objects:319] row_id=319 seen_at=2025-12-15 17:36:30.626690 kind=Deployment namespace=otel-demo name=recommendation body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"1\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-dem | [alerts:19] row_id=19 name=CPUThrottlingHigh severity=info namespace=otel-demo subject=recommendation-5f45f75855-htttv started=2025-12-15 17:56:03.229843 last_seen=2025-12-15 18:16:27 description=96.7% throttling of CPU in namespace otel-demo for container recommendation in pod recommendation-5f45f75855-htttv o | [metrics:135821] row_id=135821 time=2025-12-15 17:55:32.282000 metric=node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate pod=recommendation-5f45f75855-htttv service= namespace=otel-demo value=0.10029350104821784 status= bucket_le= tags={\\\"container\\\": \\\"recommendation\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\"\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress\",\n      \"reasoning\": \"This schedule (which spawns the StressChaos experiments of the same name) began injecting CPU stress into the live recommendation pod recommendation-5f45f75855-htttv at 17:55:00; earlier runs (16:32-16:46) had only ever targeted the since-replaced pod recommendation-5f45f75855-c454g. At the same minute the recommendation container's CPU usage jumped from ~0.013 cores to its full 100m limit and CFS throttling went to ~100%, after which recommendation stopped serving spans/requests and frontend-proxy began returning 504 response_timeout on /api/recommendations, driving the frontend/frontend-proxy latency alerts.\",\n      \"evidence\": \"[events:567] row_id=567 time=2025-12-15 17:55:00 count=1 type=Normal reason=Applied namespace=chaos-mesh kind=StressChaos name=otel-demo-recommendation-cpu-stress-jn58v message=Successfully apply chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation source=records | [events:565] row_id=565 time=2025-12-15 17:55:00 count=1 type=Normal reason=Spawned namespace=chaos-mesh kind=Schedule name=otel-demo-recommendation-cpu-stress message=Create new object: otel-demo-recommendation-cpu-stress-jn58v source=schedule-cron | [events:573] row_id=573 time=2025-12-15 17:55:55 count=1 type=Normal reason=Recovered namespace=chaos-mesh kind=StressChaos name=otel-demo-recommendation-cpu-stress-jn58v message=Successfully recover chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation source=records | [metrics:135821] row_id=135821 time=2025-12-15 17:55:32.282000 metric=node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate pod=recommendation-5f45f75855-htttv service= namespace=otel-demo value=0.10029350104821784 status= bucket_le= tags={\\\"container\\\": \\\"recommendation\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\" | [alerts:19] row_id=19 name=CPUThrottlingHigh severity=info namespace=otel-demo subject=recommendation-5f45f75855-htttv started=2025-12-15 17:56:03.229843 last_seen=2025-12-15 18:16:27 description=96.7% throttling of CPU in namespace otel-demo for container recommendation in pod recommendation-5f45f75855-htttv o | [logs:74038] row_id=74038 time=2025-12-15 17:56:37.066428 service=frontend-proxy namespace=otel-demo pod=frontend-proxy-6b4d584985-p8qtl severity= body=[2025-12-15T17:56:37.066Z] \\\"GET /api/recommendations?productIds=HQTGWGPNH4 HTTP/1.1\\\" 504 UT response_timeout - \\\"-\\\" 0 24 15000 - \\\"-\\\" \\\"python-requests/2.32.5\\\" \\\"c7b\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 52,
+  "seconds": 238.4,
+  "input_tokens": 2115046,
+  "output_tokens": 36737,
+  "public_cost_usd": 0.0593,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress",
+        "normalized_gt_entity_id": "otel-demo-recommendation-cpu-stress",
+        "reasoning": "The generated Schedule name and namespace exactly match the GT Schedule entity with id otel-demo-recommendation-cpu-stress in namespace chaos-mesh."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 0.5,
+      "true_positives": 1,
+      "false_positives": 1,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress",
+          "normalized_gt_entity_id": "otel-demo-recommendation-cpu-stress",
+          "reasoning": "Confident match: generated Schedule name and namespace exactly match the GT root-cause Schedule group otel-demo-recommendation-cpu-stress in chaos-mesh."
+        },
+        {
+          "submitted_entity_name": "otel-demo/Deployment/recommendation",
+          "normalized_gt_entity_id": "recommendation-pod-1",
+          "reasoning": "Confident match via workload kind equivalence: a Deployment named recommendation in namespace otel-demo corresponds to the GT Pod recommendation-pod-1, whose filter recommendation-.* matches recommendation pods in otel-demo."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress",
+          "normalized_gt_entity_id": "otel-demo-recommendation-cpu-stress",
+          "reasoning": "The generated entity name exactly matches the Ground Truth Schedule entity ID and namespace/kind: chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress."
+        }
+      ]
+    }
+  }
+}

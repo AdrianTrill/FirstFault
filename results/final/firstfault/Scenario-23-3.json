@@ -1,0 +1,61 @@
+{
+  "agent": "firstfault",
+  "incident": "Scenario-23",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/checkout\",\n      \"reasoning\": \"The checkout container image was edited at 17:54:47 to \\\"quay.io/it-bench/hello-bench-arm64\\\\n:1.0.0\\\", an invalid reference (embedded newline) that the kubelet rejects with InvalidImageName / \\\"invalid reference format\\\", so the rollout never produces a ready replica and the previously healthy checkout pod is deleted. With checkout unavailable, its Endpoints hold only notReadyAddresses, /api/checkout returns 500 while all other frontend routes stay 200, and every service downstream of checkout (payment, shipping, currency, email, accounting, fraud-detection, quote) drops to zero requests, matching the KubeDeploymentReplicasMismatch/KubePodNotReady and NoRequestsDetected alerts.\",\n      \"evidence\": \"[changes:46] row_id=46 time=2025-12-15 17:54:47 action=updated kind=Deployment namespace=otel-demo name=checkout field=spec.template.spec.containers[checkout].image old_value=ghcr.io/open-telemetry/demo:2.1.3-checkout new_value=quay.io/it-bench/hello-bench-arm64\\n:1.0.0 | [events:357] row_id=357 time=2025-12-15 17:54:49 count=1 type=Warning reason=Failed namespace=otel-demo kind=Pod name=checkout-d75b77f99-5mcsx message=Error: InvalidImageName source=kubelet | [events:358] row_id=358 time=2025-12-15 17:54:49 count=1 type=Warning reason=InspectFailed namespace=otel-demo kind=Pod name=checkout-d75b77f99-5mcsx message=Failed to apply default image tag \\\"quay.io/it-bench/hello-bench-arm64\\\\n:1.0.0\\\": couldn't parse image name \\\"quay.io/it-bench/hello-bench-arm64\\\\n:1.0.0\\\": inv | [events:359] row_id=359 time=2025-12-15 17:54:50 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=checkout message=Scaled down replica set checkout-5dccddf8bb from 1 to 0 source=deployment-controller | [objects:271] row_id=271 seen_at=2025-12-15 17:57:44.672021 kind=Deployment namespace=otel-demo name=checkout body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"2\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [alerts:24] row_id=24 name=KubeDeploymentReplicasMismatch severity=warning namespace=otel-demo subject=checkout started=2025-12-15 17:55:21.722145 last_seen=2025-12-15 18:16:55 description=Deployment otel-demo/checkout has not matched the expected number of replicas for longer than 15 minutes on cluster . label | [alerts:29] row_id=29 name=NoRequestsDetected severity=warning namespace=otel-demo subject=checkout started=2025-12-15 17:57:05.537734 last_seen=2025-12-15 18:16:55 description=Service checkout in namespace otel-demo has 0 requests labels={\\\"alertname\\\": \\\"NoRequestsDetected\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\"service_na\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/checkout\",\n      \"reasoning\": \"At 17:54:47 the checkout Deployment's container image was edited from ghcr.io/open-telemetry/demo:2.1.3-checkout to the malformed value \\\"quay.io/it-bench/hello-bench-arm64 :1.0.0\\\" (embedded space/newline), which kubelet cannot parse, so every new pod failed with InvalidImageName / \\\"invalid reference format\\\". The rollout simultaneously scaled the healthy checkout-5dccddf8bb pod to 0 at 17:54:50, leaving the checkout Service with no endpoints; frontend then returned 500s on POST /api/checkout from 17:55:35 and every downstream service (payment, shipping, currency, email, accounting, fraud-detection, quote) stopped receiving requests. This is the sole workload edit in the window and fully explains the frontend error-rate and NoRequestsDetected/PendingPods alerts.\",\n      \"evidence\": \"[changes:46] row_id=46 time=2025-12-15 17:54:47 action=updated kind=Deployment namespace=otel-demo name=checkout field=spec.template.spec.containers[checkout].image old_value=ghcr.io/open-telemetry/demo:2.1.3-checkout new_value=quay.io/it-bench/hello-bench-arm64\\n:1.0.0 | [events:358] row_id=358 time=2025-12-15 17:54:49 count=1 type=Warning reason=InspectFailed namespace=otel-demo kind=Pod name=checkout-d75b77f99-5mcsx message=Failed to apply default image tag \\\"quay.io/it-bench/hello-bench-arm64\\\\n:1.0.0\\\": couldn't parse image name \\\"quay.io/it-bench/hello-bench-arm64\\\\n:1.0.0\\\": inv | [events:357] row_id=357 time=2025-12-15 17:54:49 count=1 type=Warning reason=Failed namespace=otel-demo kind=Pod name=checkout-d75b77f99-5mcsx message=Error: InvalidImageName source=kubelet | [events:359] row_id=359 time=2025-12-15 17:54:50 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=checkout message=Scaled down replica set checkout-5dccddf8bb from 1 to 0 source=deployment-controller | [objects:271] row_id=271 seen_at=2025-12-15 17:57:44.672021 kind=Deployment namespace=otel-demo name=checkout body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"2\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [alerts:24] row_id=24 name=KubeDeploymentReplicasMismatch severity=warning namespace=otel-demo subject=checkout started=2025-12-15 17:55:21.722145 last_seen=2025-12-15 18:16:55 description=Deployment otel-demo/checkout has not matched the expected number of replicas for longer than 15 minutes on cluster . label | [alerts:29] row_id=29 name=NoRequestsDetected severity=warning namespace=otel-demo subject=checkout started=2025-12-15 17:57:05.537734 last_seen=2025-12-15 18:16:55 description=Service checkout in namespace otel-demo has 0 requests labels={\\\"alertname\\\": \\\"NoRequestsDetected\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\"service_na\"\n    }\n  ]\n}",
+      "tests": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/checkout\",\n      \"reasoning\": \"At 17:54:47 the checkout Deployment's container image was edited from ghcr.io/open-telemetry/demo:2.1.3-checkout to the malformed value \\\"quay.io/it-bench/hello-bench-arm64 :1.0.0\\\" (embedded space/newline), which kubelet cannot parse, so every new pod failed with InvalidImageName / \\\"invalid reference format\\\". The rollout simultaneously scaled the healthy checkout-5dccddf8bb pod to 0 at 17:54:50, leaving the checkout Service with no endpoints; frontend then returned 500s on POST /api/checkout from 17:55:35 and every downstream service (payment, shipping, currency, email, accounting, fraud-detection, quote) stopped receiving requests. This is the sole workload edit in the window and fully explains the frontend error-rate and NoRequestsDetected/PendingPods alerts.\",\n      \"evidence\": \"[changes:46] row_id=46 time=2025-12-15 17:54:47 action=updated kind=Deployment namespace=otel-demo name=checkout field=spec.template.spec.containers[checkout].image old_value=ghcr.io/open-telemetry/demo:2.1.3-checkout new_value=quay.io/it-bench/hello-bench-arm64\\n:1.0.0 | [events:358] row_id=358 time=2025-12-15 17:54:49 count=1 type=Warning reason=InspectFailed namespace=otel-demo kind=Pod name=checkout-d75b77f99-5mcsx message=Failed to apply default image tag \\\"quay.io/it-bench/hello-bench-arm64\\\\n:1.0.0\\\": couldn't parse image name \\\"quay.io/it-bench/hello-bench-arm64\\\\n:1.0.0\\\": inv | [events:357] row_id=357 time=2025-12-15 17:54:49 count=1 type=Warning reason=Failed namespace=otel-demo kind=Pod name=checkout-d75b77f99-5mcsx message=Error: InvalidImageName source=kubelet | [events:359] row_id=359 time=2025-12-15 17:54:50 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=checkout message=Scaled down replica set checkout-5dccddf8bb from 1 to 0 source=deployment-controller | [objects:271] row_id=271 seen_at=2025-12-15 17:57:44.672021 kind=Deployment namespace=otel-demo name=checkout body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"2\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [alerts:24] row_id=24 name=KubeDeploymentReplicasMismatch severity=warning namespace=otel-demo subject=checkout started=2025-12-15 17:55:21.722145 last_seen=2025-12-15 18:16:55 description=Deployment otel-demo/checkout has not matched the expected number of replicas for longer than 15 minutes on cluster . label | [alerts:29] row_id=29 name=NoRequestsDetected severity=warning namespace=otel-demo subject=checkout started=2025-12-15 17:57:05.537734 last_seen=2025-12-15 18:16:55 description=Service checkout in namespace otel-demo has 0 requests labels={\\\"alertname\\\": \\\"NoRequestsDetected\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\"service_na\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 45,
+  "seconds": 264.8,
+  "input_tokens": 2434883,
+  "output_tokens": 36275,
+  "public_cost_usd": 0.0565,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/checkout",
+        "normalized_gt_entity_id": "checkout-deployment-1",
+        "reasoning": "Generated Deployment name checkout in namespace otel-demo matches GT group checkout-deployment-1, whose kind is Deployment, namespace is otel-demo, and filter matches checkout-.*."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/checkout",
+          "normalized_gt_entity_id": "checkout-deployment-1",
+          "reasoning": "Generated entity is a Deployment named checkout in namespace otel-demo, which confidently matches GT group checkout-deployment-1 with kind Deployment, namespace otel-demo, and filter checkout-.*."
+        }
+      ]
+    },
+    "tests": {
+      "value": 1.0,
+      "true_positives": 1,
+      "false_positives": 0,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/checkout",
+          "normalized_gt_entity_id": "checkout-deployment-1",
+          "reasoning": "Generated entity is a Deployment named checkout in namespace otel-demo, which confidently matches GT group checkout-deployment-1 with kind Deployment, namespace otel-demo, and filter checkout-.*."
+        }
+      ]
+    }
+  }
+}

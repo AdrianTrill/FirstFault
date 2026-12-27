@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-25",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/recommendation\",\n      \"reasoning\": \"The recommendation workload is the independent root cause of the incident. Its single pod (recommendation-5f45f75855-htttv) was hit by a Chaos Mesh CPU-stress experiment (Schedule otel-demo-recommendation-cpu-stress in namespace chaos-mesh, which spawned StressChaos objects every minute and logged 'Successfully apply chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation' from 17:55:00Z to 18:03:00Z). The stressor saturated the recommendation container's 100m CPU limit and drove CFS throttling from ~4-6% to 96-100%, so the service stopped serving requests: recommendation span p50 went from ~3.8 ms to ~5.7 s at 17:55Z and no recommendation spans were exported after 17:55:14Z. Because the frontend synchronously calls recommendation for every product page, its gRPC ListRecommendations calls hung for 5-34 s, the frontend-proxy timed out at 15 s and returned 504s, which produced the RequestLatency/RequestErrorRate alerts on frontend and frontend-proxy and the NoRequestsDetected alert on the recommendation service. The pod stayed Running/Ready with 0 restarts and no OOMKills, confirming pure CPU starvation of this Deployment rather than a crash, node problem, or downstream dependency failure.\",\n      \"evidence\": \"Alerts: CPUThrottlingHigh firing for container recommendation in pod recommendation-5f45f75855-htttv since 2025-12-15T17:56:03Z (95.94%-96.98% throttling); NoRequestsDetected for service recommendation since 17:58:20Z; RequestLatency for frontend (2.0-8.3 s) and frontend-proxy (2.5-10.8 s) since 17:58:04Z; RequestErrorRate for frontend-proxy (0.017-0.117). K8s events (chaos-mesh ns): Schedule otel-demo-recommendation-cpu-stress 'Spawned' StressChaos every minute 17:55:00Z-18:03:00Z, each 'Applied' with message 'Successfully apply chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation' (18 applications). Metrics: container_cpu_cfs_throttled_periods_total/container_cpu_cfs_periods_total for pod recommendation-5f45f75855-htttv = 0.039 at 17:54Z, 0.959 at 17:55Z, 0.95-1.00 through 18:05Z (baseline ~0.05 for 17:32-17:54Z); container memory working set ~27 MiB before vs ~35-42 MiB after, far below the 160Mi limit (no OOM), pod restartCount 0. Traces: recommendation ListRecommendations p50 2.0 ms (17:54Z) -> 696.8 ms (17:55Z), zero recommendation spans after 17:55:14Z; frontend grpc RecommendationService/ListRecommendations p50 3.8 ms -> 5.7 s, p95 11.2 s, max 34.2 s from 17:55Z. Logs/traces at frontend-proxy: 55 requests 'GET /api/recommendations?... 504 UT response_timeout' with 15000 ms duration between 17:56:37Z and 18:03:41Z, all exclusively on the recommendation endpoint; load-generator GET spans erroring on the same traces.\"\n    }\n  ]\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 62,
+  "seconds": 435.9,
+  "input_tokens": 4980718,
+  "output_tokens": 42253,
+  "public_cost_usd": 0.0698,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/recommendation",
+        "normalized_gt_entity_id": "recommendation-pod-1",
+        "reasoning": "The generated Deployment in namespace otel-demo named recommendation confidently matches the GT Pod group recommendation-pod-1, whose filter recommendation-.* and namespace otel-demo correspond to the recommendation workload. Deployment and Pod are treated as equivalent for normalization when namespace and workload name correspond."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

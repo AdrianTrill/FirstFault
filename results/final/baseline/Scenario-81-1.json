@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-81",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition\",\n      \"reasoning\": \"The Chaos Mesh Schedule otel-demo-shipping-quote-network-partition repeatedly spawns NetworkChaos experiments that sever network traffic between the shipping pod and both quote pods. It resumed at 17:58:00Z (after being paused at 16:49:01Z) and from that instant shipping's GetQuote calls to quote hung for ~10s and failed. This is the upstream cause of the shipping /get-quote errors (p95 100ms -> 10,000ms), the checkout PlaceOrder errors/latency (checkout calls shipping synchronously), and the frontend /api/checkout errors and frontend-proxy 5xx/latency. quote itself stayed healthy (p95 2ms, zero error spans) while its request volume fell ~85%, proving the traffic was dropped on the network path rather than quote failing. shipping, quote, checkout, frontend and frontend-proxy are excluded as victims/intermediates/downstream symptoms fully explained by this partition. The other firing alerts (KubeSchedulerDown, KubeControllerManagerDown, KubeClientCertificateExpiration, PrometheusNotConnectedToAlertmanagers, Watchdog) have been active since ~17:35, predate the 17:58 onset and are unrelated infrastructure noise.\",\n      \"evidence\": \"K8s events (ns chaos-mesh): Schedule/otel-demo-shipping-quote-network-partition Spawned NetworkChaos nh2wt at 17:58:00, then every minute through 18:08:00 (wg96t, w588w, r952x, x4hvd, m59h5, sq968, 2c44x, 8h4xd, xb6sh, kx8th); each 'Experiment has started' -> 'Successfully apply chaos for otel-demo/shipping-75d58f5d84-6xkt9' + 'otel-demo/quote-6b5877698d-sdl5b' + 'otel-demo/quote-6b5877698d-x9hwt' -> 'Time up according to the duration' ~55s later -> 'Recovered'. PodNetworkChaos objects in otel-demo updated for the same 3 pods at the same timestamps (42 events each). Earlier 16:36-16:49 experiments targeted stale pods and a 'Paused' event was recorded at 16:49:01. Shipping logs: 100% of quote calls succeeded until 17:57:55; first 'Requesting quote' with no 'Sending Quote' at 17:58:22; in-flight calls completed when chaos lifted at 17:58:55; 1158 requests vs 854 successes overall. Metrics: shipping /get-quote and POST quote STATUS_CODE_ERROR 0 @17:59:14 -> 315 @18:09:14; shipping rate-based p95 100ms -> 10,000ms at 17:59:14; checkout PlaceOrder/HTTP POST errors 0 -> 315 and p95 200-400ms -> 10,000ms; frontend POST /api/checkout errors 44 -> 359 and frontend-proxy ingress errors 523 -> 841 over the same period; quote p95 stays 2ms with zero error spans while its request rate falls from ~450-650/2min to ~30-120/2min. Alerts: RequestLatency checkout 17:59:58, shipping 18:00:58, frontend-proxy 18:13:58; RequestErrorRate frontend/frontend-proxy 17:59:58, checkout/shipping 18:00:58.\"\n    }\n  ]\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 69,
+  "seconds": 476.4,
+  "input_tokens": 5965684,
+  "output_tokens": 54225,
+  "public_cost_usd": 0.0861,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition",
+        "normalized_gt_entity_id": "otel-demo-shipping-quote-network-partition",
+        "reasoning": "The generated chaos-mesh/Schedule name matches the GT NetworkChaos filter/name otel-demo-shipping-quote-network-partition in namespace chaos-mesh, and the rules allow matching spawned chaos resources by name and namespace."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

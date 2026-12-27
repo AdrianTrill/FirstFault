@@ -1,0 +1,36 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-26",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad service is the independent upstream cause behind the frontend-proxy error-rate alert. From 21:36 to 21:38 every failing trace ends in the frontend's grpc.oteldemo.AdService/GetAds client span (Error, median 0.45 ms) and no ad server span exists for any of those calls, i.e. the ad backend was not accepting/answering requests, so frontend /api/data returned 500 and the frontend-proxy ingress spans turned Error. ad is also the most resource-starved and the slowest backend in the snapshot: its container is pinned at its 150m CPU limit with 63% CFS throttling (next highest pod 9.8%), it owns the only multi-second backend span (a 2-5 s span at 21:38:53) and an inhibited info-level alert fired against the ad pod. frontend-proxy's HighRequestErrorRate (13-34% until 21:59:53) is therefore a downstream symptom of ad, not an independent cause.\",\n      \"evidence\": \"Traces 21:34:32-21:38:13: 178 frontend->grpc.oteldemo.AdService/GetAds Error spans (median 0.45 ms, max 61.8 ms) and zero ad server spans in 2,153 sampled spans; GetAds is the only failing leaf span at 21:36 (53 spans) and 21:37 (52 spans). Metrics: ad CFS throttling 63.2% vs <=9.8% for every other pod; ad CPU sum_irate ~0.150 cores (= its 150m limit) from 21:35:09 to 21:36:39; ad duration histogram has one span in the 2,000-5,000 ms bucket at 21:38:53 while every other backend stays <=50 ms; frontend-proxy's slowest span jumps from <=800 ms to the 2,000-5,000 ms bucket in that same sample; ad working set 74.7 MB -> 360.7 MB (limit 512Mi); ad error-span count 1. Alert: InfoInhibitor with namespace=otel-demo, pod=ad-7f4b99488b-z9rt9 firing 21:37:53-21:40:53 (inhibited info-level alert on the ad pod). Downstream alert: HighRequestErrorRate service_name=frontend-proxy severity=critical, activeAt 2026-03-12T21:45:05.692Z, values 0.133-0.344 through 21:59:53.\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/checkout\",\n      \"reasoning\": \"The checkout service is the second, independent upstream cause: two critical alerts fire on checkout's own service-level metrics - request latency at 15,000 ms (10x the 1,500 ms threshold) and request error rate 9-17% - continuously from 21:46:18 to the end of the snapshot at 21:59:53. No downstream entity accounts for this: throughout the observed telemetry every checkout span is <=100 ms and all of its dependencies (cart, currency, shipping, payment, email, product-catalog, kafka) show <=50 ms latency and zero (or, for cart, only 3) error spans, while the checkout pod is Ready with 0 restarts and no warning events or error logs. checkout does not call ad, so its failure is independent of the ad/frontend error path; the defect lies in the checkout Deployment itself (it also runs with only a 20Mi memory limit and GOMEMLIMIT=16MiB, leaving almost no headroom under load).\",\n      \"evidence\": \"Firing alerts: HighRequestLatency {service_name=checkout} severity=critical, activeAt 2026-03-12T21:46:18.556Z, value 15,000 (threshold 1,500 ms) in every sample through 21:59:53; HighRequestErrorRate {service_name=checkout} severity=critical, same activeAt, values 0.089-0.167 through 21:59:53. Metrics 21:35:53-21:40:23: checkout duration histogram grows 47 -> 447 spans with the slowest non-empty bucket at 100 ms (no span >100 ms); payment slowest bucket 50 ms; cart/currency/shipping/email/product-catalog <=6 ms; error spans: payment/shipping/currency/email/product-catalog 0, cart 3. Pod checkout-568449499f-77z8w on node i-0bb5c72a610a6aa7e: Ready, restarts=0, working set 12.6 MB of 20Mi, CPU 0.003 cores. No checkout warning events and no checkout error log lines in the snapshot.\"\n    }\n  ]\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 80,
+  "seconds": 584.8,
+  "input_tokens": 6208268,
+  "output_tokens": 120903,
+  "public_cost_usd": 0.1396,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 2,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No ground-truth entity matches an ad Deployment/Pod/Service by name, filter, alias, or kind in the provided GT."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/checkout",
+        "normalized_gt_entity_id": "checkout-pod-1",
+        "reasoning": "The generated Deployment/checkout corresponds by namespace and workload name to the GT checkout Pod entity filtered by checkout-.*; Deployment and Pod are equivalent for normalization here, and checkout-pod-1 is in the explicit checkout alias group."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

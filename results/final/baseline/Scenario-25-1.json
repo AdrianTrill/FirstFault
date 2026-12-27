@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-25",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/recommendation\",\n      \"reasoning\": \"The recommendation Deployment's only replica (pod recommendation-5f45f75855-htttv, container 'recommendation') was driven to its 100m CPU limit and throttled ~96-97% of CFS periods starting 17:55 UTC, so it stopped completing ListRecommendations calls. The container never crashed (restartCount=0, no OOM, memory flat at ~48MB) - it was purely CPU-starved, which makes this workload, not any downstream service, the origin of the incident. That saturation is the direct upstream cause of the firing alerts: CPUThrottlingHigh on this pod (activeAt 17:56:03Z), NoRequestsDetected on service recommendation (activeAt 17:58:20Z), and RequestLatency on frontend/frontend-proxy plus RequestErrorRate on frontend-proxy (all activeAt 17:58:04Z) which are the downstream symptoms of frontend gRPC calls to recommendation hanging until Envoy's 15s timeout returned 504s on /api/recommendations. The CPU load was injected into exactly this pod by Chaos Mesh Schedule chaos-mesh/otel-demo-recommendation-cpu-stress, whose per-minute StressChaos experiments begin at 17:55:00 and name otel-demo/recommendation-5f45f75855-htttv/recommendation, confirming this Deployment as the fault site. Alternative causes were checked and excluded: all 5 nodes are Ready with no Memory/Disk/PID pressure; frontend, frontend-proxy and otel-collector throttle ratios are unchanged across the window; fraud-detection pod restarts (17:33-17:37) recovered well before 17:55; the 8 sporadic frontend-proxy 503s (response_flags=UC on /api/products and /api/cart) are uncorrelated background noise; and KubeSchedulerDown, KubeControllerManagerDown, PrometheusNotConnectedToAlertmanagers and KubeClientCertificateExpiration were already active at 17:30-17:32, before the incident began.\",\n      \"evidence\": \"ALERTS (otel-demo): CPUThrottlingHigh pod=recommendation-5f45f75855-htttv container=recommendation activeAt 2025-12-15T17:56:03Z, 95.9-97.0% throttling, still firing at 96.7% in the final snapshot 18:16:27Z; NoRequestsDetected service=recommendation activeAt 17:58:20Z (value 0, firing 18:03-18:15); RequestLatency service=frontend and service=frontend-proxy activeAt 17:58:04Z (2,389ms / 2,691ms at 18:00, peaking 10,772ms / 7,734ms at 18:01, threshold 1500ms; the alert annotation mislabels these as seconds); RequestErrorRate service=frontend-proxy activeAt 17:58:04Z (0.067-0.25). METRICS (metrics/pod_recommendation-5f45f75855-htttv_raw.tsv): CPU limit 0.1 cores (request 0.03); node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate ~0.008-0.019 cores at 17:48-17:54 then pinned at 0.099-0.100 cores from 17:55 through 18:06; container_cpu_cfs_throttled_periods_total acceleration from ~15-30/min to ~570-760/min from 17:55 (throttle ratio ~5% before -> ~97% during); memory working set 42MB -> ~48MB and restartCount=0, so no OOMKill or CrashLoop. TRACES: recommendation server spans 45-70/min until 17:54, 9 at 17:55, then 0 from 17:56 to 18:05, while frontend -> recommendation calls keep arriving (49-61/min) with p95 168ms at 17:54 -> 10,968ms at 17:55 -> 31,511ms at 17:59 (max 34.2s); frontend-proxy p95 589ms -> 13,052ms and frontend p95 211ms -> 13,350ms. LOGS: frontend-proxy Envoy access logs show 50 x HTTP 504 on /api/recommendations?productIds=... with duration ~15,000ms between 17:56:37 and 18:03:41 (200s = 19,018; 503s only 8, all unrelated endpoints); recommendation service logs still show 'Receive ListRecommendations for product ids...' throughout, i.e. alive but starved. CHAOS EVIDENCE: namespace chaos-mesh Schedule otel-demo-recommendation-cpu-stress emitted 'Spawned' events every minute 17:55:00-18:03:00 (jn58v, gwd9j, tq59h, lwlmp, h7zr7, 6p484, vmtj8, flf8h, q55wg), each child StressChaos reporting 'Successfully apply chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation' (an earlier 16:32-16:46 run hit the previous pod ...-c454g); K8s event ingestion ends 18:03:08, while CPUThrottlingHigh is still firing at 18:16, consistent with continued stress. EXCLUDED: all nodes Ready with no pressure (i-02157bc0687ae3d30, i-036719a0a379a7e88, i-06be75f2c73bb15fa, i-07fdfccf76e0651ab, i-090d8714e85b1e5ca); frontend (24.7%->24.3%), frontend-proxy (4.2%->3.0%) and otel-collector (9.4%->8.1%) throttle ratios unchanged; fraud-detection-9fb7d885b-dz8j9 restarts/BackOff 17:33-17:37 recovered before the incident; data-recorder FailedScheduling and EBS VolumeFailedDelete events are transient/background; KubeSchedulerDown (17:31:01), KubeControllerManagerDown (17:30:59), PrometheusNotConnectedToAlertmanagers (17:31:23) and KubeClientCertificateExpiration (17:32:01) predate the 17:55 onset.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 62,
+  "seconds": 492.6,
+  "input_tokens": 4548350,
+  "output_tokens": 52427,
+  "public_cost_usd": 0.0822,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/recommendation",
+        "normalized_gt_entity_id": "recommendation-pod-1",
+        "reasoning": "The generated Deployment/recommendation in namespace otel-demo corresponds by workload name to the GT Pod entity recommendation-pod-1 (filter recommendation-.*, kind Pod, namespace otel-demo), under the Deployment/Pod workload-kind equivalence."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

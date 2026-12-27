@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-11",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/kafka\",\n      \"reasoning\": \"A kubectl rollout restart of the single-replica Kafka Deployment at 17:48:47Z took the only broker offline: the old pod kafka-ff7884766-pn5m2 was SIGTERM'd at 17:48:49 and the replacement kafka-5c9d7cc485-hrd97 did not start listening on 9092 until ~17:50:24. Because the Deployment has no readiness probe and no persistent volume, the kafka Service (100.65.62.181:9092) kept routing to the not-yet-ready broker and the new broker came up with an empty KRaft metadata log, losing all topics (orders was recreated from scratch). This is the independent upstream cause of the incident: checkout could not produce to the orders topic, so order-publish latency went from ~0.18 ms to 10-32 s and the checkout RequestLatency alert fired at 15 s; the frontend then timed out on checkout, producing 166 HTTP 504s and the frontend-proxy 40% RequestErrorRate alert. The third firing alert (ad RequestErrorRate 1.1%) is not part of this chain: ad GetAds spans all succeed and the single ad error is a recurring ~10-minute flagd EventStream 600 s DEADLINE_EXCEEDED that also fires at 17:21, 17:31 and 17:41, before the Kafka restart.\",\n      \"evidence\": \"Deployment otel-demo/kafka: pod-template annotation kubectl.kubernetes.io/restartedAt=2025-12-15T17:48:47Z, generation 1->2, new ReplicaSet kafka-5c9d7cc485. Events: Deployment kafka 'Scaled up replica set kafka-5c9d7cc485 from 0 to 1' 17:48:47; Pod kafka-ff7884766-pn5m2 'Killing - Stopping container kafka' 17:48:49; Pod kafka-5c9d7cc485-hrd97 'Started container kafka' 17:48:48. Kafka logs: WARN [QuorumController id=1] 'Performing controller activation. The metadata log appears to be empty. Appending 1 bootstrap record(s)' 17:50:17; 'Kafka Server started' 17:50:24; 'Created log for partition orders-0 ... initial high watermark 0' 17:50:28. Checkout ERROR logs 17:48:52-17:50:29 (48 lines): 'Failed to write message: kafka: client has run out of available brokers to talk to: dial tcp 100.65.62.181:9092: connect: connection refused' and 'circuit breaker is open'. Traces: checkout 'orders publish' median duration 0.17-0.19 ms until 17:47, first error 17:48:52, then 11-20 s median (max 32.3 s) from 17:49 onward; checkout PlaceOrder p95 ~25-31 s. frontend-proxy access logs: 166 x 504 (flags UT) on POST /api/checkout between 17:49:38 and 17:58:06. Firing alerts at 17:53:45Z: RequestLatency checkout (activeAt 17:51:18, value 15000 ms) and RequestErrorRate frontend-proxy (activeAt 17:51:18, value 0.40).\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 92,
+  "seconds": 388.9,
+  "input_tokens": 7788467,
+  "output_tokens": 52053,
+  "public_cost_usd": 0.0941,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/kafka",
+        "normalized_gt_entity_id": null,
+        "reasoning": "Generated entity is a Deployment named kafka in otel-demo. The closest GT entity is kafka-service-1, but its kind is Service. The stated Deployment/Pod equivalence does not apply to Service, and there is no explicit alias or other identifying metadata linking this Deployment to the kafka Service GT entity."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

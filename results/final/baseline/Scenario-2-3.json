@@ -1,0 +1,46 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-2",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad service Deployment runs with a 50m CPU limit, and the ad pod spent its entire start-up pinned against that limit: 96.6% of CFS periods were throttled by 17:24, so even its flagd flag-resolution gRPC calls could not complete. ResolveBoolean calls for adHighCpu/adManualGc hit DEADLINE_EXCEEDED, GetAds took 31-34 s, the frontend /api/data page took 32-35 s, and frontend-proxy's 15 s upstream timeout turned them into 504s. This is the upstream cause of the first user-facing error burst (frontend-proxy RequestErrorRate activeAt 17:24:50 and ad RequestErrorRate at 17:33:50), not a downstream symptom: flagd itself was healthy (server-side ResolveBoolean spans 0.0 ms, flagd pod CPU ~0.003 cores), so the delay is entirely inside the CPU-starved ad container. The separate, steady CPUThrottlingHigh info alert on the frontend pod (~35-38% throttling, activeAt 17:23:33 through 18:03) is a chronic condition spanning the whole window that does not correlate with either error burst and explains only the low-level baseline 503 rate, not the incident.\",\n      \"evidence\": \"Pod ad-554b849958-fbw9s: cpu limit 50m, container_cpu_cfs_throttled_periods 5181/5363 = 96.6% at 17:24, CPU usage pegged at 0.045 cores. Traces 17:24:29-31: 80 x ad flagd.evaluation.v1.Service/ResolveBoolean errors with rpc.grpc.status_code=4 (DEADLINE_EXCEEDED); 450 x frontend grpc.oteldemo.AdService/GetAds errors and 450 x GET /api/data errors. Span durations: ad GetAds 33,503 ms / 31,801 ms; ad resolve(adHighCpu) 9,599.9 ms / 5,000.4 ms; ad resolve(adManualGc) 2,900.6 ms / 4,300.5 ms; frontend GET /api/data 34,924 ms / 32,189 ms. frontend-proxy access logs: 20 x HTTP 504 'UT response_timeout' on GET /api/data between 17:24:03.659 and 17:24:26.245 (15,000 ms upstream timeout). flagd server-side ResolveBoolean spans 0.0 ms with status 2, flagd pod CPU ~0.003 cores and ~35 MB memory - flagd is not the bottleneck. Throttling fell away after the JVM warmed up (only 1,292 further throttled periods in the next 33 min), confirming the 50m limit leaves no start-up headroom.\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/cart\",\n      \"reasoning\": \"The cart Deployment was deliberately rollout-restarted at 17:46:20Z. It is a single-replica Deployment and the old pod was terminated at 17:46:23 - three seconds after the restart - before a ready replacement existed ('Now listening' only at 17:46:48, and the new pod was itself 100% CPU-throttled during start-up), giving ~30 s of complete cart unavailability. Every cart and checkout request in that gap failed, producing the largest error burst of the incident and driving the frontend, frontend-proxy, cart and checkout RequestErrorRate alerts. Cart's application logs contain no errors at all, so this is pure unavailability introduced by the rollout, not an application defect and not a downstream effect of another entity.\",\n      \"evidence\": \"Deployment otel-demo/cart annotation kubectl.kubernetes.io/restartedAt=2025-12-15T17:46:20Z, generation 1->2, new ReplicaSet cart-84889c965d, old cart-755465879b scaled down; ScalingReplicaSet/Scheduled/Started events at 17:46:20-17:46:23. Old pod cart-755465879b-rh5r4 logged 'Application is shutting down...' at 17:46:23; new pod cart-84889c965d-tkxdz started 17:46:22, connected to Redis 17:46:36, 'Now listening' 17:46:48 (container_cpu_cfs_throttled_periods 249/249 = 100% at 17:46 against its 45m limit). frontend-proxy access logs: 93 x HTTP 500 between 17:46:24.371 and 17:46:52.934 - POST /api/cart 52, GET /api/cart 23, POST /api/checkout 18 - and zero 500s before or after that interval. Matching frontend span-error deltas at the 17:47:32 scrape (CartService/AddItem +52, CartService/GetCart +23, CheckoutService/PlaceOrder +18, tcp.connect +7) and checkout's own CartService/GetCart +18 and PlaceOrder +18 at 17:48:32. Alerts: RequestErrorRate frontend 4.211 (activeAt 17:47:50), frontend-proxy 2.10 (17:43:50), checkout 0.3585 (17:48:50), cart 0.00996 (17:48:50). Cart service logs contain 10,903 Information lines and only 1 Warning, with normal GetCartAsync / AddItemAsync / EmptyCartAsync processing throughout 17:44-17:52 - no application-level failures.\"\n    },\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"The flagd feature-flag ConfigMap was modified during the incident window to switch the cart service's fault flag cartFailure from 'off' to 'on' - the demo's built-in 'Fail cart service' condition - and no other flag was touched. etcd resourceVersion ordering shows the ConfigMap write (RV 1599904) landed immediately before the cart replacement pod was created (RV 1599943, 17:46:22) and before the cart Deployment status update (RV 1599954, 17:46:23), i.e. the flag was flipped seconds before the 17:46:20Z cart rollout restart. The configuration change and the rollout together constitute the cart-failure event that produced the checkout/cart/frontend 5xx storm; the flag was still 'on' in the last snapshot at 17:53:26. This is the only configuration change in the cluster during the window and it is independent of the ad and fraud-detection failures.\",\n      \"evidence\": \"ConfigMap otel-demo/flagd-config (key demo.flagd.json): resourceVersion 1592282 in snapshots 17:28:25-17:43:27 with flags.cartFailure.defaultVariant='off' (all 13 flags off) -> resourceVersion 1599904 in snapshots 17:48:26 and 17:53:26 with flags.cartFailure.defaultVariant='on' (all other flags unchanged). RV ordering against cart objects in the same snapshot: flagd-config 1599904 < cart pod 1599943 (created 17:46:20, started 17:46:22) < cart Deployment 1599954 (status lastUpdateTime 17:46:23). Cart-side trace evidence: flagd.evaluation.v1.Service/EventStream error +1 at the 17:48:32 scrape, the only cart-side error in the window. No other ConfigMap or Deployment spec changes occurred in-window (the cart Deployment change is only the restartedAt annotation).\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/fraud-detection\",\n      \"reasoning\": \"fraud-detection's memory working set grew monotonically from ~354 MB at 17:24 to ~416 MB at 17:51 until it exceeded the Deployment's 400Mi (419.4 MB) container limit, and the container was OOMKilled (exit code 137) at 17:51:50. The restart removed the pod from its Kafka consumer group, produced a ~3 minute processing gap with a backlog replay, and memory is already climbing back toward the limit (397 MB five minutes after restart), so the Deployment's memory sizing against a leaking workload is an independent root cause unrelated to the cart or ad failures.\",\n      \"evidence\": \"Pod fraud-detection-9fb7d885b-v48vh containerStatuses.lastState.terminated: reason=OOMKilled, exitCode=137, startedAt=2025-12-15T17:16:57Z, finishedAt=2025-12-15T17:51:50Z, restartCount=1, running again since 17:51:51Z. container_memory_working_set_bytes: 353 MB (17:24) -> 400 MB (17:32) -> 413 MB (17:41) -> 416.4 MB at 17:51 vs limit 419,430,400 B (400Mi) = 99%; post-restart 170 MB (17:52) -> 227 -> 271 -> 387 -> 397 MB (17:56). CPU after restart 0.1056-0.1064 cores vs the 0.1 limit (100% throttled). Kafka log 17:52:34: 'Member consumer-fraud-detection-1-... in group fraud-detection has failed, removing it from the group'. fraud-detection logs stop after 17:51 and resume at 17:55:56 with a ~150-record Kafka backlog replay starting from count 27. Alert RequestErrorRate fraud-detection 0.0111 (activeAt 17:50:50).\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 83,
+  "seconds": 720.6,
+  "input_tokens": 7132123,
+  "output_tokens": 97351,
+  "public_cost_usd": 0.1299,
+  "score": {
+    "value": 0.25,
+    "true_positives": 1,
+    "false_positives": 3,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No Ground Truth entity matches an ad Deployment in namespace otel-demo; there is no corresponding GT group, alias, filter, or fault entity."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/cart",
+        "normalized_gt_entity_id": null,
+        "reasoning": "The GT cart entity cart-service-1 is a Service with filter cart\\\\b, while the generated entity is a Deployment. The allowed Deployment/Pod equivalence does not cover Deployment-to-Service matching, and no alias explicitly links them."
+      },
+      {
+        "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+        "normalized_gt_entity_id": "flagd-config",
+        "reasoning": "This is a confident match: GT group flagd-config has kind ConfigMap, namespace otel-demo, and name flagd-config, matching the generated entity exactly."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/fraud-detection",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No Ground Truth entity matches a fraud-detection Deployment in namespace otel-demo; there is no corresponding GT group, alias, filter, or fault entity."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

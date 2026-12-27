@@ -1,0 +1,31 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-11",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/kafka\",\n      \"reasoning\": \"The Kafka Deployment rollout restart at 17:48:47 (pod template annotation kubectl.kubernetes.io/restartedAt=2025-12-15T17:48:47Z) is the independent trigger of the incident. It replaced the only broker pod (kafka-ff7884766-pn5m2 SIGTERM 17:48:49 -> kafka-5c9d7cc485-hrd97) even though the Deployment stores its log dir on emptyDir with no PVC and defines no readiness/startup probe. The new broker started with an empty /tmp/kafka-logs, bootstrapped a de-novo KRaft cluster (17:50:17) and lost the orders topic, which had to be auto-created again at 17:50:25. Because there is no readiness probe, the kafka Service kept routing to the pod while the broker was not listening, so checkout received connection-refused on 100.65.62.181:9092 from 17:48:52 to 17:50:19 and its Kafka circuit breaker opened. After the broker came back, checkout 'orders publish' still took 8-32 s (vs ~0 ms before 17:48:49), holding checkout p95 at 15-22 s and causing POST /api/checkout 504s at frontend-proxy. This directly explains the checkout RequestLatency alert (15000 ms, active 17:51:18) and the frontend-proxy RequestErrorRate alert (0.4, active 17:51:18). The ad RequestErrorRate alert (0.0111, active 17:52:18) is unrelated chronic flagd EventStream deadline-exceeded noise - ad served every request without a single error span. The simultaneous flagd-config kafkaQueueProblems off->on patch (17:48:46) did not contribute: all 1,249 checkout feature-flag evaluations through 17:59:57 returned variant 'off', because flagd copies its config with an init container (/config-ro -> /config-rw emptyDir) at pod start and was never restarted after 17:17:28, so the new value was never loaded.\",\n      \"evidence\": \"ALERTS: RequestLatency service=checkout value=1.5e+04 activeAt 17:51:18Z; RequestErrorRate service=frontend-proxy value=0.4 activeAt 17:51:18Z; RequestErrorRate service=ad value=0.0111 activeAt 17:52:18Z (ad had 0 error spans; metric driven by a single chronic flagd EventStream DEADLINE_EXCEEDED client span). K8S EVENTS: Deployment kafka ScalingReplicaSet up kafka-5c9d7cc485 17:48:47 / down kafka-ff7884766 17:48:49; Pod kafka-ff7884766-pn5m2 Killing 17:48:49; Pod kafka-5c9d7cc485-hrd97 Started 17:48:48; kafka pod spec has no PVC and no readiness/liveness/startup probes. KAFKA LOGS: 'No logs found to be loaded in /tmp/kafka-logs' 17:50:22; 'metadata log appears to be empty ... de-novo KRaft cluster' 17:50:17; 'Kafka Server started' 17:50:24; CreateTopics orders SUCCESS 17:50:25. CHECKOUT LOGS: 'Failed to connect to broker kafka:9092: dial tcp 100.65.62.181:9092: connect: connection refused' 17:48:52-17:50:19; 'Failed to write message: ... circuit breaker is open' 17:48:52-17:50:29; 'Successful to write message ... duration: 25.09s' at 17:50:32 versus ~0.0001 s before 17:48:49, still 9-32 s through 17:58:28. TRACES: 39 checkout 'orders publish' error spans (31 circuit breaker open, 8 connection refused); checkout p95 0.18 s at 17:48:30 -> 18.5 s at 17:51:00, 15-22 s until 18:00; ~200 frontend-proxy POST /api/checkout 504 with response flag UT. EXCLUDED ALTERNATIVE: flagd-config kafkaQueueProblems patched off->on 17:48:46 but all 1,249 checkout feature_flag.evaluation events stayed 'off' through 17:59:57 and flagd was not restarted after 17:17:28 (init-config copies the ConfigMap to an emptyDir only at pod start), so the change never took effect.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 94,
+  "seconds": 999.6,
+  "input_tokens": 7351221,
+  "output_tokens": 112573,
+  "public_cost_usd": 0.1373,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/kafka",
+        "normalized_gt_entity_id": null,
+        "reasoning": "The generated entity is a Deployment named kafka, while the closest GT entity kafka-service-1 is a Service with filter kafka\\b. Deployment/Pod equivalence does not apply to Service kind, and there is no alias or other explicit evidence linking this Deployment to the GT Service entity."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

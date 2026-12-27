@@ -1,0 +1,41 @@
+{
+  "agent": "baseline",
+  "incident": "Scenario-80",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/kafka\",\n      \"reasoning\": \"The Kafka Deployment runs 2 broker replicas but is configured as a single-node KRaft quorum (KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093) with no per-pod KAFKA_NODE_ID, and the 'kafka' Service load-balances port 9093 across both pods. Both brokers therefore register as controller/broker node ID 1 (both pods log '[QuorumController id=1]' and 'nodeId=1'), producing a KRaft split-brain: constant StaleBrokerEpochException ('Expected broker epoch 17, but got broker epoch 10'), repeated auto-creation of __consumer_offsets/orders, and leaderless partitions for the 'orders' topic. Checkout's synchronous Kafka publish to 'orders' therefore fails/retries (536 error spans, 38s-97s per publish), which is the direct upstream cause of the checkout latency/error-rate alerts, the frontend-proxy 504s on /api/checkout, and accounting receiving no orders. This failure exists from pod start (17:22) and is independent of the later chaos network partition.\",\n      \"evidence\": \"Deployment kafka spec: replicas=2, env KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093, KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093, no KAFKA_NODE_ID; Service kafka (100.71.78.255) exposes 9092/9093 to both broker pods. Kafka logs 17:33-18:03: both kafka-ff7884766-xclnk and kafka-ff7884766-skk8d emit '[QuorumController id=1]' / 'nodeId=1'; 177x 'assignReplicasToDirs: event failed with StaleBrokerEpochException ... Expected broker epoch 17, but got broker epoch 10'; 18,313x 'Sent auto-creation request for Set(__consumer_offsets)'; 'Node 1 disconnected'. Checkout logs: 391x 'client/metadata found some partitions to be leaderless', 99x 'Request was for a topic or partition that does not exist on this broker', 767x 'Failed to write message: circuit breaker is open' (17:33:41-18:02:07). Traces: 536 checkout 'orders publish' ERROR spans (peer.service=kafka, topic orders partition 0), p50 59s, max 97.6s, status messages 'circuit breaker is open'/'topic or partition does not exist'. frontend-proxy access logs: 899/899 POST /api/checkout returned 504 response_timeout (17:33-18:03). Service metrics: accounting 'orders receive' counter never increases (0 orders consumed). Firing alerts: RequestErrorRate{checkout}, RequestLatency{checkout}, RequestErrorRate{frontend-proxy}, RequestLatency{frontend-proxy}, NoRequestsDetected{accounting}.\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad container has a 450Mi memory limit (471,859,200 bytes) but its JVM is not container-aware (no -Xmx/-XX:MaxRAMPercentage; the JVM heap limit reports 8.28GB), so its heap/working set grows until it hits the cgroup limit. At 17:52 the working set reached 470.7MB (99.8% of the limit) and the container was OOM-killed and restarted in place at 17:52:12 (Pod Pulled/Created/Started events for ad-554b849958-4chjq). With no readiness/startup probes and a 50m CPU limit that throttled the JVM at ~100% after restart, the ad service did not log 'Ad service starting.' until 17:57:04 and 'started listening on 8080' until 17:59:04, serving no requests from 17:52:09 to 17:59:57. This is the independent upstream cause of the frontend 5xx on /api/data and of the ad NoRequestsDetected alert.\",\n      \"evidence\": \"Deployment ad: memory limit 450Mi, cpu limit 50m, no liveness/readiness/startup probes, no JVM heap sizing env. cAdvisor: ad container memory working set 423MB at 17:33 rising linearly to 470.7MB at 17:52 (limit 471.9MB, 99.8%), then drops to ~166MB after restart; container_memory_max_usage_bytes 469,696,512 B at 17:52. JVM metrics: committed heap 522MB (> 450Mi container limit) before restart, JVM max heap 8.28GB (not container-aware). K8s events: ad-554b849958-4chjq container Pulled/Created/Started at 17:52:12Z. Ad logs: last request 17:52:09, 'Ad service starting.' 17:57:04, 'Ad service started, listening on 8080' 17:59:04, requests resume 17:59:57; CPU throttling ratio ~1.0 during 17:54-18:00. frontend-proxy logs: POST/GET /api/data returns 500 from 17:52:12 through ~17:59 (365x 500, 2ms fast-fail) then 9x 504 until 18:02; frontend span metrics show grpc.oteldemo.AdService/GetAds errors ~50/min from 17:52 to 18:00. Firing alerts: RequestErrorRate{frontend} (activeAt 17:53:31), NoRequestsDetected{ad} (activeAt 17:54:22).\"\n    },\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-checkout-kafka-network-partition\",\n      \"reasoning\": \"An independent, transient Chaos Mesh network-partition fault was active against the checkout and kafka pods during 17:54-18:02 (the Schedule spawned a new NetworkChaos job every minute; each job applied PodNetworkChaos rules to checkout-5dccddf8bb-vn95l and both kafka brokers and was recovered ~55s later). During exactly those windows checkout could no longer reach Kafka at all, producing TCP i/o timeouts to the kafka ClusterIP that the Kafka split-brain alone does not explain (before 17:54 and after 18:02 checkout could reach the brokers and received leaderless-partition metadata instead). This is a separate upstream cause of additional checkout publish failures/latency in the incident window.\",\n      \"evidence\": \"Kubernetes events in chaos-mesh: Schedule otel-demo-checkout-kafka-network-partition 'Spawned' NetworkChaos jobs at 17:54:00, 17:55, 17:56, 17:57, 17:58, 17:59, 18:00, 18:01, 18:02; NetworkChaos 'Started/Applied' and 'Recovered/TimeUp' ~55s later; PodNetworkChaos 'Updated' events for otel-demo/checkout-5dccddf8bb-vn95l, otel-demo/kafka-ff7884766-xclnk and otel-demo/kafka-ff7884766-skk8d. Checkout logs: 19x 'read tcp 100.96.1.134->100.71.78.255:9092: i/o timeout', 11x 'Failed to connect to broker kafka:9092: dial tcp 100.71.78.255:9092: i/o timeout' and 1x 'client has run out of available brokers to talk to ... i/o timeout' between 17:54:37 and 18:02:39 (none before 17:54 or after 18:02).\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 84,
+  "seconds": 611.1,
+  "input_tokens": 7689330,
+  "output_tokens": 64396,
+  "public_cost_usd": 0.0978,
+  "score": {
+    "value": 0.3333333333333333,
+    "true_positives": 1,
+    "false_positives": 2,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/kafka",
+        "normalized_gt_entity_id": null,
+        "reasoning": "Generated entity is an otel-demo Deployment named kafka. The only Kafka-related GT entity is kafka-service-1, which is a Service with filter kafka\\\\b. Deployment-to-Service is not a supported equivalence, and there is no explicit alias or other metadata establishing a confident match."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No GT group, alias, or filter corresponds to an ad Deployment/Pod/service in the otel-demo namespace."
+      },
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-checkout-kafka-network-partition",
+        "normalized_gt_entity_id": "otel-demo-checkout-kafka-network-partition",
+        "reasoning": "Generated chaos-mesh/Schedule entity name matches the GT filter for otel-demo-checkout-kafka-network-partition in the chaos-mesh namespace, and the rules allow matching a spawned chaos Schedule to the corresponding chaos resource."
+      }
+    ]
+  },
+  "draft_scores": {}
+}
