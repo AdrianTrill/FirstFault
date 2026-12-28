@@ -53,7 +53,7 @@ def plain_time(time: str) -> str:
 
 
 def _versions(
-    body: Json, replica_sets: Sequence[Json], events: Iterable[Json]
+    body: Json, replica_sets: Sequence[Json], events: Sequence[Json]
 ) -> Iterator[Version]:
     """Rebuild the object as it was after each edit. Values edited later are marked as unknown."""
     edits = _edits(body)
@@ -63,7 +63,7 @@ def _versions(
         for replica_set in replica_sets
         if uid in [owner["uid"] for owner in replica_set["metadata"].get("ownerReferences") or []]
     ]
-    templates = _templates(body, edits, own)
+    templates = _templates(edits, own, events)
     scalings = [*_scalings(own, events)]
     created = plain_time(body["metadata"].get("creationTimestamp", ""))
     moments = {
@@ -77,6 +77,8 @@ def _versions(
     for moment in sorted(moments):
         version = deepcopy(body)
         version["metadata"].pop("managedFields", None)
+        # Without this, going back to earlier values would look like one and the same version.
+        version["metadata"]["resourceVersion"] = f"rebuilt for {moment}"
         for time, paths in edits:
             if time > moment and len(paths) <= FEW:
                 _forget(version, paths)
@@ -108,25 +110,46 @@ def _edits(body: Json) -> list[tuple[str, list[Path]]]:
 
 
 def _templates(
-    deployment: Json, edits: list[tuple[str, list[Path]]], replica_sets: Iterable[Json]
+    edits: list[tuple[str, list[Path]]], replica_sets: Iterable[Json], events: Sequence[Json]
 ) -> list[tuple[str, Json]]:
-    """List a deployment's pod templates with the time each came into use."""
-    found: dict[int, tuple[str, Json]] = {}
+    """List a deployment's pod templates with the time each came into use.
+
+    Going back to an earlier template reuses its replica set, so one can stand for several uses.
+    """
+    uses = []
     for body in replica_sets:
         metadata = body["metadata"]
-        # After a rollback, a replica set carries its new number, and its old ones as history.
         notes = metadata.get("annotations") or {}
-        numbers = f"{notes.get(REVISION_HISTORY, '')},{notes.get(REVISION, '0')}".strip(",")
+        numbers = [*notes.get(REVISION_HISTORY, "").split(","), notes.get(REVISION, "0")]
         template = deepcopy(body["spec"]["template"])
         template["metadata"].get("labels", {}).pop("pod-template-hash", None)
-        number = int(numbers.split(",")[0])
-        found[number] = (plain_time(metadata["creationTimestamp"]), template)
-    templates = [found[number] for number in sorted(found)]
-    # A rollback brings an old replica set back, so only the edit itself tells when.
-    last = max((time for time, paths in edits if any(map(_in_template, paths))), default=None)
-    if last and templates and last > templates[-1][0]:
-        templates.append((last, deployment["spec"]["template"]))
-    return templates
+        created = plain_time(metadata["creationTimestamp"])
+        returns = _returns(metadata["name"], created, events)
+        for index, number in enumerate(sorted(int(number) for number in numbers if number)):
+            time = returns.pop(0) if index and returns else ""
+            uses.append((number, time if index else created, template))
+    uses.sort(key=lambda use: use[0])
+    # The last edit made the newest revision, even if its replica set is older.
+    last = max((time for time, paths in edits if any(map(_in_template, paths))), default="")
+    if uses and last > uses[-1][1]:
+        uses[-1] = (uses[-1][0], last, uses[-1][2])
+    found: list[tuple[str, Json]] = []
+    for _, time, template in uses:
+        # If it isn't known when an old template returned, it replaces the one before it.
+        found.append((time or found[-1][0], template))
+    return found
+
+
+def _returns(replica_set: str, created: str, events: Iterable[Json]) -> list[str]:
+    """Find when an old replica set got pods again."""
+    times = []
+    for event in events:
+        match = SCALED.match(event.get("message", ""))
+        if match and match[1] == replica_set and match[2] == "0":
+            time = event_time(event)
+            if _seconds_between(created, time) > SETTLING:
+                times.append(time)
+    return sorted(times)
 
 
 def _scalings(
@@ -136,11 +159,13 @@ def _scalings(
 
     While a new pod template rolls out, two replica sets have pods, so those steps don't count.
     """
-    created, sizes = {}, {}
+    created, sizes, reused = {}, {}, set()
     for body in replica_sets:
         name = body["metadata"]["name"]
         created[name] = plain_time(body["metadata"]["creationTimestamp"])
         sizes[name] = body["spec"].get("replicas", 0)
+        if REVISION_HISTORY in (body["metadata"].get("annotations") or {}):
+            reused.add(name)
     steps = []
     for event in events:
         match = SCALED.match(event.get("message", ""))
@@ -153,8 +178,8 @@ def _scalings(
         sizes[name] = old
     for time, _, name, old, new in steps:
         alone = not any(size for other, size in sizes.items() if other != name)
-        just_created = old == 0 and _seconds_between(created[name], time) <= SETTLING
-        if alone and not just_created:
+        starts = _seconds_between(created[name], time) <= SETTLING or name in reused
+        if alone and not (old == 0 and starts):
             yield time, old, new
         sizes[name] = new
 

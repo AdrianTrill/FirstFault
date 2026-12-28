@@ -13,7 +13,7 @@ from firstfault.agent.evidence import TABLES
 from firstfault.data.load import load_incident
 from firstfault.live import telemetry
 from firstfault.live.collect import Scope, collect, record_objects
-from firstfault.live.history import earlier_versions
+from firstfault.live.history import REVISION, earlier_versions
 from firstfault.live.investigate import investigate
 from firstfault.live.kubectl import ClusterError, Kubectl
 from firstfault.live.report import SENTENCES, describe
@@ -189,6 +189,9 @@ def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> No
     assert metric["tags"] == {"service_name": "web", "le": "+Inf", "span_name": "GetCart"}
 
 
+ADDRESS = "spec.template.spec.containers.0.env.0.value"
+
+
 def _at(minutes: int) -> str:
     return f"2025-01-01T10:{minutes:02}:00Z"
 
@@ -201,10 +204,18 @@ def _scaled(replica_set: str, old: int, new: int, minutes: int) -> dict[str, obj
 
 
 def _history(
-    body: dict[str, object], *events: dict[str, object], path: str
+    body: dict[str, object],
+    *events: dict[str, object],
+    path: str,
+    revisions: dict[str, tuple[str, str]] | None = None,
 ) -> list[tuple[str, object]]:
     """The versions before now, reduced to one value."""
     old, new = replica_sets("web")
+    for replica_set in (old, new):
+        if revisions:
+            earlier, current = revisions[replica_set["metadata"]["name"]]
+            notes = {f"{REVISION}-history": earlier, REVISION: current}
+            replica_set["metadata"]["annotations"] = notes
     old["metadata"]["creationTimestamp"], new["metadata"]["creationTimestamp"] = _at(0), _at(10)
     versions = earlier_versions([("2026", body)], [old, new], events)
     found = []
@@ -241,7 +252,7 @@ def test_a_rollback_is_dated_by_its_own_edit() -> None:
     entry = {"manager": "kubectl-rollout", "time": _at(20), "fieldsV1": fields}
     body["metadata"]["managedFields"] = [entry]
 
-    values = _history(body, path="spec.template.spec.containers.0.env.0.value")
+    values = _history(body, path=ADDRESS, revisions={"web-1": ("1", "3"), "web-2": ("", "2")})
 
     assert values == [("00", "cart:80"), ("10", "cart:81"), ("20", "cart:80")]
 
@@ -260,3 +271,24 @@ def test_events_from_before_the_period_are_left_out(
     rows = connection.execute("SELECT kind, reason, message FROM events").fetchall()
 
     assert rows == [("Pod", "Unhealthy", "Readiness probe failed")]
+
+
+def test_making_the_same_edit_again_is_seen_although_its_replica_set_is_reused() -> None:
+    body = deployment("web", 2)
+    body["metadata"]["creationTimestamp"] = _at(0)
+    fields: dict[str, object] = {"f:spec": {"f:template": {"f:spec": {"f:containers": {}}}}}
+    entry = {"manager": "kubectl-set", "time": _at(40), "fieldsV1": fields}
+    body["metadata"]["managedFields"] = [entry]
+    history = {"web-1": ("1", "3"), "web-2": ("2", "4")}
+
+    unknown = _history(body, path=ADDRESS, revisions=history)
+    known = _history(body, _scaled("web-1", 0, 1, 25), path=ADDRESS, revisions=history)
+    marks = _history(body, path="metadata.resourceVersion", revisions=history)
+
+    # Without an event, it isn't known when the first address returned, only that it did.
+    assert unknown == [("00", "cart:80"), ("10", "cart:80"), ("40", "cart:81")]
+    assert known == [("00", "cart:80"), ("10", "cart:81"), ("25", "cart:80"), ("40", "cart:81")]
+    # The loader merges versions that look the same, so each needs its own mark.
+    assert len({mark for _, mark in marks}) == len(marks)
+    sizes = _history(body, _scaled("web-1", 0, 1, 25), path="spec.replicas", revisions=history)
+    assert {size for _, size in sizes} == {1}
