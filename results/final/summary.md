@@ -3,12 +3,10 @@
 | baseline | 32.8% (19.8% to 46.9%) | 84 | 100% | 71 | 8.9 | $0.09 |
 | firstfault | 72.6% (57.7% to 86.3%) | 84 | 95% | 64 | 7.4 | $0.09 |
 
-FirstFault minus the standard agent, paired by incident: 39.8% (23.1% to 56.2%)
-
-| Incidents | Number | baseline | firstfault | Difference (95% interval) |
-| --- | --- | --- | --- | --- |
-| Rule about edits applies | 8 | 14.2% | 91.7% | 77.4% (56.2% to 92.7%) |
-| All others | 20 | 40.3% | 65.0% | 24.7% (6.9% to 43.9%) |
+| Agent | All incidents | FirstFault's lead | Rule about edits applies | FirstFault's lead | All others | FirstFault's lead |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline | 32.8% | +39.8 (+23.1 to +56.2) | 14.2% | +77.4 (+56.2 to +92.7) | 40.3% | +24.7 (+6.9 to +43.9) |
+| firstfault | 72.6% |  | 91.7% |  | 65.0% |  |
 
 | Incident | baseline | firstfault |
 | --- | --- | --- |
@@ -41,6 +39,9 @@ FirstFault minus the standard agent, paired by incident: 39.8% (23.1% to 56.2%)
 | Scenario-83 | 50% | 100% |
 | Scenario-91 | 78% | 100% |
 
-Matcher check: 209 of 220 names agree with the ground truth's patterns.
+Matcher check: 209 of 220 names agree with the ground truth's patterns. With all others counted as wrong:
 
-Worst case, with unconfirmed matches counted as wrong: 27.9% (12.9% to 43.3%) overall, 8.1% (-3.1% to 19.7%) where the rule about edits doesn't apply.
+| Agent | All incidents | FirstFault's lead | Rule about edits applies | FirstFault's lead | All others | FirstFault's lead |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline | 32.8% | +27.9 (+12.9 to +43.3) | 14.2% | +77.4 (+56.2 to +92.7) | 40.3% | +8.1 (-3.1 to +19.7) |
+| firstfault | 60.7% |  | 91.7% |  | 48.3% |  |

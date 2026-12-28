@@ -43,6 +43,7 @@ class RunRecord(BaseModel, frozen=True):
 @dataclass(frozen=True)
 class RunStore:
     root: Path
+    repeats: int = REPEATS
 
     def save(self, record: RunRecord) -> None:
         path = self.root / record.agent / f"{record.incident}-{record.repeat}.json"
@@ -56,7 +57,7 @@ class RunStore:
     def missing(self, agent: str, incidents: Sequence[str]) -> list[tuple[str, int]]:
         """List the runs still to do: every incident once, then again for the next repeat."""
         done = {(run.incident, run.repeat) for run in self.load() if run.agent == agent}
-        planned = [(name, repeat) for repeat in range(1, REPEATS + 1) for name in incidents]
+        planned = [(name, repeat) for repeat in range(1, self.repeats + 1) for name in incidents]
         return [run for run in planned if run not in done]
 
     def log_setup_failure(self, agent: str, incident: str, repeat: int, error: Exception) -> None:

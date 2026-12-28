@@ -5,15 +5,15 @@ from statistics import mean
 
 from pydantic import BaseModel
 
-from firstfault.report.statistics import Interval, confidence_interval, paired_difference
+from firstfault.report.statistics import Interval, confidence_interval
 from firstfault.report.summary import (
     BASELINE,
     FIRSTFAULT,
     VERSIONS,
     AgentSummary,
-    GroupResult,
-    group_results,
+    Standing,
     incident_scores,
+    standings,
     summarise,
 )
 from firstfault.runs import RunRecord
@@ -33,14 +33,13 @@ class StepResult(BaseModel):
 class SiteResults(BaseModel):
     baseline: Interval
     firstfault: Interval
-    difference: Interval
     names: int
     confirmed_names: int
-    # With every unconfirmed name counted as wrong: overall, and where the rule doesn't apply.
-    worst_case: Interval
-    worst_case_others: Interval
     agents: list[AgentSummary]
-    groups: list[GroupResult]
+    incidents_with_rule: int
+    standings: list[Standing]
+    # The same, with every name counted as wrong that the double-check doesn't confirm.
+    strict_standings: list[Standing]
     incidents: list[IncidentResult]
     steps: list[StepResult]
 
@@ -56,15 +55,12 @@ def site_results(
     return SiteResults(
         baseline=confidence_interval(theirs),
         firstfault=confidence_interval(ours),
-        difference=paired_difference(ours, theirs),
         names=agreement[1],
         confirmed_names=agreement[0],
-        worst_case=paired_difference(
-            incident_scores(only_confirmed, FIRSTFAULT), incident_scores(only_confirmed, BASELINE)
-        ),
-        worst_case_others=group_results(only_confirmed, with_rule)[-1].difference,
         agents=[summarise(final, agent) for agent in (BASELINE, FIRSTFAULT)],
-        groups=group_results(final, with_rule),
+        incidents_with_rule=len(ours.keys() & with_rule),
+        standings=standings(final, with_rule),
+        strict_standings=standings(only_confirmed, with_rule),
         incidents=[
             IncidentResult(incident=name, baseline=theirs[name], firstfault=ours[name])
             for name in theirs

@@ -8,22 +8,20 @@ import typer
 from firstfault.agent.investigation import Design, investigator
 from firstfault.baseline.agent import investigate as investigate_baseline
 from firstfault.baseline.with_rule import investigate_with_rule
-from firstfault.data.download import (
-    DataFolder,
-    LockedIncidentError,
-    download_incidents,
-    is_frozen,
-)
+from firstfault.commands import play
+from firstfault.data.download import DataFolder, LockedIncidentError, download_incidents
 from firstfault.data.split import load_split
 from firstfault.harness import Harness, Investigate
+from firstfault.live import cli as live
 from firstfault.model import ModelClient
-from firstfault.report.doubts import worst_case
+from firstfault.rcaeval.cli import app as rcaeval
+from firstfault.report.doubts import only_confirmed
 from firstfault.report.edits import incidents_with_rule
 from firstfault.report.export import write_site_data
-from firstfault.report.summary import to_markdown
+from firstfault.report.summary import standings, standings_table, to_markdown
 from firstfault.runs import RESULTS, TRANSCRIPTS
 from firstfault.scoring.batch import matcher_agreement, score_runs
-from firstfault.settings import REPOSITORY, ModelSettings
+from firstfault.settings import ModelSettings
 
 Only = Annotated[list[str] | None, typer.Option(help="Run just this incident. Repeatable.")]
 Parallel = Annotated[int, typer.Option(help="How many runs to play at once.")]
@@ -32,6 +30,9 @@ Final = Annotated[
 ]
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+app.add_typer(rcaeval, name="rcaeval")
+app.command()(live.investigate)
+app.command()(live.record)
 
 
 @app.callback()
@@ -105,8 +106,9 @@ def report(
     with_rule = incidents_with_rule({run.incident for run in runs}, DataFolder())
     text = (
         f"{to_markdown(runs, with_rule)}\n"
-        f"Matcher check: {agreed} of {names} names agree with the ground truth's patterns.\n\n"
-        f"{worst_case(runs, DataFolder(), with_rule)}"
+        f"Matcher check: {agreed} of {names} names agree with the ground truth's patterns. "
+        "With all others counted as wrong:\n\n"
+        f"{standings_table(standings(only_confirmed(runs, DataFolder()), with_rule))}\n"
     )
     (results.root / "summary.md").write_text(text)
     typer.echo(text)
@@ -117,8 +119,6 @@ def report(
 def _play(
     agent: str, investigate: Investigate, only: list[str] | None, parallel: int, final: bool
 ) -> None:
-    if final and not is_frozen(REPOSITORY):
-        raise typer.BadParameter("Freeze and tag the code first", param_hint="--final")
     split = load_split()
     results = RESULTS["final" if final else "development"]
     settings = ModelSettings()
@@ -130,7 +130,4 @@ def _play(
         parallel=parallel,
     )
     incidents = only or (split.locked if final else split.development)
-    failed = asyncio.run(harness.run_missing(agent, investigate, incidents))
-    if failed:
-        typer.echo(f"{failed} runs failed because of the setup. Fix it and run this again.")
-        raise typer.Exit(1)
+    play(harness, agent, investigate, incidents, final=final)

@@ -1,0 +1,212 @@
+"""FirstFault and its opponents on RCAEval, tested with a made-up case."""
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from bookshop import SERVICES, fault_time, write_bookshop
+from fakes import FakeModel, say, use
+from firstfault.rcaeval import agent, reference
+from firstfault.rcaeval.cases import CaseFolder
+from firstfault.rcaeval.load import load_case
+from firstfault.rcaeval.results import among_first, place, to_markdown
+from firstfault.rcaeval.timeline import collect_facts
+from firstfault.runs import Outcome, RunRecord
+from firstfault.sandbox.database import open_locked
+from firstfault.transcript import Transcript
+
+pytestmark = pytest.mark.anyio
+
+CASE = "re2-ob-0001"
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+def cases(tmp_path: Path) -> CaseFolder:
+    write_bookshop(tmp_path)
+    return CaseFolder(tmp_path)
+
+
+@pytest.fixture
+def database(cases: CaseFolder, tmp_path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
+    with open_locked(load_case(cases.incident(CASE).snapshot, tmp_path)) as connection:
+        yield connection
+
+
+class Talker(FakeModel):
+    def new_conversation(self) -> "Talker":
+        return self
+
+
+def suspect(name: str, citation: str) -> dict[str, object]:
+    return {"name": f"app/Service/{name}", "claim": "It broke.", "citations": [citation]}
+
+
+def test_code_finds_what_moved_and_leaves_out_what_did_not(
+    database: duckdb.DuckDBPyConnection,
+) -> None:
+    facts = collect_facts(database, fault_time())
+
+    texts = [fact.text for fact in facts]
+    assert any(text.startswith("payment_cpu 1") and "-> 5" in text for text in texts)
+    [message] = [text for text in texts if "payment logged this 6 times (0 before)" in text]
+    assert message.endswith("timeout calling bank, id '0x', try 0, error: bank is closed")
+    assert any("payment app.Payment/Charge: errors 0 of 20 -> 18 of 20" in text for text in texts)
+    assert not any("cartservice" in text or "paid order" in text for text in texts)
+    assert [fact.start for fact in facts] == sorted(fact.start for fact in facts)
+
+
+def test_services_that_record_no_calls_are_found_through_their_callers(
+    database: duckdb.DuckDBPyConnection,
+) -> None:
+    edges = set(agent.service_graph(database).edges)
+
+    assert edges == {("service/web", "service/payment"), ("service/web", "service/cartservice")}
+
+
+async def test_firstfault_ranks_its_root_cause_before_its_other_suspects(
+    cases: CaseFolder, tmp_path: Path
+) -> None:
+    cause, other = suspect("payment", "logs:21"), suspect("web", "spans:1")
+    model = Talker(
+        use("list_suspects", suspects=[other, cause]),
+        use(
+            "name_root_causes",
+            root_causes=[cause],
+            dropped=[{"name": other["name"], "verdict": "symptom", "reason": "It waits."}],
+        ),
+    )
+
+    outcome = await agent.investigate(
+        cases.incident(CASE), model, Transcript(tmp_path / "run.jsonl")
+    )
+
+    assert outcome == Outcome(answer='{"ranks": ["payment", "web"]}', finished=True)
+    prompt = str(model.calls[0][0][1].content)
+    assert ", ".join(SERVICES) in prompt
+    assert "payment_cpu" in prompt
+    assert "planted-fault" not in prompt
+
+
+async def test_a_name_that_is_no_candidate_is_sent_back(cases: CaseFolder, tmp_path: Path) -> None:
+    model = Talker(use("list_suspects", suspects=[suspect("node-1", "logs:1")]))
+
+    outcome = await agent.investigate(
+        cases.incident(CASE), model, Transcript(tmp_path / "run.jsonl")
+    )
+
+    assert "'node-1' is not one of the candidates" in str(model.calls[1][0][-1].content)
+    assert outcome == Outcome(answer=None, finished=False)
+
+
+@pytest.mark.parametrize(
+    ("ranks", "expected"),
+    [
+        (["payment"], 1),
+        (["payment_cpu", "web"], 1),
+        (["web_cpu", "web_mem", "payment"], 2),
+        (["payment-db_cpu"], 1),
+        (["web"], None),
+    ],
+)
+def test_place_counts_each_service_once(ranks: list[str], expected: int | None) -> None:
+    assert place(json.dumps({"ranks": ranks}), "payment") == expected
+
+
+def test_no_answer_counts_as_a_miss() -> None:
+    assert place(None, "payment") is None
+    assert [among_first(position) for position in (1, 2, 5, 6, None)] == [1, 0.8, 0.2, 0, 0]
+
+
+def test_report_compares_the_agents_on_the_same_cases(cases: CaseFolder) -> None:
+    def run(player: str, *ranks: str) -> RunRecord:
+        return RunRecord(
+            agent=player,
+            incident=CASE,
+            repeat=1,
+            model="fake",
+            outcome=Outcome(answer=json.dumps({"ranks": ranks}), finished=True),
+            turns=10,
+            seconds=60,
+            input_tokens=1,
+            output_tokens=1,
+            public_cost_usd=0.01,
+        )
+
+    text = to_markdown([run("firstfault", "payment"), run("reference", "web", "payment")], cases)
+
+    assert "| FirstFault | 1 | 100.0% (100.0% to 100.0%) | 100.0% | 100% |" in text
+    assert "| RCAEval's reference agent | 1 | 0.0% (0.0% to 0.0%) | 80.0% | 0% |" in text
+    assert "100.0% (100.0% to 100.0%) for the first answer, 20.0% (20.0% to 20.0%)" in text
+
+
+FAKE_BRIDGE = """
+import json, sys
+schema = {"type": "object", "properties": {"ranks": {"type": "array"}}, "required": ["ranks"]}
+tools = [{"name": n, "description": n, "parameters": schema} for n in ("look", "submit")]
+print(json.dumps({"prompt": "Find it.", "tools": tools}), flush=True)
+for line in sys.stdin:
+    call = json.loads(line)
+    if call["arguments"] == {"ranks": []}:
+        print(json.dumps({"error": "ranks is empty"}), flush=True)
+    elif call["arguments"] == {"crash": True}:
+        sys.exit(1)
+    else:
+        print(json.dumps({"seen": call}), flush=True)
+"""
+
+
+@pytest.fixture
+def _fake_bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = tmp_path / "bridge.py"
+    script.write_text(FAKE_BRIDGE)
+    monkeypatch.setattr(reference, "BRIDGE", script)
+    monkeypatch.setattr(reference, "COMMAND", ("python3",))
+
+
+@pytest.mark.usefixtures("_fake_bridge")
+async def test_reference_agent_uses_rcaevals_own_prompt_and_tools(
+    cases: CaseFolder, tmp_path: Path
+) -> None:
+    model = FakeModel(use("look", at=1), use("submit", ranks=[]), use("submit", ranks=["web"]))
+
+    outcome = await reference.investigate(
+        cases.incident(CASE), model, Transcript(tmp_path / "run.jsonl")
+    )
+
+    assert outcome == Outcome(answer='{"ranks":["web"]}', finished=True)
+    messages, tools = model.calls[0]
+    assert messages[-1].content == "Find it."
+    assert tools["submit"].parameters.model_json_schema()["required"] == ["ranks"]
+    assert '{"tool": "look", "arguments": {"at": 1}}' in str(model.calls[1][0][-1].content)
+    assert "ranks is empty" in str(model.calls[2][0][-1].content)
+
+
+@pytest.mark.usefixtures("_fake_bridge")
+async def test_a_broken_bridge_is_a_setup_failure_not_an_answer(
+    cases: CaseFolder, tmp_path: Path
+) -> None:
+    async with reference._serve(cases.incident(CASE).snapshot) as bridge:
+        await bridge.read()
+        with pytest.raises(reference.BridgeError):
+            await bridge.call("look", {"crash": True})
+
+
+@pytest.mark.usefixtures("_fake_bridge")
+async def test_reference_agent_that_never_submits_has_no_answer(
+    cases: CaseFolder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reference, "MAX_TURNS", 3)
+
+    outcome = await reference.investigate(
+        cases.incident(CASE), FakeModel(say("Thinking.")), Transcript(tmp_path / "run.jsonl")
+    )
+
+    assert outcome == Outcome(answer=None, finished=False)

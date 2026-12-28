@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from firstfault.data.download import DataFolder
-from firstfault.report.doubts import worst_case
+from firstfault.report.doubts import only_confirmed
 from firstfault.runs import Outcome, RunRecord
 from firstfault.scoring.matcher import Match
 from firstfault.scoring.score import Score
@@ -41,7 +41,6 @@ def test_worst_case_counts_unconfirmed_matches_as_wrong(tmp_path: Path) -> None:
         run("firstfault", "B", unconfirmed),
     ]
 
-    text = worst_case(runs, data, with_rule={"B"})
+    scores = [run.score.value for run in only_confirmed(runs, data) if run.score]
 
-    assert "50.0% (0.0% to 100.0%) overall" in text
-    assert "100.0% (100.0% to 100.0%) where the rule about edits doesn't apply" in text
+    assert scores == [0.0, 0.0, 1.0, 0.0]

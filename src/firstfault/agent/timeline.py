@@ -63,7 +63,8 @@ def collect_entries(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
 def build_timeline(connection: duckdb.DuckDBPyConnection) -> str:
     coverage = connection.execute(COVERAGE).fetchall()
     recording_start = min(
-        start for name, start, *_ in coverage if start and name in ("metrics", "logs")
+        (start for name, start, *_ in coverage if start and name in ("metrics", "logs")),
+        default=datetime.min,
     )
     entries = collect_entries(connection)
     early = [e for e in entries if e.start < recording_start + timedelta(minutes=1)]

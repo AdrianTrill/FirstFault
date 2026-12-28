@@ -6,8 +6,9 @@ import traceback
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
-from firstfault.data.download import DataFolder, Incident
+from firstfault.data.download import Incident
 from firstfault.model import Conversations, ModelClient, public_cost
 from firstfault.runs import Outcome, RunRecord, RunStore
 from firstfault.transcript import Transcript
@@ -18,9 +19,16 @@ ROUNDS = 3
 type Investigate = Callable[[Incident, Conversations, Transcript], Awaitable[Outcome]]
 
 
+class Data(Protocol):
+    """Where a benchmark keeps its incidents and, apart from them, their answers."""
+
+    def incident(self, name: str, /) -> Incident: ...
+    def answer(self, name: str, /) -> Path: ...
+
+
 @dataclass(frozen=True)
 class Harness:
-    data: DataFolder
+    data: Data
     results: RunStore
     transcripts: Path
     make_client: Callable[[], ModelClient]

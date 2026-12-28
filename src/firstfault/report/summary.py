@@ -12,6 +12,7 @@ BASELINE, FIRSTFAULT = "baseline", "firstfault"
 # Each version adds to the one before, except the last. A step means the answer after that step.
 VERSIONS = [
     ("Standard agent", BASELINE, None),
+    ("Standard agent + rule about edits", "baseline-with-rule", None),
     ("FirstFault's tools, in one conversation", "tools-only", None),
     ("+ timeline", "with-timeline", None),
     ("+ rule about edits", "with-rule", None),
@@ -22,14 +23,20 @@ VERSIONS = [
 ]
 
 
-class GroupResult(BaseModel, frozen=True):
-    """Both agents on the incidents where the rule about edits applies, or on all others."""
+class Parts[T](BaseModel, frozen=True):
+    """A result on all incidents, on those where the rule about edits applies, and on all others."""
 
-    label: str
-    incidents: int
-    baseline: float
-    firstfault: float
-    difference: Interval
+    everywhere: T
+    with_rule: T
+    elsewhere: T
+
+
+class Standing(BaseModel, frozen=True):
+    """An agent's average score, and how far FirstFault is ahead of it."""
+
+    agent: str
+    score: Parts[float]
+    lead: Parts[Interval]
 
 
 class AgentSummary(BaseModel, frozen=True):
@@ -67,27 +74,50 @@ def summarise(runs: Sequence[RunRecord], agent: str) -> AgentSummary:
     )
 
 
-def group_results(runs: Sequence[RunRecord], with_rule: Set[str]) -> list[GroupResult]:
-    theirs, ours = incident_scores(runs, BASELINE), incident_scores(runs, FIRSTFAULT)
-    groups = [
-        ("Rule about edits applies", theirs.keys() & with_rule),
-        ("All others", theirs.keys() - with_rule),
-    ]
-    return [
-        GroupResult(
-            label=label,
-            incidents=len(names),
-            baseline=mean(theirs[name] for name in names),
-            firstfault=mean(ours[name] for name in names),
-            difference=paired_difference(_only(ours, names), _only(theirs, names)),
-        )
-        for label, names in groups
-        if names
-    ]
+def standings(runs: Sequence[RunRecord], with_rule: Set[str]) -> list[Standing]:
+    """Compare FirstFault with every agent that played the same incidents."""
+    ours = incident_scores(runs, FIRSTFAULT)
+    groups = (ours.keys(), ours.keys() & with_rule, ours.keys() - with_rule)
+    found = []
+    for agent in dict.fromkeys(agent for _, agent, _ in VERSIONS):
+        theirs = incident_scores(runs, agent)
+        if all(groups) and theirs.keys() == ours.keys():
+            scores = [mean(theirs[name] for name in names) for names in groups]
+            leads = [
+                paired_difference(_only(ours, names), _only(theirs, names)) for names in groups
+            ]
+            found.append(
+                Standing(
+                    agent=agent,
+                    score=Parts(everywhere=scores[0], with_rule=scores[1], elsewhere=scores[2]),
+                    lead=Parts(everywhere=leads[0], with_rule=leads[1], elsewhere=leads[2]),
+                )
+            )
+    return found
 
 
 def _only(scores: Mapping[str, float], names: Iterable[str]) -> dict[str, float]:
     return {name: scores[name] for name in sorted(names)}
+
+
+def standings_table(found: Sequence[Standing]) -> str:
+    """Show each agent's score, and how many points FirstFault is ahead with a 95% interval."""
+    parts = {
+        "everywhere": "All incidents",
+        "with_rule": "Rule about edits applies",
+        "elsewhere": "All others",
+    }
+    header = ["Agent", *(cell for label in parts.values() for cell in (label, "FirstFault's lead"))]
+    rows = []
+    for standing in found:
+        cells = []
+        for part in parts:
+            lead: Interval = getattr(standing.lead, part)
+            points = f"{lead.mean:+.1%} ({lead.low:+.1%} to {lead.high:+.1%})".replace("%", "")
+            score = f"{getattr(standing.score, part):.1%}"
+            cells += [score, "" if standing.agent == FIRSTFAULT else points]
+        rows.append([standing.agent, *cells])
+    return _table(header, rows)
 
 
 def to_markdown(runs: Sequence[RunRecord], with_rule: Set[str]) -> str:
@@ -98,10 +128,8 @@ def to_markdown(runs: Sequence[RunRecord], with_rule: Set[str]) -> str:
     ]
     scores = {agent: incident_scores(runs, agent) for agent in agents}
     parts = [_agents(runs, agents, scores)]
-    if BASELINE in scores and scores.get(FIRSTFAULT, {}).keys() == scores[BASELINE].keys():
-        difference = paired_difference(scores[FIRSTFAULT], scores[BASELINE])
-        parts.append(f"FirstFault minus the standard agent, paired by incident: {difference}")
-        parts.append(_groups(group_results(runs, with_rule)))
+    if found := standings(runs, with_rule):
+        parts.append(standings_table(found))
     if len(agents) > 2:
         parts.append(_steps(runs))
     incidents = sorted({incident for own in scores.values() for incident in own})
@@ -127,15 +155,6 @@ def _agents(
                 f"${summary.public_cost_usd:.2f}",
             ]
         )
-    return _table(header, rows)
-
-
-def _groups(groups: Sequence[GroupResult]) -> str:
-    header = ["Incidents", "Number", BASELINE, FIRSTFAULT, "Difference (95% interval)"]
-    rows = [
-        [g.label, str(g.incidents), f"{g.baseline:.1%}", f"{g.firstfault:.1%}", str(g.difference)]
-        for g in groups
-    ]
     return _table(header, rows)
 
 

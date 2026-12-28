@@ -1,0 +1,200 @@
+"""Works out earlier versions of objects, because a cluster only shows how they are now.
+
+Deployments keep their old pod templates as replica sets, and events tell how they were scaled. For
+other objects, Kubernetes remembers who last edited which fields and when, but not the old values.
+"""
+
+import re
+from collections.abc import Iterable, Iterator, Sequence
+from copy import deepcopy
+from datetime import datetime
+from hashlib import sha256
+from typing import Any
+
+from firstfault.live.kubectl import Json
+
+REVISION = "deployment.kubernetes.io/revision"
+REVISION_HISTORY = "deployment.kubernetes.io/revision-history"
+LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+UNKNOWN = "(not recorded)"
+# More fields than this mean that the whole object was applied again, so any of them may be new.
+FEW = 5
+# Seconds in which a new replica set gets its first pods.
+SETTLING = 5
+CONTROLLERS = ("kube-controller-manager", "kubelet", "kube-scheduler", "cloud-controller")
+SCALED = re.compile(r"Scaled (?:up|down) replica set (\S+) from (\d+) to (\d+)")
+CONFIDENTIAL = ("password", "passwd", "secret", "token", "apikey", "api_key", "credential")
+
+type Version = tuple[str, Json]
+type Path = tuple[str, ...]
+
+
+def earlier_versions(
+    first: Iterable[Version], objects: Iterable[Json], events: Sequence[Json]
+) -> Iterator[Version]:
+    """Give what came before the first recorded version of each object, as far as it is known."""
+    replica_sets = [body for body in objects if body["kind"] == "ReplicaSet"]
+    for recorded_at, body in first:
+        for time, version in _versions(body, replica_sets, events):
+            if time < recorded_at:
+                yield time, version
+
+
+def plain_time(time: str) -> str:
+    """Kubernetes writes 2025-01-01T10:00:00Z. The benchmark's files use a space and no zone."""
+    return time.replace("T", " ").removesuffix("Z")
+
+
+def _versions(
+    body: Json, replica_sets: Sequence[Json], events: Iterable[Json]
+) -> Iterator[Version]:
+    """Rebuild the object as it was after each edit. Values edited later are marked as unknown."""
+    edits = _edits(body)
+    uid = body["metadata"].get("uid")
+    own = [
+        replica_set
+        for replica_set in replica_sets
+        if uid in [owner["uid"] for owner in replica_set["metadata"].get("ownerReferences") or []]
+    ]
+    templates = _templates(body, edits, own)
+    scalings = [*_scalings(own, events)]
+    created = plain_time(body["metadata"].get("creationTimestamp", ""))
+    moments = {
+        created,
+        *(time for time, _ in edits),
+        *(time for time, _ in templates),
+        *(time for time, *_ in scalings),
+    }
+    if len(moments) == 1:
+        return
+    for moment in sorted(moments):
+        version = deepcopy(body)
+        version["metadata"].pop("managedFields", None)
+        for time, paths in edits:
+            if time > moment and len(paths) <= FEW:
+                _forget(version, paths)
+        if active := [template for time, template in templates if time <= moment]:
+            version["spec"]["template"] = active[-1]
+        if scalings:
+            sizes = [new for time, _, new in scalings if time <= moment]
+            version["spec"]["replicas"] = sizes[-1] if sizes else scalings[0][1]
+        yield moment, version
+
+
+def _edits(body: Json) -> list[tuple[str, list[Path]]]:
+    """List when someone last edited which fields. The work of controllers is left out."""
+    metadata = body["metadata"]
+    created = metadata.get("creationTimestamp", "")
+    found = []
+    for entry in metadata.get("managedFields") or []:
+        by_controller = entry.get("manager", "").startswith(CONTROLLERS)
+        if (
+            by_controller
+            or entry.get("subresource") == "status"
+            or entry.get("time", "") <= created
+        ):
+            continue
+        paths = [path for path in _fields(entry.get("fieldsV1") or {}) if path[0] != "metadata"]
+        if paths:
+            found.append((plain_time(entry["time"]), paths))
+    return sorted(found)
+
+
+def _templates(
+    deployment: Json, edits: list[tuple[str, list[Path]]], replica_sets: Iterable[Json]
+) -> list[tuple[str, Json]]:
+    """List a deployment's pod templates with the time each came into use."""
+    found: dict[int, tuple[str, Json]] = {}
+    for body in replica_sets:
+        metadata = body["metadata"]
+        # After a rollback, a replica set carries its new number, and its old ones as history.
+        notes = metadata.get("annotations") or {}
+        numbers = f"{notes.get(REVISION_HISTORY, '')},{notes.get(REVISION, '0')}".strip(",")
+        template = deepcopy(body["spec"]["template"])
+        template["metadata"].get("labels", {}).pop("pod-template-hash", None)
+        number = int(numbers.split(",")[0])
+        found[number] = (plain_time(metadata["creationTimestamp"]), template)
+    templates = [found[number] for number in sorted(found)]
+    # A rollback brings an old replica set back, so only the edit itself tells when.
+    last = max((time for time, paths in edits if any(map(_in_template, paths))), default=None)
+    if last and templates and last > templates[-1][0]:
+        templates.append((last, deployment["spec"]["template"]))
+    return templates
+
+
+def _scalings(
+    replica_sets: Iterable[Json], events: Iterable[Json]
+) -> Iterator[tuple[str, int, int]]:
+    """List when a deployment was given another size, with the old and the new one.
+
+    While a new pod template rolls out, two replica sets have pods, so those steps don't count.
+    """
+    created, sizes = {}, {}
+    for body in replica_sets:
+        name = body["metadata"]["name"]
+        created[name] = plain_time(body["metadata"]["creationTimestamp"])
+        sizes[name] = body["spec"].get("replicas", 0)
+    steps = []
+    for event in events:
+        match = SCALED.match(event.get("message", ""))
+        if match and match[1] in created:
+            time = plain_time(event.get("lastTimestamp") or event.get("eventTime") or "")
+            order = int(event["metadata"].get("resourceVersion", 0))
+            steps.append((time, order, match[1], int(match[2]), int(match[3])))
+    steps.sort()
+    for _, _, name, old, _ in reversed(steps):
+        sizes[name] = old
+    for time, _, name, old, new in steps:
+        alone = not any(size for other, size in sizes.items() if other != name)
+        just_created = old == 0 and _seconds_between(created[name], time) <= SETTLING
+        if alone and not just_created:
+            yield time, old, new
+        sizes[name] = new
+
+
+def _seconds_between(earlier: str, later: str) -> float:
+    return (datetime.fromisoformat(later) - datetime.fromisoformat(earlier)).total_seconds()
+
+
+def _in_template(path: Path) -> bool:
+    return path[:2] == ("spec", "template")
+
+
+def _forget(body: Json, paths: Iterable[Path]) -> None:
+    for *parents, leaf in paths:
+        block: Any = body
+        for key in parents:
+            block = block.get(key) if isinstance(block, dict) else None
+        if isinstance(block, dict) and leaf in block:
+            block[leaf] = UNKNOWN
+
+
+def _fields(owned: Json, path: Path = ()) -> Iterator[Path]:
+    """List the paths in Kubernetes' record of owned fields, as in {"f:data": {"f:flags": {}}}."""
+    for key, below in owned.items():
+        if key.startswith("f:"):
+            here = (*path, key.removeprefix("f:"))
+            yield from [*_fields(below or {}, here)] or [here]
+
+
+def hide_confidential(body: Json) -> Json:
+    """Replace values whose names sound confidential, but keep it visible when they change."""
+    body = deepcopy(body)
+    # It repeats the whole object, including its confidential values.
+    (body["metadata"].get("annotations") or {}).pop(LAST_APPLIED, None)
+    if body["kind"] == "ConfigMap":
+        data = body.get("data") or {}
+        body["data"] = {key: _hidden(key, value) for key, value in data.items()}
+    spec = body.get("spec") or {}
+    pod = (spec.get("template") or {}).get("spec") or spec
+    for container in [*(pod.get("initContainers") or []), *(pod.get("containers") or [])]:
+        for variable in container.get("env") or []:
+            if "value" in variable:
+                variable["value"] = _hidden(variable["name"], variable["value"])
+    return body
+
+
+def _hidden(name: str, value: str) -> str:
+    if value == UNKNOWN or not any(word in name.lower() for word in CONFIDENTIAL):
+        return value
+    return f"(hidden, version {sha256(value.encode()).hexdigest()[:4]})"

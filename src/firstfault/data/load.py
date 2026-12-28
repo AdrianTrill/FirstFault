@@ -270,8 +270,9 @@ def _load_metrics(connection: duckdb.DuckDBPyConnection, folder: Path) -> None:
 
 def _load_changes(connection: duckdb.DuckDBPyConnection) -> None:
     [start] = connection.execute("""
-        SELECT strftime(min(time), '%Y-%m-%d %H:%M:%S') FROM (
-            SELECT min(time) AS time FROM spans UNION ALL SELECT min(time) FROM metrics)
+        SELECT strftime(coalesce(min(time), (SELECT min(time) FROM logs),
+            (SELECT min(time) FROM events)), '%Y-%m-%d %H:%M:%S')
+        FROM (SELECT min(time) AS time FROM spans UNION ALL SELECT min(time) FROM metrics)
         """).fetchone() or [None]
     rows = connection.execute("""
         SELECT kind, namespace, name, strftime(seen_at, '%Y-%m-%d %H:%M:%S'), body

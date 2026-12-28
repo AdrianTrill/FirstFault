@@ -2,7 +2,13 @@ import pytest
 
 from firstfault.report.site import site_results
 from firstfault.report.statistics import confidence_interval, paired_difference
-from firstfault.report.summary import group_results, incident_scores, summarise, to_markdown
+from firstfault.report.summary import (
+    incident_scores,
+    standings,
+    standings_table,
+    summarise,
+    to_markdown,
+)
 from firstfault.runs import Outcome, RunRecord
 from firstfault.scoring.score import Score
 
@@ -56,7 +62,7 @@ def test_report_shows_agents_steps_and_incidents() -> None:
     )
 
     assert "| baseline | 50.0% (50.0% to 50.0%) |" in text
-    assert "paired by incident: 50.0% (50.0% to 50.0%)" in text
+    assert "| baseline | 50.0% | +50.0 (+50.0 to +50.0) |" in text
     assert "| + suspects listed, all named | 25.0% |" in text
     assert "| + symptoms dropped = FirstFault | 100.0% |" in text
     assert "| FirstFault without the rule about edits | 75.0% |" in text
@@ -70,10 +76,18 @@ def test_incidents_with_the_rule_about_edits_are_shown_apart() -> None:
         *(run(name, 1, 1.0, "firstfault") for name in "ABC"),
     ]
 
-    applies, others = group_results(runs, {"A", "not played"})
+    theirs, ours = standings(runs, {"A", "not played"})
 
-    assert (applies.incidents, applies.baseline, applies.difference.mean) == (1, 0.0, 1.0)
-    assert (others.incidents, others.baseline, others.difference.mean) == (2, 0.5, 0.5)
+    assert (theirs.score.with_rule, theirs.lead.with_rule.mean) == (0.0, 1.0)
+    assert (theirs.score.elsewhere, theirs.lead.elsewhere.mean) == (0.5, 0.5)
+    assert ours.lead.everywhere.mean == 0.0
+    assert "| firstfault | 100.0% |  | 100.0% |  | 100.0% |  |" in standings_table([theirs, ours])
+
+
+def test_firstfault_is_only_compared_on_the_same_incidents() -> None:
+    runs = [run("A", 1, 1.0, "firstfault"), run("B", 1, 1.0, "firstfault"), run("A", 1, 0.0)]
+
+    assert [standing.agent for standing in standings(runs, {"A"})] == ["firstfault"]
 
 
 def test_interval_covers_the_spread_between_incidents() -> None:
@@ -101,15 +115,26 @@ def test_agents_must_be_compared_on_the_same_incidents() -> None:
 
 
 def test_site_takes_results_from_the_final_test_and_steps_from_development() -> None:
-    final = [run("X", 1, 0.0), run("X", 1, 1.0, "firstfault", suspects=0.1)]
+    final = [
+        *(run(name, 1, 0.0) for name in "XY"),
+        *(run(name, 1, 1.0, "firstfault", suspects=0.1) for name in "XY"),
+    ]
     ours = run("A", 1, 0.9, "firstfault", suspects=0.2, tests=0.6)
     development = [run("A", 1, 0.5), ours, run("A", 1, 0.7, "with-steps")]
 
-    strict = [run("X", 1, 0.0), run("X", 1, 0.5, "firstfault")]
+    strict = [
+        run.model_copy(update={"score": Score(value=run.score.value / 2)})
+        for run in final
+        if run.score
+    ]
 
-    site = site_results(final, development, set(), strict, agreement=(1, 2))
+    site = site_results(final, development, {"X"}, strict, agreement=(1, 2))
 
-    assert (site.baseline.mean, site.firstfault.mean, site.difference.mean) == (0.0, 1.0, 1.0)
-    assert site.worst_case.mean == site.worst_case_others.mean == 0.5
-    assert [(i.incident, i.baseline, i.firstfault) for i in site.incidents] == [("X", 0.0, 1.0)]
+    assert (site.baseline.mean, site.firstfault.mean, site.incidents_with_rule) == (0.0, 1.0, 1)
+    assert [standing.lead.everywhere.mean for standing in site.standings] == [1.0, 0.0]
+    assert [standing.lead.elsewhere.mean for standing in site.strict_standings] == [0.5, 0.0]
+    assert [(i.incident, i.baseline, i.firstfault) for i in site.incidents] == [
+        ("X", 0.0, 1.0),
+        ("Y", 0.0, 1.0),
+    ]
     assert [step.score for step in site.steps] == [0.5, 0.2, 0.6, 0.9, 0.7]

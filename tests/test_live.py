@@ -1,0 +1,242 @@
+"""Collecting a running cluster, tested with a stand-in for kubectl."""
+
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from cluster import EDIT, Cluster, config_map, deployment, replica_sets
+from fakes import FakeModel, use
+from firstfault.data.load import load_incident
+from firstfault.live import telemetry
+from firstfault.live.collect import Scope, collect, record_objects
+from firstfault.live.history import earlier_versions
+from firstfault.live.investigate import investigate
+from firstfault.live.kubectl import ClusterError, Kubectl
+from firstfault.sandbox.database import open_locked
+from firstfault.transcript import Transcript
+
+SCOPE = Scope(minutes=60)
+WEB, FLAGS = "shop/Deployment/web", "shop/ConfigMap/flags"
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Cluster:
+    made_up = Cluster(tmp_path / "bin")
+    monkeypatch.setenv("PATH", made_up.path())
+    return made_up
+
+
+@pytest.fixture
+def connection(cluster: Cluster, tmp_path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
+    cluster.show([*_objects(cluster), config_map("on", version="2", edited=EDIT)])
+    collect(Kubectl(), SCOPE, tmp_path / "incident", tmp_path / "recording.jsonl")
+    with open_locked(load_incident(tmp_path / "incident", tmp_path)) as opened:
+        yield opened
+
+
+def _objects(cluster: Cluster) -> list[dict[str, object]]:
+    bodies = [body for body in Kubectl().objects() if body["kind"] in ("Deployment", "ReplicaSet")]
+    return [*bodies]
+
+
+def _edits(connection: duckdb.DuckDBPyConnection) -> list[tuple[str, ...]]:
+    return connection.execute("""
+        SELECT strftime(time, '%Y-%m-%dT%H:%M:%SZ'), name, field, old_value, new_value
+        FROM changes WHERE action = 'updated' ORDER BY row_id""").fetchall()
+
+
+def test_old_replica_sets_show_what_was_edited_and_when(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    field = "spec.template.spec.containers[web].env[CART_ADDR].value"
+
+    assert (EDIT, "web", field, "cart:80", "cart:81") in _edits(connection)
+
+
+def test_other_edits_are_dated_even_without_the_old_value(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    assert (EDIT, "flags", "data.checkout", "(not recorded)", "on") in _edits(connection)
+
+
+def test_a_recording_supplies_the_old_value_and_invents_no_changes(
+    cluster: Cluster, tmp_path: Path
+) -> None:
+    recording = tmp_path / "recording.jsonl"
+    cluster.show([config_map("off", version="1")])
+    assert record_objects(Kubectl(), recording) == 2
+    assert record_objects(Kubectl(), recording) == 0
+    edited = f"{datetime.now(UTC) + timedelta(seconds=30):%Y-%m-%dT%H:%M:%SZ}"
+    cluster.show([config_map("on", version="2", edited=edited)])
+
+    collect(Kubectl(), SCOPE, tmp_path / "incident", recording)
+
+    with open_locked(load_incident(tmp_path / "incident", tmp_path)) as connection:
+        assert _edits(connection) == [(edited, "flags", "data.checkout", "off", "on")]
+
+
+def test_confidential_values_are_never_written_down(
+    connection: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    written = [
+        path.read_text() for path in tmp_path.rglob("*") if path.suffix in (".tsv", ".jsonl")
+    ]
+
+    assert len(written) == 6
+    assert not any("planted-secret" in text for text in written)
+    changed = [edit for edit in _edits(connection) if "DB_PASSWORD" in edit[2]]
+    assert [edit[3][:7] for edit in changed] == ["(hidden"]
+    assert changed[0][3] != changed[0][4]
+
+
+def test_the_cluster_is_only_read_and_secrets_are_not_asked_for(
+    connection: duckdb.DuckDBPyConnection, cluster: Cluster
+) -> None:
+    assert {call.split()[0] for call in cluster.calls()} == {"get", "logs"}
+    assert not any("secret" in call for call in cluster.calls())
+
+
+def test_logs_belong_to_the_deployment_behind_the_pod(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    rows = connection.execute("SELECT service, pod, severity, body FROM logs").fetchall()
+
+    assert rows == [("web", "web-2-abc12", "ERROR", "ERROR cannot reach cart:81")]
+
+
+def test_a_cluster_that_cannot_be_read_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "kubectl").write_text("#!/bin/sh\necho no such context >&2\nexit 1\n")
+    (tmp_path / "kubectl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin")
+
+    with pytest.raises(ClusterError, match="no such context"):
+        Kubectl("missing").objects()
+
+
+class Solo(FakeModel):
+    def new_conversation(self) -> "Solo":
+        return self
+
+
+@pytest.mark.anyio
+async def test_the_report_names_the_cause_with_its_evidence(
+    connection: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    [row] = connection.execute("SELECT row_id FROM changes WHERE field LIKE '%CART%'").fetchall()
+    cause = {"name": WEB, "claim": "It calls a closed port.", "citations": [f"changes:{row[0]}"]}
+    other = {"name": FLAGS, "claim": "It was edited.", "citations": ["events:1", "changes:1"]}
+    model = Solo(
+        use("list_suspects", suspects=[cause, other]),
+        use(
+            "name_root_causes",
+            root_causes=[cause],
+            dropped=[{"name": FLAGS, "verdict": "unrelated", "reason": "No service reads it."}],
+        ),
+    )
+
+    report = await investigate(
+        tmp_path / "incident", "The shop is down", model, Transcript(tmp_path / "run.jsonl")
+    )
+
+    assert report.startswith(f"ROOT CAUSE\n\n{WEB}\n  It calls a closed port.")
+    assert "old_value=cart:80 new_value=cart:81" in report
+    assert f"{FLAGS} (unrelated): No service reads it." in report
+    assert "The person on call says: The shop is down" in str(model.calls[0][0][1].content)
+
+
+def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> None:
+    span = {
+        "traceID": "t1",
+        "spanID": "s2",
+        "processID": "p1",
+        "operationName": "GetCart",
+        "startTime": 1_000_000,
+        "duration": 5,
+        "references": [{"refType": "CHILD_OF", "spanID": "s1"}],
+        "tags": [{"key": "error", "value": True}, {"key": "span.kind", "value": "client"}],
+    }
+    trace = {"traceID": "t1", "spans": [span], "processes": {"p1": {"serviceName": "web"}}}
+    labels = {"__name__": "calls", "service_name": "web", "le": "+Inf", "span_name": "GetCart"}
+    result = [{"metric": labels, "values": [[60, "7"]]}]
+    replies = {"services": ["web", "cart"], "traces": [trace], "query_range": {"result": result}}
+
+    def reply(url: str) -> dict[str, object]:
+        return {"data": next(data for name, data in replies.items() if f"/{name}" in url)}
+
+    monkeypatch.setattr(telemetry, "_get", reply)
+    start = end = datetime(2025, 1, 1)
+
+    [row] = telemetry.read_spans("http://jaeger/", start, end)
+    [metric] = telemetry.read_metrics("http://prometheus", start, end)
+
+    assert (row["ParentSpanId"], row["StatusCode"], row["Duration"]) == ("s1", "Error", 5000)
+    assert row["Timestamp"] == "1970-01-01 00:00:01.000000"
+    assert (metric["service_name"], metric["bucket_le"], metric["value"]) == ("web", "+Inf", "7")
+    assert metric["tags"] == {"service_name": "web", "le": "+Inf", "span_name": "GetCart"}
+
+
+def _at(minutes: int) -> str:
+    return f"2025-01-01T10:{minutes:02}:00Z"
+
+
+def _scaled(replica_set: str, old: int, new: int, minutes: int) -> dict[str, object]:
+    direction = "up" if new > old else "down"
+    message = f"Scaled {direction} replica set {replica_set} from {old} to {new}"
+    metadata = {"resourceVersion": str(minutes)}
+    return {"message": message, "lastTimestamp": _at(minutes), "metadata": metadata}
+
+
+def _history(
+    body: dict[str, object], *events: dict[str, object], path: str
+) -> list[tuple[str, object]]:
+    """The versions before now, reduced to one value."""
+    old, new = replica_sets("web")
+    old["metadata"]["creationTimestamp"], new["metadata"]["creationTimestamp"] = _at(0), _at(10)
+    versions = earlier_versions([("2026", body)], [old, new], events)
+    found = []
+    for time, version in versions:
+        value: object = version
+        for key in path.split("."):
+            value = value[int(key)] if isinstance(value, list) else value[key]  # type: ignore[index]
+        found.append((time[14:16], value))
+    return found
+
+
+def test_scaling_is_told_apart_from_a_slow_rollout() -> None:
+    body = deployment("web", 2)
+    body["metadata"]["creationTimestamp"] = _at(0)
+    body["spec"]["replicas"] = 0
+    events = [
+        _scaled("web-1", 0, 2, 0),
+        _scaled("web-2", 0, 1, 10),
+        _scaled("web-1", 2, 1, 12),
+        _scaled("web-2", 1, 2, 13),
+        _scaled("web-1", 1, 0, 15),
+        _scaled("web-2", 2, 0, 20),
+    ]
+
+    sizes = _history(body, *events, path="spec.replicas")
+
+    assert sizes == [("00", 2), ("10", 2), ("20", 0)]
+
+
+def test_a_rollback_is_dated_by_its_own_edit() -> None:
+    body = deployment("web", 1)
+    body["metadata"]["creationTimestamp"] = _at(0)
+    fields: dict[str, object] = {"f:spec": {"f:template": {"f:spec": {"f:containers": {}}}}}
+    entry = {"manager": "kubectl-rollout", "time": _at(20), "fieldsV1": fields}
+    body["metadata"]["managedFields"] = [entry]
+
+    values = _history(body, path="spec.template.spec.containers.0.env.0.value")
+
+    assert values == [("00", "cart:80"), ("10", "cart:81"), ("20", "cart:80")]
