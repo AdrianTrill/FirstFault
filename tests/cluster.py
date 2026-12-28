@@ -2,7 +2,7 @@
 
 import json
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +38,9 @@ class Cluster:
             "lastTimestamp": EDIT,
         }
         (folder / "events.json").write_text(json.dumps({"items": [event]}))
-        (folder / "logs.txt").write_text(f"{EDIT} ERROR cannot reach cart:81\n")
+        # The node's clock is two hours ahead of UTC.
+        local = datetime.fromisoformat(EDIT).astimezone(timezone(timedelta(hours=2)))
+        (folder / "logs.txt").write_text(f"{local.isoformat()} ERROR cannot reach cart:81\n")
 
     def show(self, objects: list[Json]) -> None:
         pod = _object("Pod", "web-2-abc12", owner="rs-2")

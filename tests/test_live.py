@@ -109,9 +109,11 @@ def test_the_cluster_is_only_read_and_secrets_are_not_asked_for(
 def test_logs_belong_to_the_deployment_behind_the_pod(
     connection: duckdb.DuckDBPyConnection,
 ) -> None:
-    rows = connection.execute("SELECT service, pod, severity, body FROM logs").fetchall()
+    rows = connection.execute("""
+        SELECT strftime(time, '%Y-%m-%dT%H:%M:%SZ'), service, pod, severity, body FROM logs
+        """).fetchall()
 
-    assert rows == [("web", "web-2-abc12", "ERROR", "ERROR cannot reach cart:81")]
+    assert rows == [(EDIT, "web", "web-2-abc12", "ERROR", "ERROR cannot reach cart:81")]
 
 
 def test_a_cluster_that_cannot_be_read_is_reported(

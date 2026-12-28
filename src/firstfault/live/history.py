@@ -7,7 +7,7 @@ other objects, Kubernetes remembers who last edited which fields and when, but n
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from copy import deepcopy
-from datetime import datetime
+from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
 
@@ -41,8 +41,15 @@ def earlier_versions(
 
 
 def plain_time(time: str) -> str:
-    """Kubernetes writes 2025-01-01T10:00:00Z. The benchmark's files use a space and no zone."""
-    return time.replace("T", " ").removesuffix("Z")
+    """Write a time in UTC without its zone, as the benchmark's files do.
+
+    Logs carry the time zone of their node.
+    """
+    try:
+        moment = datetime.fromisoformat(time)
+    except ValueError:
+        return ""
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
 def _versions(
