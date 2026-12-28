@@ -70,14 +70,14 @@ class Checklist:
     def name_root_causes(self) -> Tool[Conclusion, None]:
         def check(conclusion: Conclusion) -> ToolResult[None]:
             valid, found = self._sort_out(conclusion.root_causes)
-            self.leads = valid or self.leads
+            named = {cause.name for cause in conclusion.root_causes}
+            dropped = {suspect.name for suspect in conclusion.dropped}
+            self.leads = [cause for cause in valid if cause.name not in dropped] or self.leads
             if not self.suspects:
                 found.append("List your suspects with list_suspects first.")
-            settled = {
-                *(cause.name for cause in conclusion.root_causes),
-                *(suspect.name for suspect in conclusion.dropped),
-            }
-            open_cases = [s.name for s in self.suspects if s.name not in settled]
+            if both := sorted(named & dropped):
+                found.append(f"You named {', '.join(both)} as a root cause and also dropped it.")
+            open_cases = [s.name for s in self.suspects if s.name not in named | dropped]
             if open_cases:
                 found.append(f"Say what became of {', '.join(open_cases)}.")
             if found:

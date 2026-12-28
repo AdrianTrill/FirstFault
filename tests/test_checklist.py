@@ -73,6 +73,17 @@ async def test_no_suspect_is_dropped_without_a_reason(shop: Incident, tmp_path: 
     assert outcome.finished
 
 
+async def test_a_suspect_cannot_be_named_and_dropped_at_once(
+    shop: Incident, tmp_path: Path
+) -> None:
+    torn = conclude(ROOT_CAUSE, SUSPECTS[1], dropped=[DROPPED])
+
+    outcome, model = await play(shop, tmp_path, LIST, torn)
+
+    assert f"You named {BANK} as a root cause and also dropped it." in model.heard(2)
+    assert names(outcome.answer) == [PAYMENT]
+
+
 async def test_concluding_without_a_list_is_sent_back(shop: Incident, tmp_path: Path) -> None:
     _, model = await play(shop, tmp_path, conclude(ROOT_CAUSE))
 

@@ -61,7 +61,7 @@ def _question(call: ToolCall) -> str:
     text = arguments.get("sql") or arguments.get("entity")
     if call.name == "list_suspects":
         text = ", ".join(str(suspect.get("name")) for suspect in arguments.get("suspects", []))
-    return _cut(" ".join(f"{call.name}: {text or ''}".split()), WIDTH)
+    return _cut(" ".join(f"{call.name}: {text or ''}".split()), WIDTH - len("  ..."))
 
 
 def _cut(text: str, length: int) -> str:
