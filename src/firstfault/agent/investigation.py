@@ -1,6 +1,7 @@
 """Runs FirstFault on one incident. All steps together share the 100-turn limit."""
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -22,6 +23,7 @@ from firstfault.agent.answers import (
     name_root_causes,
     to_official_answer,
 )
+from firstfault.agent.checklist import Checklist, Conclusion
 from firstfault.agent.evidence import quote
 from firstfault.agent.graph import Graph, build_graph
 from firstfault.agent.timeline import build_timeline
@@ -65,6 +67,7 @@ class Design(StrEnum):
     RULE = "with-rule"
     STEPS = "with-steps"
     FULL = "firstfault"
+    CHECKLIST = "checklist"
 
     @property
     def has_timeline(self) -> bool:
@@ -72,7 +75,7 @@ class Design(StrEnum):
 
     @property
     def has_edits_rule(self) -> bool:
-        return self in (Design.RULE, Design.FULL)
+        return self in (Design.RULE, Design.FULL, Design.CHECKLIST)
 
     @property
     def has_steps(self) -> bool:
@@ -88,13 +91,21 @@ class Case:
     briefing: str
     client: Conversations
     transcript: Transcript
+    tools: str = PROMPTS["tools"]
 
     @property
     def turns_left(self) -> int:
         return MAX_TURNS - self.transcript.turns
 
     async def ask[Answer: BaseModel](
-        self, step: str, task: str, answer: Tool[Answer, None], turns: int, *, look: bool = True
+        self,
+        step: str,
+        task: str,
+        answer: Tool[Answer, None],
+        turns: int,
+        *,
+        look: bool = True,
+        also: Sequence[Tool[Any, None]] = (),
     ) -> Answer | None:
         """Hold one conversation, and return its structured answer if it reached one.
 
@@ -104,14 +115,12 @@ class Case:
             self.client.new_conversation(),
             "firstfault",
             max_turns=turns,
-            tools=[*make_tools(self.connection, self.graph)] if look else [],
+            tools=[*make_tools(self.connection, self.graph), *also] if look else [],
             finish_tool=answer,
             logger=self.transcript.branch(step),
         )
         try:
-            result, _, _ = await agent.run(
-                f"{self.briefing}{PROMPTS['tools'] if look else ''}{task}"
-            )
+            result, _, _ = await agent.run(f"{self.briefing}{self.tools if look else ''}{task}")
         except OutputTokenLimitError:
             return None
         return result
@@ -126,22 +135,62 @@ def investigator(design: Design) -> Investigate:
             case = Case(
                 connection=connection,
                 graph=build_graph(connection),
-                briefing=_briefing(timeline, with_edits_rule=design.has_edits_rule),
+                briefing=write_briefing(timeline, with_edits_rule=design.has_edits_rule),
                 client=client,
                 transcript=transcript,
             )
+            if design is Design.CHECKLIST:
+                return await _tick_off(case)
             return await (_work_through(case) if design.has_steps else _solve(case))
 
     return investigate
 
 
-def _briefing(timeline: str, *, with_edits_rule: bool) -> str:
+def write_briefing(timeline: str, *, with_edits_rule: bool) -> str:
     section = PROMPTS["timeline"].format(entries=timeline) if timeline else ""
     return (
         PROMPTS["briefing"]
         .replace("{timeline}", section)
         .replace("{rules}", RULES)
         .replace("{edits_rule}", PROMPTS["edits_rule"] if with_edits_rule else "")
+    )
+
+
+@dataclass(frozen=True)
+class Result:
+    """What version 2 found: its root causes, and every suspect it had listed."""
+
+    root_causes: list[Finding]
+    suspects: list[Finding]
+    conclusion: Conclusion | None
+
+    @property
+    def finished(self) -> bool:
+        return self.conclusion is not None
+
+
+async def tick_off(case: Case, task: str, checklist: Checklist) -> Result:
+    """Work through the checklist in one conversation that may use every turn."""
+    conclusion = await case.ask(
+        "checklist",
+        task,
+        checklist.name_root_causes(),
+        case.turns_left,
+        also=[checklist.list_suspects()],
+    )
+    causes = conclusion.root_causes if conclusion else checklist.best_lead()
+    return Result(causes, checklist.suspects, conclusion)
+
+
+async def _tick_off(case: Case) -> Outcome:
+    task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS)
+    result = await tick_off(case, task, Checklist(case.connection))
+    listed = to_official_answer(case.connection, result.suspects)
+    answer = to_official_answer(case.connection, result.root_causes)
+    return Outcome(
+        answer=answer if result.root_causes else None,
+        finished=result.finished,
+        drafts={"suspects": listed} if result.suspects else {},
     )
 
 

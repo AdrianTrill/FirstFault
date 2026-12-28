@@ -1,0 +1,101 @@
+"""Version 2 of the workflow, played by a scripted model on the made-up shop."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from stirrup.core.models import AssistantMessage
+
+from fakes import FakeModel, use
+from firstfault.agent.investigation import Design, investigator
+from firstfault.data.download import Incident
+from firstfault.harness import MAX_TURNS
+from firstfault.runs import Outcome
+from firstfault.transcript import Transcript
+from test_investigation import BANK, PAYMENT, ROOT_CAUSE, SUSPECTS, names
+
+pytestmark = pytest.mark.anyio
+
+LIST = use("list_suspects", suspects=SUSPECTS)
+DROPPED = {"name": BANK, "verdict": "symptom", "reason": "Payment stopped calling it."}
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+class Solo(FakeModel):
+    def new_conversation(self) -> "Solo":
+        return self
+
+    def heard(self, turn: int) -> str:
+        """What the tools answered before this turn."""
+        return str(self.calls[turn][0][-1].content)
+
+
+async def play(shop: Incident, tmp_path: Path, *replies: AssistantMessage) -> tuple[Outcome, Solo]:
+    model = Solo(*replies)
+    transcript = Transcript(tmp_path / "run.jsonl")
+    outcome = await investigator(Design.CHECKLIST)(shop, model, transcript)
+    assert transcript.turns <= MAX_TURNS
+    return outcome, model
+
+
+def conclude(*causes: dict[str, Any], **rest: Any) -> AssistantMessage:
+    return use("name_root_causes", root_causes=causes, **rest)
+
+
+async def test_a_run_lists_weighs_and_concludes(shop: Incident, tmp_path: Path) -> None:
+    outcome, _ = await play(shop, tmp_path, LIST, conclude(ROOT_CAUSE, dropped=[DROPPED]))
+
+    assert outcome.finished
+    assert names(outcome.answer) == [PAYMENT]
+    assert names(outcome.drafts["suspects"]) == [PAYMENT, BANK]
+
+
+async def test_one_bad_entry_does_not_sink_the_list(shop: Incident, tmp_path: Path) -> None:
+    bad = {"name": "bank-pod-1", "claim": "It is down.", "citations": ["spans:4"]}
+
+    outcome, model = await play(shop, tmp_path, use("list_suspects", suspects=[bad, *SUSPECTS]))
+
+    assert "'bank-pod-1' is not in the form" in model.heard(1)
+    assert f"Kept: {PAYMENT}, {BANK}." in model.heard(1)
+    assert names(outcome.drafts["suspects"]) == [PAYMENT, BANK]
+
+
+async def test_no_suspect_is_dropped_without_a_reason(shop: Incident, tmp_path: Path) -> None:
+    silent, complete = conclude(ROOT_CAUSE), conclude(ROOT_CAUSE, dropped=[DROPPED])
+
+    outcome, model = await play(shop, tmp_path, LIST, silent, complete)
+
+    assert f"Say what became of {BANK}." in model.heard(2)
+    assert outcome.finished
+
+
+async def test_concluding_without_a_list_is_sent_back(shop: Incident, tmp_path: Path) -> None:
+    _, model = await play(shop, tmp_path, conclude(ROOT_CAUSE))
+
+    assert "List your suspects" in model.heard(1)
+
+
+@pytest.mark.parametrize(
+    ("replies", "lead"),
+    [
+        ([LIST], PAYMENT),
+        ([LIST, conclude(SUSPECTS[1])], BANK),
+    ],
+)
+async def test_a_run_that_never_concludes_still_names_its_best_lead(
+    replies: list[AssistantMessage], lead: str, shop: Incident, tmp_path: Path
+) -> None:
+    outcome, _ = await play(shop, tmp_path, *replies)
+
+    assert not outcome.finished
+    assert names(outcome.answer) == [lead]
+
+
+async def test_without_any_suspect_there_is_no_answer(shop: Incident, tmp_path: Path) -> None:
+    outcome, _ = await play(shop, tmp_path)
+
+    assert outcome == Outcome(answer=None, finished=False)
