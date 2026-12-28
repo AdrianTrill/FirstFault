@@ -21,9 +21,6 @@ from firstfault.transcript import Transcript
 class Narrator(Transcript):
     """Shows every question that the model asks while it works."""
 
-    def branch(self, step: str) -> "Narrator":
-        return Narrator(self._path, step, self)
-
     def assistant_message(
         self, turn: int, max_turns: int, assistant_message: AssistantMessage
     ) -> None:

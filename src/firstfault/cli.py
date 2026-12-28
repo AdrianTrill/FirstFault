@@ -76,8 +76,8 @@ def run(
     only: Only = None,
     parallel: Parallel = 4,
     design: Annotated[
-        Design, typer.Option(help="An earlier version, to measure what each part adds.")
-    ] = Design.FULL,
+        Design, typer.Option(help="A simpler version, to measure what each part adds.")
+    ] = Design.CHECKLIST,
     final: Final = False,
 ) -> None:
     """Play FirstFault, three times per incident."""
@@ -113,7 +113,7 @@ def report(
     (results.root / "summary.md").write_text(text)
     typer.echo(text)
     if site:
-        write_site_data(site, results.root.name)
+        write_site_data(site)
 
 
 def _play(

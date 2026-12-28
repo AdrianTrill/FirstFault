@@ -127,11 +127,6 @@ def test_a_cluster_that_cannot_be_read_is_reported(
         Kubectl("missing").objects()
 
 
-class Solo(FakeModel):
-    def new_conversation(self) -> "Solo":
-        return self
-
-
 @pytest.mark.anyio
 async def test_the_report_names_the_cause_with_its_evidence(
     connection: duckdb.DuckDBPyConnection, tmp_path: Path
@@ -139,7 +134,7 @@ async def test_the_report_names_the_cause_with_its_evidence(
     [row] = connection.execute("SELECT row_id FROM changes WHERE field LIKE '%CART%'").fetchall()
     cause = {"name": WEB, "claim": "It calls a closed port.", "citations": [f"changes:{row[0]}"]}
     other = {"name": FLAGS, "claim": "It was edited.", "citations": ["events:1", "changes:1"]}
-    model = Solo(
+    model = FakeModel(
         use("list_suspects", suspects=[cause, other]),
         use(
             "name_root_causes",

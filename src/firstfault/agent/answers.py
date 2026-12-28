@@ -1,7 +1,7 @@
-"""The structured answers that end each step. Code checks them before a step may end."""
+"""The structured answers, and the check that every claim cites rows that prove it."""
 
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 import duckdb
 from pydantic import BaseModel, Field, model_validator
@@ -37,45 +37,10 @@ class Suspects(BaseModel):
     suspects: Annotated[list[Finding], Field(min_length=1, max_length=MAX_SUSPECTS)]
 
 
-class Verdict(BaseModel):
-    """The result of testing one suspect."""
-
-    verdict: Annotated[
-        Literal["root_cause", "symptom", "unrelated"],
-        Field(
-            description="root_cause: the claim holds and nothing else explains it. symptom: it is "
-            "affected, but something else caused that. unrelated: it plays no part."
-        ),
-    ]
-    reasoning: Annotated[str, Field(description="What the evidence shows, in 1-3 sentences.")]
-    caused_by: Annotated[str, Field(description="For a symptom, the entity behind it.")] = ""
-
-
 class Diagnosis(BaseModel):
     """The smallest set of root causes that explains the incident."""
 
     root_causes: Annotated[list[Finding], Field(min_length=1)]
-
-
-def list_suspects(connection: duckdb.DuckDBPyConnection) -> Tool[Suspects, None]:
-    def check(answer: Suspects) -> ToolResult[None]:
-        return _check(connection, answer.suspects)
-
-    return Tool[Suspects, None](
-        name="list_suspects",
-        description="End this step with the list of suspects.",
-        parameters=Suspects,
-        executor=check,
-    )
-
-
-def give_verdict() -> Tool[Verdict, None]:
-    return Tool[Verdict, None](
-        name="give_verdict",
-        description="End this step with your verdict on the suspect.",
-        parameters=Verdict,
-        executor=lambda _: ToolResult(content="Recorded."),
-    )
 
 
 def name_root_causes(connection: duckdb.DuckDBPyConnection) -> Tool[Diagnosis, None]:

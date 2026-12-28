@@ -1,7 +1,7 @@
 """A stand-in for the model, so tests are free, offline and repeatable."""
 
 import json
-from typing import Any
+from typing import Any, Self
 
 from stirrup.core.models import AssistantMessage, ChatMessage, TextBlock, Tool, ToolCall
 
@@ -15,6 +15,13 @@ class FakeModel:
     def __init__(self, *replies: str | AssistantMessage) -> None:
         self.replies = list(replies)
         self.calls: list[tuple[list[ChatMessage], dict[str, Tool[Any, Any]]]] = []
+
+    def new_conversation(self) -> Self:
+        return self
+
+    def heard(self, turn: int) -> str:
+        """What the tools or the harness said before this turn."""
+        return str(self.calls[turn][0][-1].content)
 
     async def generate(
         self, messages: list[ChatMessage], tools: dict[str, Tool[Any, Any]]

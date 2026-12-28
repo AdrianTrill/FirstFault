@@ -25,17 +25,10 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-class Solo(FakeModel):
-    def new_conversation(self) -> "Solo":
-        return self
-
-    def heard(self, turn: int) -> str:
-        """What the tools answered before this turn."""
-        return str(self.calls[turn][0][-1].content)
-
-
-async def play(shop: Incident, tmp_path: Path, *replies: AssistantMessage) -> tuple[Outcome, Solo]:
-    model = Solo(*replies)
+async def play(
+    shop: Incident, tmp_path: Path, *replies: AssistantMessage
+) -> tuple[Outcome, FakeModel]:
+    model = FakeModel(*replies)
     transcript = Transcript(tmp_path / "run.jsonl")
     outcome = await investigator(Design.CHECKLIST)(shop, model, transcript)
     assert transcript.turns <= MAX_TURNS

@@ -1,15 +1,21 @@
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
 
+from fakes import FakeModel, use
 from firstfault.agent.investigation import Design, investigator
 from firstfault.agent.timeline import Entry
 from firstfault.data.download import Incident
 from firstfault.report.replay import build_replay
 from firstfault.transcript import Transcript
-from test_investigation import BANK, PAYMENT, ScriptedModel, judge_after_a_query, scripted_model
+from test_checklist import DROPPED, LIST, conclude
+from test_investigation import BANK, PAYMENT, ROOT_CAUSE, SUSPECTS
+
+pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
@@ -17,39 +23,62 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-@pytest.fixture
-async def transcript(shop: Incident, tmp_path: Path) -> Path:
-    path = tmp_path / "run.jsonl"
-    model: ScriptedModel = scripted_model(give_verdict=judge_after_a_query)
-    await investigator(Design.FULL)(shop, model, Transcript(path))
+async def record(
+    shop: Incident, path: Path, cause: Mapping[str, Any], dropped: Mapping[str, Any]
+) -> Path:
+    query = use("run_sql", sql="SELECT 1")
+    model = FakeModel(query, LIST, query, query, conclude(dict(cause), dropped=[dropped]))
+    await investigator(Design.CHECKLIST)(shop, model, Transcript(path))
     return path
 
 
-@pytest.mark.anyio
 async def test_replay_shows_how_a_run_reached_its_answer(
-    transcript: Path, shop_db: duckdb.DuckDBPyConnection
+    shop: Incident, shop_db: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
+    transcript = await record(shop, tmp_path / "run.jsonl", ROOT_CAUSE, DROPPED)
+
     replay = build_replay("Shop", transcript, shop_db, baseline=[])
 
-    verdicts = {t.suspect.name: t.verdict.verdict for t in replay.tests if t.verdict}
-    assert verdicts == {PAYMENT: "root_cause", BANK: "symptom"}
+    assert [(s.finding.name, s.verdict, s.reason) for s in replay.suspects] == [
+        (PAYMENT, "root_cause", ROOT_CAUSE["claim"]),
+        (BANK, "symptom", DROPPED["reason"]),
+    ]
     assert [cause.name for cause in replay.root_causes] == [PAYMENT]
-    assert [t.step.queries for t in replay.tests if t.step] == [["SELECT 1"], ["SELECT 1"]]
+    assert (replay.before_list.queries, replay.after_list.queries) == (1, 2)
     roles = {node.id: node.role for node in replay.nodes}
     assert (roles[PAYMENT], roles[BANK]) == ("root cause", "suspect")
     columns = {node.id: node.column for node in replay.nodes}
     assert all(columns[edge.target] < columns[edge.source] for edge in replay.edges)
     assert "new_value=http://bank:1" in replay.rows["changes:1"]
-    assert {PAYMENT, BANK} == {node for edge in replay.edges for node in (edge.source, edge.target)}
 
 
-@pytest.mark.anyio
+@pytest.mark.parametrize(("cause", "carried"), [(0, False), (1, True)])
+async def test_failures_travel_from_the_root_cause_to_what_depends_on_it(
+    cause: int,
+    carried: bool,
+    shop: Incident,
+    shop_db: duckdb.DuckDBPyConnection,
+    tmp_path: Path,
+) -> None:
+    dropped = {"name": SUSPECTS[1 - cause]["name"], "verdict": "symptom", "reason": "A victim."}
+    transcript = await record(shop, tmp_path / "run.jsonl", SUSPECTS[cause], dropped)
+
+    replay = build_replay("Shop", transcript, shop_db, baseline=[])
+
+    links = [(edge.source, edge.target, edge.carried_failure) for edge in replay.edges]
+    assert links == [(PAYMENT, BANK, carried)]
+
+
 async def test_replay_is_the_same_whatever_order_the_database_returns(
-    transcript: Path, shop_db: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
+    shop: Incident,
+    shop_db: duckdb.DuckDBPyConnection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     noon = datetime(2030, 1, 1, 12)
     swapped = [Entry(start=noon, source="event", ref=f"events:{row}", text="") for row in (2, 1)]
     monkeypatch.setattr("firstfault.report.replay.collect_entries", lambda _: swapped)
+    transcript = await record(shop, tmp_path / "run.jsonl", ROOT_CAUSE, DROPPED)
 
     replay = build_replay("Shop", transcript, shop_db, baseline=[])
 

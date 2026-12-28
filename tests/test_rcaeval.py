@@ -40,11 +40,6 @@ def database(cases: CaseFolder, tmp_path: Path) -> Iterator[duckdb.DuckDBPyConne
         yield connection
 
 
-class Talker(FakeModel):
-    def new_conversation(self) -> "Talker":
-        return self
-
-
 def suspect(name: str, citation: str) -> dict[str, object]:
     return {"name": f"app/Service/{name}", "claim": "It broke.", "citations": [citation]}
 
@@ -75,7 +70,7 @@ async def test_firstfault_ranks_its_root_cause_before_its_other_suspects(
     cases: CaseFolder, tmp_path: Path
 ) -> None:
     cause, other = suspect("payment", "logs:21"), suspect("web", "spans:1")
-    model = Talker(
+    model = FakeModel(
         use("list_suspects", suspects=[other, cause]),
         use(
             "name_root_causes",
@@ -96,7 +91,7 @@ async def test_firstfault_ranks_its_root_cause_before_its_other_suspects(
 
 
 async def test_a_name_that_is_no_candidate_is_sent_back(cases: CaseFolder, tmp_path: Path) -> None:
-    model = Talker(use("list_suspects", suspects=[suspect("node-1", "logs:1")]))
+    model = FakeModel(use("list_suspects", suspects=[suspect("node-1", "logs:1")]))
 
     outcome = await agent.investigate(
         cases.incident(CASE), model, Transcript(tmp_path / "run.jsonl")

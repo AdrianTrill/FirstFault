@@ -9,30 +9,36 @@ import duckdb
 import networkx as nx
 from pydantic import BaseModel
 
-from firstfault.agent.answers import Diagnosis, Finding, Suspects, Verdict
+from firstfault.agent.answers import Finding, Suspects
+from firstfault.agent.checklist import Conclusion
 from firstfault.agent.evidence import read_citation
 from firstfault.agent.graph import Graph, build_graph
-from firstfault.agent.investigation import failing_nodes
 from firstfault.agent.timeline import Entry, collect_entries
 from firstfault.agent.toolbox import find_node
 from firstfault.runs import RunRecord
 
+FAILING = """
+    SELECT DISTINCT subject FROM alerts WHERE severity <> 'none' AND subject <> ''
+    UNION SELECT service FROM service_health
+        GROUP BY service HAVING sum(errors) >= 0.05 * sum(calls) OR max(error_share) >= 0.2
+"""
+
 type Role = Literal["root cause", "suspect", "failing", "between"]
+type Line = dict[str, Any]
 
 
 class Step(BaseModel):
-    """How much work one step took, and the questions it asked."""
+    """How much work a part of the run took."""
 
-    name: str
     seconds: float
     turns: int
-    queries: list[str]
+    queries: int
 
 
-class TestedSuspect(BaseModel):
-    suspect: Finding
-    verdict: Verdict | None
-    step: Step | None
+class JudgedSuspect(BaseModel):
+    finding: Finding
+    verdict: Literal["root_cause", "symptom", "unrelated"]
+    reason: str
 
 
 class Node(BaseModel):
@@ -46,6 +52,7 @@ class Edge(BaseModel):
     source: str
     target: str
     why: str
+    carried_failure: bool
 
 
 class Reply(BaseModel):
@@ -59,9 +66,9 @@ class Replay(BaseModel):
     incident: str
     seconds: float
     timeline: list[Entry]
-    listing: Step
-    tests: list[TestedSuspect]
-    decision: Step
+    before_list: Step
+    after_list: Step
+    suspects: list[JudgedSuspect]
     root_causes: list[Finding]
     nodes: list[Node]
     edges: list[Edge]
@@ -76,39 +83,33 @@ def build_replay(
     baseline: Sequence[RunRecord],
 ) -> Replay:
     lines = [json.loads(line) for line in transcript.read_text().splitlines()]
-    steps = {line["step"]: _step(line["step"], lines) for line in lines}
-    suspects = Suspects.model_validate(_answer(lines, "suspects", "list_suspects")).suspects
-    diagnosis = Diagnosis.model_validate(_answer(lines, "decide", "name_root_causes"))
-    tests = []
-    for suspect in suspects:
-        verdict = _answer(lines, f"test {suspect.name}", "give_verdict")
-        tests.append(
-            TestedSuspect(
-                suspect=suspect,
-                verdict=Verdict.model_validate(verdict) if verdict else None,
-                step=steps.get(f"test {suspect.name}"),
-            )
-        )
+    # Earlier lists and conclusions were sent back or replaced.
+    listed_at, listed = [*_calls(lines, "list_suspects")][-1]
+    _, concluded = [*_calls(lines, "name_root_causes")][-1]
+    suspects = Suspects.model_validate(listed).suspects
+    conclusion = Conclusion.model_validate(concluded)
     graph = build_graph(connection)
-    causes = [cause.name for cause in diagnosis.root_causes]
-    nodes = _nodes(graph, causes, [s.name for s in suspects], failing_nodes(connection, graph))
+    causes = [cause.name for cause in conclusion.root_causes]
+    nodes = _nodes(graph, causes, [s.name for s in suspects], _failing(connection, graph))
     shown = {node.id for node in nodes}
+    origins = {node.id for node in nodes if node.role == "root cause"}
+    reached = origins.union(*(nx.ancestors(graph, origin) for origin in origins))
     # The database returns ties in any order. Sorting them keeps the saved file the same.
     entries = sorted(collect_entries(connection), key=lambda entry: (entry.start, entry.ref))
     links = sorted(graph.edges(data=True), key=lambda link: link[:2])
     cited = {ref for suspect in suspects for ref in suspect.citations}
-    cited |= {ref for cause in diagnosis.root_causes for ref in cause.citations}
+    cited |= {ref for cause in conclusion.root_causes for ref in cause.citations}
     return Replay(
         incident=incident,
         seconds=lines[-1]["seconds"],
         timeline=entries,
-        listing=steps["suspects"],
-        tests=tests,
-        decision=steps["decide"],
-        root_causes=diagnosis.root_causes,
+        before_list=_step(lines[: listed_at + 1]),
+        after_list=_step(lines[listed_at + 1 :]),
+        suspects=[_judge(suspect, conclusion) for suspect in suspects],
+        root_causes=conclusion.root_causes,
         nodes=nodes,
         edges=[
-            Edge(source=source, target=target, why=data["why"])
+            Edge(source=source, target=target, why=data["why"], carried_failure=target in reached)
             for source, target, data in links
             if {source, target} <= shown
         ],
@@ -121,46 +122,49 @@ def build_replay(
     )
 
 
-def _calls(lines: list[dict[str, Any]], step: str) -> Iterator[tuple[str, Any]]:
-    for line in lines:
-        if line["step"] == step and line["kind"] == "assistant":
-            for block in line["content"]["blocks"]:
-                if "arguments" in block:
-                    arguments = block["arguments"]
-                    yield (
-                        block["name"],
-                        json.loads(arguments) if isinstance(arguments, str) else arguments,
-                    )
+def _calls(lines: Sequence[Line], tool: str) -> Iterator[tuple[int, Any]]:
+    """Give the arguments of every call to a tool, with the number of its line."""
+    for number, line in enumerate(lines):
+        for block in line["content"]["blocks"] if line["kind"] == "assistant" else ():
+            if "arguments" in block and block["name"] == tool:
+                yield number, json.loads(block["arguments"])
 
 
-def _answer(lines: list[dict[str, Any]], step: str, tool: str) -> Any:
-    """Return the last answer of a step, because earlier ones were sent back."""
-    return next((args for name, args in reversed([*_calls(lines, step)]) if name == tool), None)
+def _judge(suspect: Finding, conclusion: Conclusion) -> JudgedSuspect:
+    for dropped in conclusion.dropped:
+        if dropped.name == suspect.name:
+            return JudgedSuspect(finding=suspect, verdict=dropped.verdict, reason=dropped.reason)
+    cause = next(cause for cause in conclusion.root_causes if cause.name == suspect.name)
+    return JudgedSuspect(finding=suspect, verdict="root_cause", reason=cause.claim)
 
 
-def _step(name: str, lines: list[dict[str, Any]]) -> Step:
-    own = [line for line in lines if line["step"] == name]
+def _step(lines: Sequence[Line]) -> Step:
     return Step(
-        name=name,
-        seconds=round(own[-1]["seconds"] - own[0]["seconds"], 1),
-        turns=sum(line["kind"] == "assistant" for line in own),
-        queries=[args.get("sql", "") for tool, args in _calls(lines, name) if tool == "run_sql"],
+        seconds=round(lines[-1]["seconds"] - lines[0]["seconds"], 1),
+        turns=sum(line["kind"] == "assistant" for line in lines),
+        queries=sum(1 for _ in _calls(lines, "run_sql")),
     )
 
 
+def _failing(connection: duckdb.DuckDBPyConnection, graph: Graph) -> set[str]:
+    """Find the entities that alerts or error rates point at."""
+    names = [name for (name,) in connection.execute(FAILING).fetchall()]
+    return {node for name in names if (node := find_node(graph, name))}
+
+
 def _nodes(graph: Graph, causes: list[str], suspects: list[str], failing: set[str]) -> list[Node]:
-    """Keep the root cause, the suspects, the failing services and what lies between them."""
+    """Keep the suspects, and the way from the root cause to the failing services."""
     targets = {node for name in causes if (node := find_node(graph, name))}
     others = {node for name in suspects if (node := find_node(graph, name))} - targets
     kept = targets | others
     for source in failing:
-        for target in targets | others:
+        for target in targets:
             if nx.has_path(graph, source, target):
                 kept |= set(nx.shortest_path(graph, source, target))
     roles: dict[str, Role] = {
         **dict.fromkeys(kept, "between"),
-        **dict.fromkeys(kept & failing, "failing"),
         **dict.fromkeys(others, "suspect"),
+        **dict.fromkeys(kept & failing, "failing"),
         **dict.fromkeys(targets, "root cause"),
     }
     columns = _columns(graph.subgraph(kept))
