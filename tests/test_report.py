@@ -130,8 +130,11 @@ def test_site_takes_results_from_the_final_test_and_steps_from_development() -> 
 
     site = site_results(final, development, {"X"}, strict, agreement=(1, 2))
 
-    assert (site.baseline.mean, site.firstfault.mean, site.incidents_with_rule) == (0.0, 1.0, 1)
-    assert [standing.lead.everywhere.mean for standing in site.standings] == [1.0, 0.0]
+    assert [(s.agent, s.interval.mean, s.lead.everywhere.mean) for s in site.standings] == [
+        ("baseline", 0.0, 1.0),
+        ("firstfault", 1.0, 0.0),
+    ]
+    assert site.incidents_with_rule == 1
     assert [standing.lead.elsewhere.mean for standing in site.strict_standings] == [0.5, 0.0]
     assert [(i.incident, i.baseline, i.firstfault) for i in site.incidents] == [
         ("X", 0.0, 1.0),

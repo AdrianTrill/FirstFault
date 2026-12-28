@@ -13,13 +13,14 @@ def download_cases(folder: CaseFolder) -> None:
     """Fetch the four sets one by one, and keep only the cases that were drawn."""
     split = load_split()
     drawn = {*split.development, *split.locked}
+    tasks, originals = folder.root / "tasks", folder.root / "data"
     folder.root.mkdir(parents=True, exist_ok=True)
     for name in SIZES:
-        if not (folder.root / "tasks" / name).exists():
-            command = [*EXPORT, "--dataset", name, "--out", "tasks"]
+        if not (tasks / name).exists():
+            command = [*EXPORT, "--dataset", name, "--out", tasks.name]
             subprocess.run(command, cwd=folder.root, check=True)
-            # RCAEval names its original folders after the answers.
-            shutil.rmtree(folder.root / "data")
-        for case in (folder.root / "tasks" / name / "cases").iterdir():
+        for case in (tasks / name / "cases").iterdir():
             if case.name not in drawn:
                 shutil.rmtree(case)
+    # Their folders are named after the answers.
+    shutil.rmtree(originals, ignore_errors=True)

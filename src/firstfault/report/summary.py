@@ -36,6 +36,8 @@ class Standing(BaseModel, frozen=True):
     """An agent's average score, and how far FirstFault is ahead of it."""
 
     agent: str
+    label: str
+    interval: Interval
     score: Parts[float]
     lead: Parts[Interval]
 
@@ -80,8 +82,8 @@ def standings(runs: Sequence[RunRecord], with_rule: Set[str]) -> list[Standing]:
     ours = incident_scores(runs, FIRSTFAULT)
     groups = (ours.keys(), ours.keys() & with_rule, ours.keys() - with_rule)
     found = []
-    for agent in dict.fromkeys(agent for _, agent, _ in VERSIONS):
-        theirs = incident_scores(runs, agent)
+    for label, agent, step in VERSIONS:
+        theirs = {} if step else incident_scores(runs, agent)
         if all(groups) and theirs.keys() == ours.keys():
             scores = [mean(theirs[name] for name in names) for names in groups]
             leads = [
@@ -90,6 +92,8 @@ def standings(runs: Sequence[RunRecord], with_rule: Set[str]) -> list[Standing]:
             found.append(
                 Standing(
                     agent=agent,
+                    label=label,
+                    interval=confidence_interval(theirs),
                     score=Parts(everywhere=scores[0], with_rule=scores[1], elsewhere=scores[2]),
                     lead=Parts(everywhere=leads[0], with_rule=leads[1], elsewhere=leads[2]),
                 )

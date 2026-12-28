@@ -1,7 +1,11 @@
 """Writes the website's data files."""
 
+import json
+
 from firstfault.data.download import DataFolder
 from firstfault.data.load import load_incident
+from firstfault.rcaeval import results as rcaeval
+from firstfault.rcaeval.cases import CaseFolder
 from firstfault.report.doubts import only_confirmed
 from firstfault.report.edits import incidents_with_rule
 from firstfault.report.replay import build_replay
@@ -32,6 +36,11 @@ def write_site_data(run: str, results: str) -> None:
         only_confirmed(final, DataFolder()),
         matcher_agreement(final, DataFolder()),
     )
+    second = [
+        standing.model_dump(mode="json")
+        for standing in rcaeval.standings(rcaeval.RESULTS["final"].load(), CaseFolder())
+    ]
     SITE_DATA.mkdir(parents=True, exist_ok=True)
     (SITE_DATA / "replay.json").write_text(replay.model_dump_json(indent=1) + "\n")
     (SITE_DATA / "results.json").write_text(numbers.model_dump_json(indent=1) + "\n")
+    (SITE_DATA / "rcaeval.json").write_text(json.dumps(second, indent=1) + "\n")

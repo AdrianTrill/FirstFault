@@ -5,7 +5,6 @@ from statistics import mean
 
 from pydantic import BaseModel
 
-from firstfault.report.statistics import Interval, confidence_interval
 from firstfault.report.summary import (
     BASELINE,
     FIRSTFAULT,
@@ -31,8 +30,6 @@ class StepResult(BaseModel):
 
 
 class SiteResults(BaseModel):
-    baseline: Interval
-    firstfault: Interval
     names: int
     confirmed_names: int
     agents: list[AgentSummary]
@@ -53,8 +50,6 @@ def site_results(
 ) -> SiteResults:
     theirs, ours = incident_scores(final, BASELINE), incident_scores(final, FIRSTFAULT)
     return SiteResults(
-        baseline=confidence_interval(theirs),
-        firstfault=confidence_interval(ours),
         names=agreement[1],
         confirmed_names=agreement[0],
         agents=[summarise(final, agent) for agent in (BASELINE, FIRSTFAULT)],
