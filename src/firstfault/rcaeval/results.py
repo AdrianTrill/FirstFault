@@ -1,10 +1,9 @@
 """Scores runs as RCAEval does: at which place does an agent name the faulty service?"""
 
-import json
 from collections.abc import Callable, Mapping, Sequence
 from statistics import mean
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
@@ -19,6 +18,7 @@ RESULTS = {
 FIRSTFAULT = "firstfault"
 LABELS = {
     "baro": "BARO, no language model",
+    "standard": "ITBench's standard agent",
     "reference": "RCAEval's reference agent",
     FIRSTFAULT: "FirstFault",
 }
@@ -42,10 +42,17 @@ class Standing(BaseModel, frozen=True):
     lead_among_first: Interval | None
 
 
+class Ranking(BaseModel):
+    ranks: list[str]
+
+
 def place(answer: str | None, service: str) -> int | None:
     """Find the faulty service in a ranking of services and metrics, counting each service once."""
-    ranks: list[str] = json.loads(answer)["ranks"] if answer else []
-    services = list(dict.fromkeys(_to_service(rank) for rank in ranks))
+    try:
+        ranks = Ranking.model_validate_json(answer or "").ranks
+    except ValidationError:
+        return None
+    services = list(dict.fromkeys(map(_to_service, ranks)))
     return services.index(service) + 1 if service in services else None
 
 

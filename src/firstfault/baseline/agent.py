@@ -1,5 +1,6 @@
 """Stirrup with the official prompt, a run_shell tool, a finish tool and a 100-turn limit."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from stirrup import Agent
@@ -8,6 +9,7 @@ from stirrup.core.models import LLMClient
 from stirrup.tools.finish import SIMPLE_FINISH_TOOL
 
 from firstfault.data.download import Incident
+from firstfault.data.snapshot import SNAPSHOT_FILES
 from firstfault.harness import MAX_TURNS
 from firstfault.runs import Outcome
 from firstfault.sandbox.container import OfflineSandbox
@@ -18,9 +20,13 @@ ANSWER_FILE = "/home/user/agent_output.json"
 
 
 async def investigate(
-    incident: Incident, client: LLMClient, transcript: Transcript, prompt: str = PROMPT
+    incident: Incident,
+    client: LLMClient,
+    transcript: Transcript,
+    prompt: str = PROMPT,
+    files: Sequence[str] = SNAPSHOT_FILES,
 ) -> Outcome:
-    sandbox = OfflineSandbox(incident.snapshot)
+    sandbox = OfflineSandbox(incident.snapshot, files)
     agent = Agent(
         client,
         "baseline",

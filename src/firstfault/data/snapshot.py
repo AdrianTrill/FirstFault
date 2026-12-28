@@ -1,6 +1,7 @@
 """The files of an incident that an agent may see. Everything else stays out of the sandbox."""
 
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 SNAPSHOT_FILES = (
@@ -15,10 +16,10 @@ SNAPSHOT_FILES = (
 )
 
 
-def copy_snapshot(incident: Path, destination: Path) -> None:
+def copy_files(incident: Path, destination: Path, patterns: Sequence[str]) -> None:
     """Copy the allowed files, refusing any that a link takes outside the incident folder."""
     root = incident.resolve()
-    for pattern in SNAPSHOT_FILES:
+    for pattern in patterns:
         for source in incident.glob(pattern):
             if not source.resolve().is_relative_to(root):
                 raise ValueError(f"{source} links to a file outside the incident folder")

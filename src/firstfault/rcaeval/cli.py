@@ -9,7 +9,7 @@ from firstfault.commands import play
 from firstfault.harness import Harness, Investigate
 from firstfault.model import ModelClient
 from firstfault.rcaeval import agent as firstfault
-from firstfault.rcaeval import reference
+from firstfault.rcaeval import reference, standard
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.rcaeval.download import download_cases
 from firstfault.rcaeval.results import RESULTS, standings, to_markdown
@@ -22,12 +22,14 @@ app = typer.Typer(no_args_is_help=True, help="The same test on a second benchmar
 
 class Player(StrEnum):
     FIRSTFAULT = "firstfault"
+    STANDARD = "standard"
     REFERENCE = "reference"
     BARO = "baro"
 
 
 PLAYERS: dict[Player, Investigate] = {
     Player.FIRSTFAULT: firstfault.investigate,
+    Player.STANDARD: standard.investigate,
     Player.REFERENCE: reference.investigate,
     Player.BARO: reference.rank_with_baro,
 }

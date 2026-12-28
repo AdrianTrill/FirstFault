@@ -1,0 +1,70 @@
+**Task**:
+
+You are an expert SRE (Site Reliability Engineer) investigating a failure in {system}, an application made of microservices, from OFFLINE recorded data.
+
+====================================================================
+# DATA LOCATION
+====================================================================
+Your data and working directory is located in
+- /home/user
+
+It holds:
+- `metrics.csv`: one row per second, `time` in Unix seconds, and one column per service and indicator, such as `{example}_cpu`
+- `metrics_raw.csv`: the raw container and network metrics
+- `logs.csv`: `timestamp` in Unix nanoseconds, `container_name` is the service
+- `traces.csv`: spans, `startTime` in Unix microseconds, `duration` in microseconds
+
+The final output must be written to /home/user/agent_output.json
+
+Available Python packages:
+- `drain3==0.9.11`
+- `numpy==2.4.5`
+- `pandas==3.0.3`
+
+Both `python` and `python3` are available and use the same environment.
+
+A fault was injected into one service at {fault} UTC ({inject_time} in Unix seconds). Your objective is to find that service: the one where the failure starts, not one that only feels its effects. It is one of these:
+
+{services}
+
+When the JSON file is ready, call the provided finish tool and submit `/home/user/agent_output.json`.
+
+====================================================================
+## Output Format
+====================================================================
+Output must consist solely of the final diagnosis in the specified JSON format below, with five services from the list above, most likely first. Do **not** include any additional text, markdown, or comments:
+
+```json
+{{
+"ranks": ["most likely service", "second most likely service", "..."],
+"reasoning": "A short, clear, human-readable explanation. Reference evidence where possible."
+}}
+```
+
+====================================================================
+# INVESTIGATION WORKFLOW
+====================================================================
+
+### Phase 1 — Context Discovery
+List available files.
+
+### Phase 2 — Symptom Analysis
+Find what changed after the fault, and when.
+
+### Phase 3 — Hypothesis Generation
+- Create initial hypotheses (e.g. "checkout runs out of CPU", "redis latency spike").
+- Create a validation plan for each hypothesis.
+
+### Phase 4 — Evidence Collection Loop
+- Use tools (and generated python code) to gather log, metrics and trace evidence.
+- Validate or refute each hypothesis using real data.
+
+### Phase 5 — Causal Chain Construction
+Build a causal chain like
+`[Service A slow] → [Service B times out] → [Frontend 5xx]`
+
+### Phase 6 — Conclusion
+Ensure:
+- The first service explains the others, not the other way round
+- JSON is written to `/home/user/agent_output.json`
+- Call the finish tool and submit the file

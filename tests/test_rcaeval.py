@@ -9,7 +9,7 @@ import pytest
 
 from bookshop import SERVICES, fault_time, write_bookshop
 from fakes import FakeModel, say, use
-from firstfault.rcaeval import agent, reference
+from firstfault.rcaeval import agent, reference, standard
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.rcaeval.load import load_case
 from firstfault.rcaeval.results import among_first, place, standings, to_markdown
@@ -215,3 +215,30 @@ async def test_reference_agent_that_never_submits_has_no_answer(
     )
 
     assert outcome == Outcome(answer=None, finished=False)
+
+
+async def test_the_shell_agent_sees_the_data_but_not_the_answers(
+    cases: CaseFolder, tmp_path: Path
+) -> None:
+    case = cases.incident(CASE).snapshot
+    (case / "metrics_raw.csv").write_text("time\n")
+    look = use("run_shell", cmd='ls; cat *; echo \'{"ranks": ["web"]}\' > agent_output.json')
+    finish = use("finish", reason="Done", paths=["/home/user/agent_output.json"])
+    model = FakeModel(look, finish)
+
+    outcome = await standard.investigate(
+        cases.incident(CASE), model, Transcript(tmp_path / "run.jsonl")
+    )
+
+    prompt, seen = str(model.calls[0][0][-1].content), str(model.calls[1][0][-1].content)
+    assert "2023-11-14 22:13:20 UTC (1700000000 in Unix seconds)" in prompt
+    assert ", ".join(SERVICES) in prompt
+    assert all(name in seen for name in standard.FILES)
+    assert "planted-fault" not in seen
+    assert "task.json" not in seen
+    assert place(outcome.answer, "web") == 1
+
+
+@pytest.mark.parametrize("answer", ["", "not JSON", '{"ranks": "web"}', '{"answer": ["web"]}'])
+def test_an_unreadable_answer_counts_as_a_miss(answer: str) -> None:
+    assert place(answer, "web") is None

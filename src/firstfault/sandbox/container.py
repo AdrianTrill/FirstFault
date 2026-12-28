@@ -3,6 +3,7 @@
 import asyncio
 import os
 import tempfile
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from stirrup.core.models import Tool, ToolUseCountMetadata
 from stirrup.tools.code_backends.base import CodeExecutionParams, CommandResult
 from stirrup.tools.code_backends.docker import DockerCodeExecToolProvider
 
-from firstfault.data.snapshot import copy_snapshot
+from firstfault.data.snapshot import SNAPSHOT_FILES, copy_files
 
 DOCKERFILE = Path(__file__).parent / "image" / "Dockerfile"
 HOME = "/home/user"
@@ -26,16 +27,23 @@ class SandboxError(RuntimeError):
 
 
 class OfflineSandbox(DockerCodeExecToolProvider):
-    def __init__(self, incident: Path, *, memory_limit: str = MEMORY_LIMIT) -> None:
+    def __init__(
+        self,
+        incident: Path,
+        files: Sequence[str] = SNAPSHOT_FILES,
+        *,
+        memory_limit: str = MEMORY_LIMIT,
+    ) -> None:
         super().__init__(DOCKERFILE, is_dockerfile=True, working_dir=HOME)
         self._incident = incident
+        self._files = files
         self._memory_limit = memory_limit
         self.memory_kills = 0
 
     async def __aenter__(self) -> Tool[CodeExecutionParams, ToolUseCountMetadata]:
         try:
             self._temp_dir = Path(tempfile.mkdtemp(prefix="firstfault-"))
-            copy_snapshot(self._incident, self._temp_dir)
+            copy_files(self._incident, self._temp_dir, self._files)
             client = self._client = docker.from_env()
             image = await self._prepare_image()
             self._container = await asyncio.to_thread(self._start, client, image, self._temp_dir)
