@@ -252,3 +252,11 @@ def test_every_kind_of_row_can_be_described(shop_db: duckdb.DuckDBPyConnection) 
     assert all(described.values()), described
     assert set(SENTENCES) == set(TABLES)
     assert described["changes"].endswith("value: http://bank:8080 -> http://bank:1")
+
+
+def test_events_from_before_the_period_are_left_out(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    rows = connection.execute("SELECT kind, reason, message FROM events").fetchall()
+
+    assert rows == [("Pod", "Unhealthy", "Readiness probe failed")]

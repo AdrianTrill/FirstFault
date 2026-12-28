@@ -145,7 +145,7 @@ def _scalings(
     for event in events:
         match = SCALED.match(event.get("message", ""))
         if match and match[1] in created:
-            time = plain_time(event.get("lastTimestamp") or event.get("eventTime") or "")
+            time = event_time(event)
             order = int(event["metadata"].get("resourceVersion", 0))
             steps.append((time, order, match[1], int(match[2]), int(match[3])))
     steps.sort()
@@ -157,6 +157,10 @@ def _scalings(
         if alone and not just_created:
             yield time, old, new
         sizes[name] = new
+
+
+def event_time(event: Json) -> str:
+    return plain_time(event.get("lastTimestamp") or event.get("eventTime") or "")
 
 
 def _seconds_between(earlier: str, later: str) -> float:

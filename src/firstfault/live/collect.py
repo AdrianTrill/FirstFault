@@ -12,7 +12,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from firstfault.live.history import Version, earlier_versions, hide_confidential, plain_time
+from firstfault.live.history import (
+    Version,
+    earlier_versions,
+    event_time,
+    hide_confidential,
+    plain_time,
+)
 from firstfault.live.kubectl import ClusterError, Json, Kubectl
 from firstfault.live.telemetry import Row, read_alerts, read_metrics, read_spans
 
@@ -114,7 +120,11 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
         "events": _write(
             folder / "k8s_events_raw.tsv",
             OBJECT_COLUMNS,
-            ({"Timestamp": _format(end), "Body": event} for event in events),
+            (
+                {"Timestamp": _format(end), "Body": event}
+                for event in events
+                if event_time(event) >= _format(start)
+            ),
         ),
         "log lines": _write(
             folder / "otel_logs_raw.tsv", LOG_COLUMNS, _logs(kubectl, scope, objects)

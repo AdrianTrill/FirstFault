@@ -16,8 +16,9 @@ with (here / "calls.txt").open("a") as calls:
 name = "logs.txt" if sys.argv[1] == "logs" else sys.argv[2].split(",")[0] + ".json"
 print((here / name).read_text(), end="")
 """
-FIRST, EDIT = (
-    f"{datetime.now(UTC) - timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%SZ}" for minutes in (40, 10)
+LONG_AGO, FIRST, EDIT = (
+    f"{datetime.now(UTC) - timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%SZ}"
+    for minutes in (90, 40, 10)
 )
 
 
@@ -28,6 +29,7 @@ class Cluster:
         (folder / "kubectl").write_text(STAND_IN)
         (folder / "kubectl").chmod(0o755)
         self.show([deployment("web", 2), *replica_sets("web"), config_map("off", version="1")])
+        old = {"metadata": {"name": "web.0"}, "message": "Long ago", "lastTimestamp": LONG_AGO}
         event = {
             "kind": "Event",
             "metadata": {"name": "web.1"},
@@ -37,7 +39,7 @@ class Cluster:
             "message": "Readiness probe failed",
             "lastTimestamp": EDIT,
         }
-        (folder / "events.json").write_text(json.dumps({"items": [event]}))
+        (folder / "events.json").write_text(json.dumps({"items": [old, event]}))
         # The node's clock is two hours ahead of UTC.
         local = datetime.fromisoformat(EDIT).astimezone(timezone(timedelta(hours=2)))
         (folder / "logs.txt").write_text(f"{local.isoformat()} ERROR cannot reach cart:81\n")
