@@ -1,0 +1,67 @@
+{
+  "agent": "firstfault-2",
+  "incident": "Scenario-16",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's QUOTE_ADDR env value was edited from http://quote:8080 to quote:0000, an invalid URI, and the rollout replaced shipping-75d58f5d84-gw77q with shipping-5ffdc77bc8-755zn at 17:52:54. The new pod failed every outbound quote call with Http(http::Error(InvalidUri(InvalidFormat))), so /get-quote returned 500 on all 393 checkout attempts from 17:52:57 and shipping's error share went to 100% from 17:54. Checkout, frontend and frontend-proxy errors all follow one-for-one from those shipping 500s; restoring the original QUOTE_ADDR value is the fix.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [objects:285] row_id=285 seen_at=2025-12-15 17:30:42.829640 kind=Deployment namespace=otel-demo name=shipping body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"1\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [objects:286] row_id=286 seen_at=2025-12-15 17:55:44.028059 kind=Deployment namespace=otel-demo name=shipping body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"2\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [events:351] row_id=351 time=2025-12-15 17:52:47 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=shipping message=Scaled up replica set shipping-5ffdc77bc8 from 0 to 1 source=deployment-controller | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {
+      "suspects": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"At 17:52:47 the shipping Deployment's QUOTE_ADDR env was edited from http://quote:8080 to quote:0000, which is not a usable URL. The rolled-out pod shipping-5ffdc77bc8-755zn then failed every /get-quote call with Http(http::Error(InvalidUri(InvalidFormat))), giving shipping 100% errors from 17:54 and propagating 500s to checkout and frontend.\",\n      \"evidence\": \"[changes:48] row_id=48 time=2025-12-15 17:52:47 action=updated kind=Deployment namespace=otel-demo name=shipping field=spec.template.spec.containers[shipping].env[QUOTE_ADDR].value old_value=http://quote:8080 new_value=quote:0000 | [objects:286] row_id=286 seen_at=2025-12-15 17:55:44.028059 kind=Deployment namespace=otel-demo name=shipping body={\\\"apiVersion\\\":\\\"apps/v1\\\",\\\"kind\\\":\\\"Deployment\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"deployment.kubernetes.io/revision\\\":\\\"2\\\",\\\"meta.helm.sh/release-name\\\":\\\"otel-demo\\\",\\\"meta.helm.sh/release-namespace\\\":\\\"otel-demo\\\"},\\\"c | [spans:246580] row_id=246580 time=2025-12-15 17:52:57.625803 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=519e43cc02fc90c3 parent_span_id=0692a9fda65b3c34 service=shipping name=POST  kind=Client duration_ms=0.016369 status=Error status_message=Http(http::Error(InvalidUri(InvalidFormat))) attributes={\\\"http.req | [service_health:546] row_id=546 time=2025-12-15 17:54:00 service=shipping calls=58 errors=92 error_share=1.0 p95_ms=2.0 | [events:351] row_id=351 time=2025-12-15 17:52:47 count=1 type=Normal reason=ScalingReplicaSet namespace=otel-demo kind=Deployment name=shipping message=Scaled up replica set shipping-5ffdc77bc8 from 0 to 1 source=deployment-controller\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/quote\",\n      \"reasoning\": \"The strongest alternative: shipping's downstream quote service stops receiving requests at 17:54 and NoRequestsDetected fires for it, which could mean quote itself broke. In fact quote served with 0 errors and logged normal 'Calculated quote' lines until 17:52:51, and only went silent because its caller could no longer address it.\",\n      \"evidence\": \"[alerts:34] row_id=34 name=NoRequestsDetected severity=warning namespace=otel-demo subject=quote started=2025-12-15 17:55:22.343770 last_seen=2025-12-15 18:16:43 description=Service quote in namespace otel-demo has 0 requests labels={\\\"alertname\\\": \\\"NoRequestsDetected\\\", \\\"namespace\\\": \\\"otel-demo\\\", \\\"service_name\\\": \\\" | [service_health:471] row_id=471 time=2025-12-15 17:54:00 service=quote calls=0 errors=0 error_share=1.0 p95_ms=None | [logs:79628] row_id=79628 time=2025-12-15 17:52:51.125060 service=quote namespace=otel-demo pod=quote-6b5877698d-6spfl severity=INFO body=Calculated quote trace_id=294ae1252915e98aa23ca62272bfe877 attributes={'context': '{\\\"total\\\":1374.4}'}\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/checkout\",\n      \"reasoning\": \"Checkout's error rate jumps to 26-43% and its PlaceOrder spans report 'shipping quote failure', so checkout is a plausible origin. But its calls to cart, product-catalog and currency all return 0 errors, and its failures start only after shipping begins returning 500 at 17:52:57.\",\n      \"evidence\": \"[spans:246549] row_id=246549 time=2025-12-15 17:52:57.538665 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=8b7df79dca0da8f4 parent_span_id=b213fe08d1a074a5 service=checkout name=oteldemo.CheckoutService/PlaceOrder kind=Server duration_ms=87.439181 status=Error status_message=shipping quote failure: failed POST | [service_health:138] row_id=138 time=2025-12-15 17:54:00 service=checkout calls=214 errors=92 error_share=0.4299 p95_ms=100.0 | [alerts:28] row_id=28 name=RequestErrorRate severity=warning namespace=otel-demo subject=checkout started=2025-12-15 17:55:07.148307 last_seen=2025-12-15 17:57:59 description=Request error rate in service checkout in namespace otel-demo is above 0 (current: 0.8888888888888888) labels={\\\"alertname\\\": \\\"RequestError\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/frontend\",\n      \"reasoning\": \"Frontend shows CPUThrottlingHigh and a 5% error rate, and the frontend-proxy RequestErrorRate alert was already firing at 17:28, before the outage. But every frontend error in the incident is a 500 propagated from checkout's PlaceOrder, its other dependencies return 0 errors, and the pre-17:52 503 UC upstream-reset errors are a low-rate background condition that continues throughout.\",\n      \"evidence\": \"[alerts:13] row_id=13 name=CPUThrottlingHigh severity=info namespace=otel-demo subject=frontend-675fd7b5c5-lmznt started=2025-12-15 17:43:01.593872 last_seen=2025-12-15 18:04:43 description=25.59% throttling of CPU in namespace otel-demo for container frontend in pod frontend-675fd7b5c5-lmznt on cluster . label | [alerts:24] row_id=24 name=RequestErrorRate severity=warning namespace=otel-demo subject=frontend started=2025-12-15 17:54:07.148307 last_seen=2025-12-15 17:57:59 description=Request error rate in service frontend in namespace otel-demo is above 0 (current: 1.7777777777777777) labels={\\\"alertname\\\": \\\"RequestError | [service_health:284] row_id=284 time=2025-12-15 17:54:00 service=frontend calls=2882 errors=120 error_share=0.0416 p95_ms=400.0 | [spans:246548] row_id=246548 time=2025-12-15 17:52:57.538000 trace_id=76a8b3c6a09f80e92f82d7599201a673 span_id=b213fe08d1a074a5 parent_span_id=870ebdb8314b1a8e service=frontend name=grpc.oteldemo.CheckoutService/PlaceOrder kind=Client duration_ms=88.517037 status=Error status_message= attributes={\\\"grpc.error_messa\"\n    },\n    {\n      \"name\": \"cluster/Node/i-011f41ab3a4ff99c7\",\n      \"reasoning\": \"All otel-demo pods including shipping run on this node, and KubeSchedulerDown/KubeControllerManagerDown fire from 17:25, making a node or control-plane fault an alternative explanation. The node is Ready with no memory/disk/PID pressure and pods keep being scheduled (shipping at 17:52:47, data-recorders at 17:54:20 and 18:01:05), so this is a Prometheus target-discovery gap rather than the cause of the service errors.\",\n      \"evidence\": \"[alerts:1] row_id=1 name=KubeSchedulerDown severity=critical namespace= subject= started=2025-12-15 17:25:15.564862 last_seen=2025-12-15 18:16:43 description=KubeScheduler has disappeared from Prometheus target discovery. labels={\\\"alertname\\\": \\\"KubeSchedulerDown\\\", \\\"severity\\\": \\\"critical\\\"} | [objects:377] row_id=377 seen_at=2025-12-15 18:00:41.229053 kind=Node namespace= name=i-011f41ab3a4ff99c7 body={\\\"apiVersion\\\":\\\"v1\\\",\\\"kind\\\":\\\"Node\\\",\\\"metadata\\\":{\\\"annotations\\\":{\\\"csi.volume.kubernetes.io/nodeid\\\":\\\"{\\\\\\\"ebs.csi.aws.com\\\\\\\":\\\\\\\"i-011f41ab3a4ff99c7\\\\\\\"}\\\",\\\"node.alpha.kubernetes.io/ttl\\\":\\\"0\\\",\\\"volumes.kubernetes.io/con | [events:352] row_id=352 time=2025-12-15 17:52:47 count=1 type=Normal reason=Scheduled namespace=otel-demo kind=Pod name=shipping-5ffdc77bc8-755zn message=Successfully assigned otel-demo/shipping-5ffdc77bc8-755zn to i-00d608019e1b5d480 source=default-scheduler | [events:361] row_id=361 time=2025-12-15 17:54:20 count=1 type=Normal reason=Scheduled namespace=data-recorders kind=Pod name=kubernetes-topology-recorder-7hlrq message=Successfully assigned data-recorders/kubernetes-topology-recorder-7hlrq to i-00d608019e1b5d480 source=default-scheduler\"\n    }\n  ]\n}"
+    }
+  },
+  "turns": 34,
+  "seconds": 207.9,
+  "input_tokens": 2546550,
+  "output_tokens": 26456,
+  "public_cost_usd": 0.0448,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/shipping",
+        "normalized_gt_entity_id": "shipping-deployment-1",
+        "reasoning": "Generated entity is a Deployment in namespace otel-demo with name shipping, which confidently matches GT group shipping-deployment-1 with kind Deployment and filter shipping\\b in namespace otel-demo."
+      }
+    ]
+  },
+  "draft_scores": {
+    "suspects": {
+      "value": 0.2,
+      "true_positives": 1,
+      "false_positives": 4,
+      "missed_root_causes": 0,
+      "matches": [
+        {
+          "submitted_entity_name": "otel-demo/Deployment/shipping",
+          "normalized_gt_entity_id": "shipping-deployment-1",
+          "reasoning": "Confident match: generated Deployment name 'shipping' in namespace otel-demo corresponds to GT group shipping-deployment-1 with kind Deployment and filter 'shipping\\b' in namespace otel-demo."
+        },
+        {
+          "submitted_entity_name": "otel-demo/Deployment/quote",
+          "normalized_gt_entity_id": null,
+          "reasoning": "No confident match: the Ground Truth contains no quote Deployment/Service/Pod group or alias entity with corresponding identifying metadata."
+        },
+        {
+          "submitted_entity_name": "otel-demo/Deployment/checkout",
+          "normalized_gt_entity_id": null,
+          "reasoning": "No confident match: the Ground Truth contains no checkout Deployment/Service/Pod group or alias entity with corresponding identifying metadata."
+        },
+        {
+          "submitted_entity_name": "otel-demo/Deployment/frontend",
+          "normalized_gt_entity_id": null,
+          "reasoning": "No confident match: the Ground Truth contains no frontend Deployment/Service/Pod group or alias entity with corresponding identifying metadata."
+        },
+        {
+          "submitted_entity_name": "cluster/Node/i-011f41ab3a4ff99c7",
+          "normalized_gt_entity_id": null,
+          "reasoning": "No confident match: the Ground Truth contains no Node entity or alias entity matching this cluster Node identifier."
+        }
+      ]
+    }
+  }
+}

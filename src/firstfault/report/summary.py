@@ -9,16 +9,16 @@ from firstfault.report.statistics import Interval, confidence_interval, paired_d
 from firstfault.runs import RunRecord
 
 BASELINE, FIRSTFAULT = "baseline", "firstfault"
-# Each version adds to the one before, up to FirstFault. A step means the answer after that step.
+# What was played, from simple to complete. A step means the answer after that step.
 VERSIONS = [
     ("Standard agent", BASELINE, None),
-    ("Standard agent + rule about edits", "baseline-with-rule", None),
-    ("FirstFault's tools, in one conversation", "tools-only", None),
-    ("+ timeline", "with-timeline", None),
-    ("+ rule about edits", "with-rule", None),
-    ("+ suspects listed, all named", FIRSTFAULT, "suspects"),
-    ("+ each suspect tested", FIRSTFAULT, "tests"),
-    ("+ symptoms dropped = FirstFault", FIRSTFAULT, None),
+    ("Standard agent, given the rule about edits", "baseline-with-rule", None),
+    ("One conversation with FirstFault's tools", "tools-only", None),
+    ("One conversation with tools and timeline", "with-timeline", None),
+    ("One conversation with tools, timeline and rule", "with-rule", None),
+    ("FirstFault, had it named every suspect it listed", FIRSTFAULT, "suspects"),
+    ("FirstFault, had it named every suspect that passed its test", FIRSTFAULT, "tests"),
+    ("FirstFault, with its four steps", FIRSTFAULT, None),
     ("FirstFault without the rule about edits", "with-steps", None),
     ("FirstFault 2, a checklist in one conversation", "firstfault-2", None),
 ]
@@ -118,9 +118,8 @@ def standings_table(found: Sequence[Standing]) -> str:
         cells = []
         for part in parts:
             lead: Interval = getattr(standing.lead, part)
-            points = f"{lead.mean:+.1%} ({lead.low:+.1%} to {lead.high:+.1%})".replace("%", "")
             score = f"{getattr(standing.score, part):.1%}"
-            cells += [score, "" if standing.agent == FIRSTFAULT else points]
+            cells += [score, "" if standing.agent == FIRSTFAULT else lead.in_points()]
         rows.append([standing.agent, *cells])
     return _table(header, rows)
 
@@ -168,7 +167,7 @@ def _steps(runs: Sequence[RunRecord]) -> str:
     for label, agent, step in VERSIONS:
         if own := incident_scores(runs, agent, step):
             rows.append([label, f"{mean(own.values()):.1%}"])
-    return _table(["What each part adds", "Score"], rows)
+    return _table(["Version", "Score"], rows)
 
 
 def _percent(value: float | None) -> str:

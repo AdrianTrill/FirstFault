@@ -1,7 +1,7 @@
 import pytest
 
 from firstfault.report.site import site_results
-from firstfault.report.statistics import confidence_interval, paired_difference
+from firstfault.report.statistics import Interval, confidence_interval, paired_difference
 from firstfault.report.summary import (
     incident_scores,
     standings,
@@ -63,11 +63,11 @@ def test_report_shows_agents_steps_and_incidents() -> None:
 
     assert "| baseline | 50.0% (50.0% to 50.0%) |" in text
     assert "| baseline | 50.0% | +50.0 (+50.0 to +50.0) |" in text
-    assert "| + suspects listed, all named | 25.0% |" in text
-    assert "| + symptoms dropped = FirstFault | 100.0% |" in text
+    assert "| FirstFault, had it named every suspect it listed | 25.0% |" in text
+    assert "| FirstFault, with its four steps | 100.0% |" in text
     assert "| FirstFault without the rule about edits | 75.0% |" in text
     assert "| A | 50% | 100% | 75% |" in text
-    assert "in one conversation" not in text
+    assert "One conversation" not in text
 
 
 def test_incidents_with_the_rule_about_edits_are_shown_apart() -> None:
@@ -88,6 +88,11 @@ def test_firstfault_is_only_compared_on_the_same_incidents() -> None:
     runs = [run("A", 1, 1.0, "firstfault"), run("B", 1, 1.0, "firstfault"), run("A", 1, 0.0)]
 
     assert [standing.agent for standing in standings(runs, {"A"})] == ["firstfault"]
+
+
+def test_differences_show_their_sign_but_never_minus_zero() -> None:
+    assert Interval(mean=0.3984, low=-0.1, high=1).in_points() == "+39.8 (-10.0 to +100.0)"
+    assert Interval(mean=-1e-17, low=-0.0, high=0).in_points() == "+0.0 (+0.0 to +0.0)"
 
 
 def test_interval_covers_the_spread_between_incidents() -> None:

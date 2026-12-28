@@ -19,6 +19,12 @@ class Interval(BaseModel, frozen=True):
     def __str__(self) -> str:
         return f"{self.mean:.1%} ({self.low:.1%} to {self.high:.1%})"
 
+    def in_points(self) -> str:
+        """Show a difference between two scores, with its sign."""
+        # Adding 0 turns -0.0 into 0.0.
+        mean, low, high = (round(100 * value, 1) + 0 for value in (self.mean, self.low, self.high))
+        return f"{mean:+} ({low:+} to {high:+})"
+
 
 def confidence_interval(values: Mapping[str, float]) -> Interval:
     """Give the 95% interval of the mean. Incidents are resampled, because runs of one repeat it."""

@@ -19,7 +19,7 @@ from firstfault.report.doubts import only_confirmed
 from firstfault.report.edits import incidents_with_rule
 from firstfault.report.export import write_site_data
 from firstfault.report.summary import standings, standings_table, to_markdown
-from firstfault.runs import RESULTS, TRANSCRIPTS
+from firstfault.runs import RESULTS, TRANSCRIPTS, RunRecord
 from firstfault.scoring.batch import matcher_agreement, score_runs
 from firstfault.settings import ModelSettings
 
@@ -28,6 +28,11 @@ Parallel = Annotated[int, typer.Option(help="How many runs to play at once.")]
 Final = Annotated[
     bool, typer.Option("--final", help="Use the 28 locked incidents. Refused until the freeze.")
 ]
+
+PLAYED_AGAIN = """## The 28 incidents of the final test, played again
+
+FirstFault 2 was built after the answers to these incidents were known, so this is not a fair test.
+The other agents' runs are from the final test."""
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 app.add_typer(rcaeval, name="rcaeval")
@@ -100,20 +105,28 @@ def report(
     ] = None,
 ) -> None:
     """Show the scores, cost and time of every agent, and save them next to the runs."""
+    split = load_split()
     results = RESULTS["final" if final else "development"]
     runs = results.load()
+    incidents = split.locked if final else split.development
+    text = _tables([run for run in runs if run.incident in incidents])
+    if played_again := [run for run in runs if run.incident not in incidents]:
+        text += f"\n{PLAYED_AGAIN}\n\n{_tables([*RESULTS['final'].load(), *played_again])}"
+    (results.root / "summary.md").write_text(text)
+    typer.echo(text)
+    if site:
+        write_site_data(site)
+
+
+def _tables(runs: list[RunRecord]) -> str:
     agreed, names = matcher_agreement(runs, DataFolder())
     with_rule = incidents_with_rule({run.incident for run in runs}, DataFolder())
-    text = (
+    return (
         f"{to_markdown(runs, with_rule)}\n"
         f"Matcher check: {agreed} of {names} names agree with the ground truth's patterns. "
         "With all others counted as wrong:\n\n"
         f"{standings_table(standings(only_confirmed(runs, DataFolder()), with_rule))}\n"
     )
-    (results.root / "summary.md").write_text(text)
-    typer.echo(text)
-    if site:
-        write_site_data(site)
 
 
 def _play(

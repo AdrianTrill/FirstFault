@@ -140,9 +140,9 @@ def to_markdown(found: Sequence[Standing]) -> str:
                 standing.label,
                 str(standing.cases),
                 str(standing.first_right),
-                _points(standing.lead),
+                standing.lead.in_points() if standing.lead else "",
                 f"{standing.among_first:.1%}",
-                _points(standing.lead_among_first),
+                standing.lead_among_first.in_points() if standing.lead_among_first else "",
                 *by_set,
                 f"{standing.turns:.0f}",
                 f"{standing.minutes:.1f}",
@@ -150,9 +150,3 @@ def to_markdown(found: Sequence[Standing]) -> str:
             ]
         )
     return "\n".join(f"| {' | '.join(cells)} |" for cells in rows) + "\n"
-
-
-def _points(lead: Interval | None) -> str:
-    if lead is None:
-        return ""
-    return f"{lead.mean:+.1%} ({lead.low:+.1%} to {lead.high:+.1%})".replace("%", "")
