@@ -9,12 +9,14 @@ import pytest
 
 from cluster import EDIT, Cluster, config_map, deployment, replica_sets
 from fakes import FakeModel, use
+from firstfault.agent.evidence import TABLES
 from firstfault.data.load import load_incident
 from firstfault.live import telemetry
 from firstfault.live.collect import Scope, collect, record_objects
 from firstfault.live.history import earlier_versions
 from firstfault.live.investigate import investigate
 from firstfault.live.kubectl import ClusterError, Kubectl
+from firstfault.live.report import SENTENCES, describe
 from firstfault.sandbox.database import open_locked
 from firstfault.transcript import Transcript
 
@@ -148,9 +150,9 @@ async def test_the_report_names_the_cause_with_its_evidence(
         tmp_path / "incident", "The shop is down", model, Transcript(tmp_path / "run.jsonl")
     )
 
-    assert report.startswith(f"ROOT CAUSE\n\n{WEB}\n  It calls a closed port.")
-    assert "old_value=cart:80 new_value=cart:81" in report
-    assert f"{FLAGS} (unrelated): No service reads it." in report
+    assert report.startswith(f"ROOT CAUSE\n\n  {WEB}\n    It calls a closed port.")
+    assert "env[CART_ADDR].value: cart:80 -> cart:81" in " ".join(report.split())
+    assert f"  {FLAGS} (unrelated)\n    No service reads it." in report
     assert "The person on call says: The shop is down" in str(model.calls[0][0][1].content)
 
 
@@ -240,3 +242,11 @@ def test_a_rollback_is_dated_by_its_own_edit() -> None:
     values = _history(body, path="spec.template.spec.containers.0.env.0.value")
 
     assert values == [("00", "cart:80"), ("10", "cart:81"), ("20", "cart:80")]
+
+
+def test_every_kind_of_row_can_be_described(shop_db: duckdb.DuckDBPyConnection) -> None:
+    described = {table: describe(shop_db, f"{table}:1") for table in SENTENCES}
+
+    assert all(described.values()), described
+    assert set(SENTENCES) == set(TABLES)
+    assert described["changes"].endswith("value: http://bank:8080 -> http://bank:1")

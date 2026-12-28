@@ -1,24 +1,21 @@
-"""Investigates a running cluster and tells what it found in plain text."""
+"""Investigates one collected incident, and shows what the model asks on the way."""
 
 import json
 from pathlib import Path
 
-import duckdb
 import typer
 from stirrup.core.models import AssistantMessage, ToolCall
 
 from firstfault.agent.answers import MAX_SUSPECTS
 from firstfault.agent.checklist import Checklist
-from firstfault.agent.evidence import read_citation
 from firstfault.agent.graph import build_graph
-from firstfault.agent.investigation import PROMPTS, Case, Result, tick_off, write_briefing
+from firstfault.agent.investigation import PROMPTS, Case, tick_off, write_briefing
 from firstfault.agent.timeline import build_timeline
 from firstfault.data.load import load_incident
+from firstfault.live.report import WIDTH, write_report
 from firstfault.model import Conversations
 from firstfault.sandbox.database import open_locked
 from firstfault.transcript import Transcript
-
-WIDTH = 110
 
 
 class Narrator(Transcript):
@@ -53,23 +50,6 @@ async def investigate(
         )
         task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS)
         return write_report(connection, await tick_off(case, task, Checklist(connection)))
-
-
-def write_report(connection: duckdb.DuckDBPyConnection, result: Result) -> str:
-    if not result.root_causes:
-        return "No suspect found. Try a longer period with --minutes."
-    proven = result.conclusion is not None and result.conclusion.proven
-    lines = ["ROOT CAUSE" if proven else "BEST LEAD (the evidence doesn't prove it)"]
-    for cause in result.root_causes:
-        lines += ["", cause.name, f"  {cause.claim}", "", "  Evidence:"]
-        for citation in cause.citations:
-            row = " ".join((read_citation(connection, citation) or "").split())
-            lines.append(f"    [{citation}] {_cut(row, 3 * WIDTH)}")
-    dropped = result.conclusion.dropped if result.conclusion else []
-    if dropped:
-        lines += ["", "NOT THE CAUSE"]
-        lines += [f"  {other.name} ({other.verdict}): {other.reason}" for other in dropped]
-    return "\n".join(lines)
 
 
 def _question(call: ToolCall) -> str:

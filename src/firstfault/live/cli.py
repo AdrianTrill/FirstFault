@@ -69,5 +69,5 @@ def investigate(
     client = ModelClient(ModelSettings(), effort="max")
     report = asyncio.run(investigate_incident(incident, problem, client, transcript))
     (incident / "report.txt").write_text(f"{report}\n")
-    took = time.monotonic() - start
-    typer.echo(f"\n{report}\n\n{transcript.turns} turns in {took / 60:.0f} min {took % 60:.0f} s")
+    minutes_taken, seconds_taken = divmod(round(time.monotonic() - start), 60)
+    typer.echo(f"\n{report}\n\nTook {minutes_taken} min {seconds_taken} s.")

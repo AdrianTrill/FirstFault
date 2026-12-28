@@ -37,10 +37,10 @@ Even if all 11 are counted as wrong, FirstFault leads by 27.9 points (13 to 43).
 
 ### Where it fails
 
-FirstFault found the real cause in 64 of 84 runs, the standard agent in 39. In 10 of the other 20, it had the right suspect and lost it:
+FirstFault found the expected cause in 64 of 84 runs, the standard agent in 39. The other 20 went wrong like this:
 
-- **Never suspected (9 runs).** Six of these are unavoidable: in Scenario-26 and Scenario-27, the expected experiment appears nowhere in the recorded data. The other three are Scenario-3.
-- **Suspected, then dismissed by its own test (8 runs).** Three of these are Scenario-80, a network fault between two services. In two others it dismissed every suspect and gave no answer.
+- **Nothing to find (9 runs).** In Scenario-3, Scenario-26 and Scenario-27, the expected cause isn't in the recorded data. The experiment appears nowhere, or the recording ends before the flag is switched on.
+- **Suspected, then dismissed by its own test (8 runs).** Three of these are Scenario-80, a network fault between two services. In three others, the data supports the dismissal (Scenario-12 and Scenario-31, see [below](#doubts-about-some-expected-answers)).
 - **List of suspects refused (2 runs).** In Scenario-31, the list held the right network policy, but a format check refused it because of a different suspect. That was the last turn of the step, so the run ended with 60 of its 100 turns unused.
 - **Rejected by the matcher (1 run).** In Scenario-29, the matcher refused a name that it accepted in another run.
 
@@ -74,6 +74,8 @@ Measured on the 12 development incidents, three runs each. FirstFault was tuned 
 ## Doubts about some expected answers
 
 - **Scenario-13** expects a feature flag that was edited to make every payment fail. But once the payment service is back up, it shows no errors. The flag server copies its settings from the config map only when it starts, and no restart of it was recorded. The outage fits the restart of the payment service better. The rule about edits follows the benchmark anyway.
+- **Scenario-31** expects a network policy called `frontend-block-all-ports`. But its only rule is empty, which in Kubernetes [allows all traffic](https://kubernetes.io/docs/concepts/services-networking/network-policies/#allow-all-ingress-traffic). Before and after it was created, the front end served about 2,900 calls a minute without errors.
+- **Scenario-12** expects two feature flags. The only alert about the application ended two and a half minutes before they were switched on. Afterwards, the two services they should break failed 1 of 16,405 calls.
 - **Scenario-1 and Scenario-9** have an edit to the same flag, but expect different answers: the load generator in one, the config map in the other.
 - **Scenario-102** expects the namespace, while the official prompt's own example says to name the resource quota. Both agents name the quota and score 0.
 

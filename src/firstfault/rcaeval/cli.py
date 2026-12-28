@@ -12,7 +12,7 @@ from firstfault.rcaeval import agent as firstfault
 from firstfault.rcaeval import reference
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.rcaeval.download import download_cases
-from firstfault.rcaeval.results import RESULTS, to_markdown
+from firstfault.rcaeval.results import RESULTS, standings, to_markdown
 from firstfault.rcaeval.split import load_split
 from firstfault.runs import TRANSCRIPTS
 from firstfault.settings import ModelSettings
@@ -69,6 +69,6 @@ def run(
 def report(final: Final = False) -> None:
     """Show how often each agent names the faulty service first, and save it next to the runs."""
     results = RESULTS["final" if final else "development"]
-    text = to_markdown(results.load(), CaseFolder())
+    text = to_markdown(standings(results.load(), CaseFolder()))
     (results.root / "summary.md").write_text(text)
     typer.echo(text)

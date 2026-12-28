@@ -1,25 +1,45 @@
 """Scores runs as RCAEval does: at which place does an agent name the faulty service?"""
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from statistics import mean
 
+from pydantic import BaseModel
+
 from firstfault.rcaeval.cases import CaseFolder
-from firstfault.report.statistics import confidence_interval, paired_difference
+from firstfault.report.statistics import Interval, confidence_interval, paired_difference
 from firstfault.runs import RunRecord, RunStore
 from firstfault.settings import REPOSITORY
 
-# One run per case, because more cases tell more than repeats of the same ones.
+# One run per case in the final test, because more cases tell more than repeats of the same ones.
 RESULTS = {
     name: RunStore(REPOSITORY / "results" / "rcaeval" / name, repeats=repeats)
     for name, repeats in (("development", 2), ("final", 1))
 }
+FIRSTFAULT = "firstfault"
 LABELS = {
     "baro": "BARO, no language model",
     "reference": "RCAEval's reference agent",
-    "firstfault": "FirstFault",
+    FIRSTFAULT: "FirstFault",
 }
 DEEPEST = 5
+
+
+class Standing(BaseModel, frozen=True):
+    """How well an agent did. RCAEval calls the first number AC@1 and the second Avg@5."""
+
+    agent: str
+    label: str
+    cases: int
+    first_right: Interval
+    among_first: float
+    by_set: dict[str, float]
+    turns: float
+    minutes: float
+    public_cost_usd: float
+    # How far FirstFault is ahead of it, paired by case.
+    lead: Interval | None
+    lead_among_first: Interval | None
 
 
 def place(answer: str | None, service: str) -> int | None:
@@ -35,59 +55,97 @@ def _to_service(candidate: str) -> str:
 
 
 def first_right(position: int | None) -> float:
-    """RCAEval calls the average of this AC@1."""
     return float(position == 1)
 
 
 def among_first(position: int | None) -> float:
-    """RCAEval calls the average of this Avg@5: 1 for the first place, down to 0.2 for the fifth."""
+    """1 for the first place, 0.8 for the second, down to 0.2 for the fifth."""
     return max(0, DEEPEST + 1 - position) / DEEPEST if position else 0.0
 
 
-def places(runs: Iterable[RunRecord], agent: str, cases: CaseFolder) -> dict[str, list[int | None]]:
-    found: dict[str, list[int | None]] = {}
-    for run in runs:
-        if run.agent == agent:
-            service = cases.faulty_service(run.incident)
-            found.setdefault(run.incident, []).append(place(run.outcome.answer, service))
-    return dict(sorted(found.items()))
-
-
-def to_markdown(runs: Sequence[RunRecord], cases: CaseFolder) -> str:
-    agents = [agent for agent in LABELS if any(run.agent == agent for run in runs)]
-    found = {agent: places(runs, agent, cases) for agent in agents}
-    first = {
-        agent: {case: mean(map(first_right, own)) for case, own in found[agent].items()}
-        for agent in agents
-    }
-    five = {
-        agent: {case: mean(map(among_first, own)) for case, own in found[agent].items()}
-        for agent in agents
-    }
-    sets = sorted({case.rsplit("-", 1)[0] for own in found.values() for case in own})
-    lines = [
-        f"| Agent | Cases | First answer right (95% interval) | Avg@5 | {' | '.join(sets)} "
-        "| Turns | Minutes | Cost |",
-        "| --- |" + " --- |" * (6 + len(sets)),
-    ]
-    for agent in agents:
+def standings(runs: Sequence[RunRecord], cases: CaseFolder) -> list[Standing]:
+    ours = [run for run in runs if run.agent == FIRSTFAULT]
+    our_first, our_five = _scores(ours, first_right, cases), _scores(ours, among_first, cases)
+    found = []
+    for agent, label in LABELS.items():
         own = [run for run in runs if run.agent == agent]
-        by_set = []
-        for name in sets:
-            scores = [value for case, value in first[agent].items() if case.startswith(name)]
-            by_set.append(f"{mean(scores):.0%}" if scores else "")
-        lines.append(
-            f"| {LABELS[agent]} | {len(first[agent])} | {confidence_interval(first[agent])} "
-            f"| {mean(five[agent].values()):.1%} | {' | '.join(by_set)} "
-            f"| {mean(run.turns for run in own):.0f} | {mean(run.seconds for run in own) / 60:.1f} "
-            f"| ${mean(run.public_cost_usd for run in own):.2f} |"
+        if not own:
+            continue
+        first, five = _scores(own, first_right, cases), _scores(own, among_first, cases)
+        comparable = agent != FIRSTFAULT and first.keys() == our_first.keys()
+        found.append(
+            Standing(
+                agent=agent,
+                label=label,
+                cases=len(first),
+                first_right=confidence_interval(first),
+                among_first=mean(five.values()),
+                by_set=_by_set(first),
+                turns=mean(run.turns for run in own),
+                minutes=mean(run.seconds for run in own) / 60,
+                public_cost_usd=mean(run.public_cost_usd for run in own),
+                lead=paired_difference(our_first, first) if comparable else None,
+                lead_among_first=paired_difference(our_five, five) if comparable else None,
+            )
         )
-    for other in agents:
-        if other != "firstfault" and first[other].keys() == first.get("firstfault", {}).keys():
-            lines += [
-                "",
-                f"FirstFault minus {LABELS[other]}, paired by case: "
-                f"{paired_difference(first['firstfault'], first[other])} for the first answer, "
-                f"{paired_difference(five['firstfault'], five[other])} for Avg@5.",
+    return found
+
+
+def _scores(
+    runs: Sequence[RunRecord], value: Callable[[int | None], float], cases: CaseFolder
+) -> dict[str, float]:
+    """Average the repeats of each case first, so every case counts the same."""
+    found: dict[str, list[float]] = {}
+    for run in runs:
+        position = place(run.outcome.answer, cases.faulty_service(run.incident))
+        found.setdefault(run.incident, []).append(value(position))
+    return {case: mean(values) for case, values in sorted(found.items())}
+
+
+def _by_set(scores: Mapping[str, float]) -> dict[str, float]:
+    sets: dict[str, list[float]] = {}
+    for case, score in scores.items():
+        sets.setdefault(case.rsplit("-", 1)[0], []).append(score)
+    return {name: mean(values) for name, values in sets.items()}
+
+
+def to_markdown(found: Sequence[Standing]) -> str:
+    sets = sorted({name for standing in found for name in standing.by_set})
+    header = [
+        "Agent",
+        "Cases",
+        "First answer right (95% interval)",
+        "FirstFault's lead",
+        "Avg@5",
+        "FirstFault's lead",
+        *sets,
+        "Turns",
+        "Minutes",
+        "Cost",
+    ]
+    rows = [header, ["---"] * len(header)]
+    for standing in found:
+        by_set = [
+            f"{standing.by_set[name]:.0%}" if name in standing.by_set else "" for name in sets
+        ]
+        rows.append(
+            [
+                standing.label,
+                str(standing.cases),
+                str(standing.first_right),
+                _points(standing.lead),
+                f"{standing.among_first:.1%}",
+                _points(standing.lead_among_first),
+                *by_set,
+                f"{standing.turns:.0f}",
+                f"{standing.minutes:.1f}",
+                f"${standing.public_cost_usd:.2f}",
             ]
-    return "\n".join(lines) + "\n"
+        )
+    return "\n".join(f"| {' | '.join(cells)} |" for cells in rows) + "\n"
+
+
+def _points(lead: Interval | None) -> str:
+    if lead is None:
+        return ""
+    return f"{lead.mean:+.1%} ({lead.low:+.1%} to {lead.high:+.1%})".replace("%", "")

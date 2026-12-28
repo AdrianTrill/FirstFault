@@ -12,7 +12,7 @@ from fakes import FakeModel, say, use
 from firstfault.rcaeval import agent, reference
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.rcaeval.load import load_case
-from firstfault.rcaeval.results import among_first, place, to_markdown
+from firstfault.rcaeval.results import among_first, place, standings, to_markdown
 from firstfault.rcaeval.timeline import collect_facts
 from firstfault.runs import Outcome, RunRecord
 from firstfault.sandbox.database import open_locked
@@ -140,11 +140,16 @@ def test_report_compares_the_agents_on_the_same_cases(cases: CaseFolder) -> None
             public_cost_usd=0.01,
         )
 
-    text = to_markdown([run("firstfault", "payment"), run("reference", "web", "payment")], cases)
+    runs = [run("firstfault", "payment"), run("reference", "web", "payment")]
+    theirs, ours = standings(runs, cases)
 
-    assert "| FirstFault | 1 | 100.0% (100.0% to 100.0%) | 100.0% | 100% |" in text
-    assert "| RCAEval's reference agent | 1 | 0.0% (0.0% to 0.0%) | 80.0% | 0% |" in text
-    assert "100.0% (100.0% to 100.0%) for the first answer, 20.0% (20.0% to 20.0%)" in text
+    assert (ours.first_right.mean, ours.among_first, ours.by_set) == (1.0, 1.0, {"re2-ob": 1.0})
+    assert (theirs.first_right.mean, theirs.among_first) == (0.0, 0.8)
+    assert theirs.lead
+    assert theirs.lead_among_first
+    assert (theirs.lead.mean, round(theirs.lead_among_first.mean, 6)) == (1.0, 0.2)
+    text = to_markdown([theirs, ours])
+    assert "| 0.0% (0.0% to 0.0%) | +100.0 (+100.0 to +100.0) | 80.0% |" in text
 
 
 FAKE_BRIDGE = """
