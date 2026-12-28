@@ -71,8 +71,8 @@ class Prices(BaseModel, frozen=True):
     output: float
 
 
-# The model is self-hosted, so costs are what the same tokens would cost elsewhere: the median of
-# the 58 OpenRouter providers of deepseek-v4.1-flash-1017 on 2026-12-26.
+# The model runs on a private server, so costs are what the same tokens would cost elsewhere: the
+# median of the 58 OpenRouter providers of deepseek-v4.1-flash-1017 on 2026-12-26.
 PUBLIC_PRICES = Prices(fresh_input=0.15, cached_input=0.0042, output=0.60)
 
 

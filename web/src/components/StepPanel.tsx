@@ -88,7 +88,7 @@ function Tests({ replay }: { replay: Replay }) {
             )}
             <h4 className="font-semibold break-words text-slate-900">{suspect.name}</h4>
           </div>
-          <Prose text={verdict?.reasoning ?? 'It ran out of turns.'} />
+          <Prose text={verdict?.reasoning ?? 'It ended without a verdict.'} />
           {step && <Effort step={step} />}
         </article>
       ))}

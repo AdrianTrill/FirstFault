@@ -44,7 +44,7 @@ class Harness:
                     self.results.log_setup_failure(agent, incident, repeat, error)
                     return
             self.results.save(record)
-            ending = "finished" if record.outcome.finished else "ran out of turns"
+            ending = "finished" if record.outcome.finished else "stopped early"
             print(
                 f"{agent} {incident} #{repeat}: {ending}, {record.turns} turns, "
                 f"{record.seconds:.0f} s",

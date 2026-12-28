@@ -2,6 +2,8 @@
 
 An AI agent that finds the root cause of Kubernetes incidents, measured on the public [ITBench-AA](https://artificialanalysis.ai/evaluations/itbench-aa) benchmark. [Watch one investigation, step by step](https://adriantrill.github.io/FirstFault/).
 
+[![FirstFault works through one incident: it collects facts, lists suspects, tests each one, and names a scheduled CPU stress experiment as the root cause.](docs/replay.gif)](https://adriantrill.github.io/FirstFault/)
+
 ## Result
 
 Both agents played 28 incidents that stayed locked until the code was frozen, three times each, with the same model:
@@ -16,7 +18,7 @@ Both agents played 28 incidents that stayed locked until the code was frozen, th
 
 FirstFault scores **39.8 points higher** (95% interval, paired by incident: 23 to 56). It does better on 17 incidents, the same on 8 and worse on 3.
 
-The model is DeepSeek V4.1 Flash (1017) at maximum reasoning effort. It is self-hosted, so the runs were free. The cost is what the same tokens would cost at the median public price. Every run and its score is in [results/final](results/final). Don't compare the scores with the public leaderboard, which also covers 19 private incidents.
+The model is DeepSeek V4.1 Flash (1017) at maximum reasoning effort. It runs on a private server, so the runs were free. The cost is what the same tokens would cost at the median public price. Every run and its score is in [results/final](results/final). Don't compare the scores with the public leaderboard, which also covers 19 private incidents.
 
 ### How much comes from one rule
 
@@ -35,11 +37,11 @@ Even if all 11 are counted as wrong, FirstFault leads by 27.9 points (13 to 43).
 
 ### Where it fails
 
-FirstFault found the real cause in 64 of 84 runs, the standard agent in 39. The other 20 went wrong like this:
+FirstFault found the real cause in 64 of 84 runs, the standard agent in 39. In 10 of the other 20, it had the right suspect and lost it:
 
 - **Never suspected (9 runs).** Six of these are unavoidable: in Scenario-26 and Scenario-27, the expected experiment appears nowhere in the recorded data. The other three are Scenario-3.
-- **Suspected, then dismissed by its test (6 runs).** Three of these are Scenario-80, a network fault between two services.
-- **No answer (4 runs).** It ran out of turns. Three of these are Scenario-31, a network policy that blocks the front end.
+- **Suspected, then dismissed by its own test (8 runs).** Three of these are Scenario-80, a network fault between two services. In two others it dismissed every suspect and gave no answer.
+- **List of suspects refused (2 runs).** In Scenario-31, the list held the right network policy, but a format check refused it because of a different suspect. That was the last turn of the step, so the run ended with 60 of its 100 turns unused.
 - **Rejected by the matcher (1 run).** In Scenario-29, the matcher refused a name that it accepted in another run.
 
 ## How it works
