@@ -11,7 +11,8 @@ from firstfault.data.snapshot import SNAPSHOT_FILES
 from firstfault.data.split import DATASET, REVISION, load_split
 from firstfault.settings import REPOSITORY
 
-FREEZE_TAG = "refs/tags/frozen"
+# Every final test has its own tag, such as frozen or frozen-extra, made before its runs.
+FREEZE_TAGS = "refs/tags/frozen*"
 
 
 class LockedIncidentError(RuntimeError):
@@ -58,11 +59,13 @@ def download_incidents(incidents: Sequence[str], folder: DataFolder) -> None:
 
 
 def is_frozen(repository: Path) -> bool:
-    """True once the freeze tag exists, for as long as src/ still matches it."""
-    diff = subprocess.run(
-        ["git", "diff", "--quiet", FREEZE_TAG, "--", "src"], cwd=repository, capture_output=True
-    )
-    return diff.returncode == 0
+    """True while src/ matches one of the freeze tags."""
+
+    def git(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *arguments], cwd=repository, capture_output=True, text=True)
+
+    tags = git("for-each-ref", "--format=%(refname)", FREEZE_TAGS).stdout.split()
+    return any(git("diff", "--quiet", tag, "--", "src").returncode == 0 for tag in tags)
 
 
 def _fetch(patterns: list[str], folder: Path) -> None:

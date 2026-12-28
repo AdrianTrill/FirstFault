@@ -17,7 +17,9 @@ PROMPT = Path(__file__).with_name("prompt.txt").read_text()
 ANSWER_FILE = "/home/user/agent_output.json"
 
 
-async def investigate(incident: Incident, client: LLMClient, transcript: Transcript) -> Outcome:
+async def investigate(
+    incident: Incident, client: LLMClient, transcript: Transcript, prompt: str = PROMPT
+) -> Outcome:
     sandbox = OfflineSandbox(incident.snapshot)
     agent = Agent(
         client,
@@ -30,7 +32,7 @@ async def investigate(incident: Incident, client: LLMClient, transcript: Transcr
     # Stirrup would otherwise copy the whole incident into its cache after an unfinished run.
     async with agent.session(cache_on_interrupt=False) as session:
         try:
-            finish, _, _ = await session.run(PROMPT)
+            finish, _, _ = await session.run(prompt)
         except OutputTokenLimitError:
             finish = None
         return Outcome(

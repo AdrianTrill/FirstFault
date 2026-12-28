@@ -104,3 +104,7 @@ def test_frozen_means_tagged_and_unchanged_since(git: Callable[..., None], tmp_p
 
     code.write_text("PROMPT = 'tuned after the freeze'\n")
     assert not is_frozen(tmp_path)
+
+    git("commit", "-am", "Second version")
+    git("tag", "frozen-second-test")
+    assert is_frozen(tmp_path)

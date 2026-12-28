@@ -7,6 +7,7 @@ import typer
 
 from firstfault.agent.investigation import Design, investigator
 from firstfault.baseline.agent import investigate as investigate_baseline
+from firstfault.baseline.with_rule import investigate_with_rule
 from firstfault.data.download import (
     DataFolder,
     LockedIncidentError,
@@ -54,9 +55,19 @@ def download(
 
 
 @app.command()
-def baseline(only: Only = None, parallel: Parallel = 3, final: Final = False) -> None:
+def baseline(
+    only: Only = None,
+    parallel: Parallel = 3,
+    with_rule: Annotated[
+        bool, typer.Option("--with-rule", help="Also give it FirstFault's rule about edits.")
+    ] = False,
+    final: Final = False,
+) -> None:
     """Play the benchmark's standard agent, three times per incident."""
-    _play("baseline", investigate_baseline, only, parallel, final)
+    if with_rule:
+        _play("baseline-with-rule", investigate_with_rule, only, parallel, final)
+    else:
+        _play("baseline", investigate_baseline, only, parallel, final)
 
 
 @app.command()
