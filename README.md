@@ -44,6 +44,38 @@ FirstFault found the expected cause in 64 of 84 runs, the standard agent in 39. 
 - **List of suspects refused (2 runs).** In Scenario-31, the list held the right network policy, but a format check refused it because of a different suspect. That was the last turn of the step, so the run ended with 60 of its 100 turns unused.
 - **Rejected by the matcher (1 run).** In Scenario-29, the matcher refused a name that it accepted in another run.
 
+## Use it on your own cluster
+
+```sh
+uv run firstfault investigate "The shop's home page shows an error"
+```
+
+It reads the cluster of your current `kubectl` context and changes nothing. This is a real answer, shortened. Someone had given the cart service of Google's [demo shop](https://github.com/GoogleCloudPlatform/microservices-demo) a wrong Redis port. It took 62 seconds:
+
+```
+ROOT CAUSE
+
+  shop/Deployment/cartservice
+    The cartservice Deployment's REDIS_ADDR env was edited at 12:29:03 from redis-cart:6379 to
+    redis-cart:6380, but the redis-cart Service only listens on 6379 (objects:99, objects:31). [...]
+    downstream, the frontend's home page and cart requests return 500 'could not retrieve cart'.
+
+  Evidence
+    [changes:2] 12:29:03 shop/Deployment/cartservice updated
+    spec.template.spec.containers[server].env[REDIS_ADDR].value: redis-cart:6379 -> redis-cart:6380
+    [...]
+
+NOT THE CAUSE
+
+  shop/Deployment/redis-cart (unrelated)
+    The redis-cart pod is Running and Ready:true with containerPort 6379 [...]
+```
+
+- **It knows what was edited.** Kubernetes only shows how things are now. FirstFault rebuilds earlier versions from old replica sets, events and edit records. For some edits, such as those of config maps, only the time is known. To know the old values too, leave `firstfault record` running.
+- **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces.
+- **It takes minutes.** `--thorough` gives it the benchmark's 100 turns and more thinking.
+- **What the model gets to see.** Objects, events and logs of the last hour. Secrets are never read, and values with confidential names, such as `DB_PASSWORD`, are hidden. Logs are sent as they are.
+
 ## How it works
 
 1. **Facts come from code.** Each incident is loaded into DuckDB. Plain code lists every change to the cluster field by field, works out calls, errors and latency per minute, and builds a graph of what depends on what.
