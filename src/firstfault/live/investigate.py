@@ -34,7 +34,7 @@ class Narrator(Transcript):
 
 
 async def investigate(
-    incident: Path, problem: str, client: Conversations, transcript: Transcript
+    incident: Path, problem: str, client: Conversations, transcript: Transcript, max_turns: int
 ) -> str:
     """Work on one collected incident, and return the report."""
     with open_locked(load_incident(incident, incident / "databases")) as connection:
@@ -47,6 +47,7 @@ async def investigate(
             briefing=briefing,
             client=client,
             transcript=transcript,
+            max_turns=max_turns,
         )
         task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS)
         return write_report(connection, await tick_off(case, task, Checklist(connection)))

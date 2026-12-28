@@ -149,7 +149,7 @@ async def test_the_report_names_the_cause_with_its_evidence(
     )
 
     report = await investigate(
-        tmp_path / "incident", "The shop is down", model, Transcript(tmp_path / "run.jsonl")
+        tmp_path / "incident", "The shop is down", model, Transcript(tmp_path / "run.jsonl"), 40
     )
 
     assert report.startswith(f"ROOT CAUSE\n\n  {WEB}\n    It calls a closed port.")

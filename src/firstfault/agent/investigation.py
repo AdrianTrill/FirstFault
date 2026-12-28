@@ -92,10 +92,11 @@ class Case:
     client: Conversations
     transcript: Transcript
     tools: str = PROMPTS["tools"]
+    max_turns: int = MAX_TURNS
 
     @property
     def turns_left(self) -> int:
-        return MAX_TURNS - self.transcript.turns
+        return self.max_turns - self.transcript.turns
 
     async def ask[Answer: BaseModel](
         self,
