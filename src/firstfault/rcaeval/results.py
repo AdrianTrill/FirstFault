@@ -20,7 +20,7 @@ LABELS = {
     "baro": "BARO, no language model",
     "standard": "ITBench's standard agent",
     "reference": "RCAEval's reference agent",
-    FIRSTFAULT: "FirstFault",
+    FIRSTFAULT: "FirstFault 2",
 }
 DEEPEST = 5
 

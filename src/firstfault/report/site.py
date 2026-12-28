@@ -1,12 +1,14 @@
 """Collects what the website shows about the final test."""
 
 from collections.abc import Sequence, Set
+from statistics import mean
 
 from pydantic import BaseModel
 
 from firstfault.report.summary import (
     BASELINE,
     FIRSTFAULT,
+    VERSION_2,
     Standing,
     incident_scores,
     standings,
@@ -28,10 +30,13 @@ class SiteResults(BaseModel):
     # The same, with every name counted as wrong that the double-check doesn't confirm.
     strict_standings: list[Standing]
     incidents: list[IncidentResult]
+    # On the same incidents, played after their answers were known.
+    version_2: float
 
 
 def site_results(
     final: Sequence[RunRecord],
+    played_again: Sequence[RunRecord],
     with_rule: Set[str],
     only_confirmed: Sequence[RunRecord],
     agreement: tuple[int, int],
@@ -47,4 +52,5 @@ def site_results(
             IncidentResult(incident=name, baseline=theirs[name], firstfault=ours[name])
             for name in theirs
         ],
+        version_2=mean(incident_scores(played_again, VERSION_2).values()),
     )

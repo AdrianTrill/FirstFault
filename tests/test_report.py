@@ -130,7 +130,9 @@ def test_site_shows_the_final_test_as_scored_and_with_doubtful_matches_as_wrong(
         if run.score
     ]
 
-    site = site_results(final, {"X"}, strict, agreement=(1, 2))
+    again = [run("X", 1, 0.5, "firstfault-2"), run("Y", 1, 1.0, "firstfault-2")]
+
+    site = site_results(final, again, {"X"}, strict, agreement=(1, 2))
 
     assert [(s.agent, s.interval.mean, s.lead.everywhere.mean) for s in site.standings] == [
         ("baseline", 0.0, 1.0),
@@ -142,3 +144,4 @@ def test_site_shows_the_final_test_as_scored_and_with_doubtful_matches_as_wrong(
         ("X", 0.0, 1.0),
         ("Y", 0.0, 1.0),
     ]
+    assert site.version_2 == 0.75

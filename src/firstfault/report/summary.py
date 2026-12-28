@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
 from firstfault.runs import RunRecord
 
-BASELINE, FIRSTFAULT = "baseline", "firstfault"
+BASELINE, FIRSTFAULT, VERSION_2 = "baseline", "firstfault", "firstfault-2"
 # What was played, from simple to complete. A step means the answer after that step.
 VERSIONS = [
     ("Standard agent", BASELINE, None),
@@ -20,7 +20,7 @@ VERSIONS = [
     ("FirstFault, had it named every suspect that passed its test", FIRSTFAULT, "tests"),
     ("FirstFault, with its four steps", FIRSTFAULT, None),
     ("FirstFault without the rule about edits", "with-steps", None),
-    ("FirstFault 2, a checklist in one conversation", "firstfault-2", None),
+    ("FirstFault 2, a checklist in one conversation", VERSION_2, None),
 ]
 
 

@@ -1,4 +1,4 @@
-"""Step 1: puts changes, alerts, events and service failures on one timeline, without a model."""
+"""Puts changes, alerts, events and service failures on one timeline, without a model."""
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
