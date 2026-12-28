@@ -67,7 +67,7 @@ class Design(StrEnum):
     RULE = "with-rule"
     STEPS = "with-steps"
     FULL = "firstfault"
-    CHECKLIST = "checklist"
+    CHECKLIST = "firstfault-2"
 
     @property
     def has_timeline(self) -> bool:

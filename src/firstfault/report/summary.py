@@ -9,7 +9,7 @@ from firstfault.report.statistics import Interval, confidence_interval, paired_d
 from firstfault.runs import RunRecord
 
 BASELINE, FIRSTFAULT = "baseline", "firstfault"
-# Each version adds to the one before, except the last. A step means the answer after that step.
+# Each version adds to the one before, up to FirstFault. A step means the answer after that step.
 VERSIONS = [
     ("Standard agent", BASELINE, None),
     ("Standard agent + rule about edits", "baseline-with-rule", None),
@@ -20,6 +20,7 @@ VERSIONS = [
     ("+ each suspect tested", FIRSTFAULT, "tests"),
     ("+ symptoms dropped = FirstFault", FIRSTFAULT, None),
     ("FirstFault without the rule about edits", "with-steps", None),
+    ("FirstFault 2, a checklist in one conversation", "firstfault-2", None),
 ]
 
 
