@@ -32,7 +32,6 @@ def write_site_data(run: str) -> None:
     with_rule = incidents_with_rule({record.incident for record in final}, DataFolder())
     numbers = site_results(
         final,
-        RESULTS["development"].load(),
         with_rule,
         only_confirmed(final, DataFolder()),
         matcher_agreement(final, DataFolder()),

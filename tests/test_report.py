@@ -114,21 +114,18 @@ def test_agents_must_be_compared_on_the_same_incidents() -> None:
         paired_difference({"A": 1.0}, {"B": 1.0})
 
 
-def test_site_takes_results_from_the_final_test_and_steps_from_development() -> None:
+def test_site_shows_the_final_test_as_scored_and_with_doubtful_matches_as_wrong() -> None:
     final = [
         *(run(name, 1, 0.0) for name in "XY"),
-        *(run(name, 1, 1.0, "firstfault", suspects=0.1) for name in "XY"),
+        *(run(name, 1, 1.0, "firstfault") for name in "XY"),
     ]
-    ours = run("A", 1, 0.9, "firstfault", suspects=0.2, tests=0.6)
-    development = [run("A", 1, 0.5), ours, run("A", 1, 0.7, "with-steps")]
-
     strict = [
         run.model_copy(update={"score": Score(value=run.score.value / 2)})
         for run in final
         if run.score
     ]
 
-    site = site_results(final, development, {"X"}, strict, agreement=(1, 2))
+    site = site_results(final, {"X"}, strict, agreement=(1, 2))
 
     assert [(s.agent, s.interval.mean, s.lead.everywhere.mean) for s in site.standings] == [
         ("baseline", 0.0, 1.0),
@@ -140,4 +137,3 @@ def test_site_takes_results_from_the_final_test_and_steps_from_development() -> 
         ("X", 0.0, 1.0),
         ("Y", 0.0, 1.0),
     ]
-    assert [step.score for step in site.steps] == [0.5, 0.2, 0.6, 0.9, 0.7]
