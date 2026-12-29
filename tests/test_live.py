@@ -119,7 +119,7 @@ def test_logs_belong_to_the_deployment_behind_the_pod(
 def test_a_cluster_that_cannot_be_read_is_reported_in_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("PATH", f"{tmp_path}:/bin")
+    monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(ClusterError, match="kubectl is not installed"):
         Kubectl().objects()
 
