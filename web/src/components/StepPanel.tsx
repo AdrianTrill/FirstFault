@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { duration, label } from '../format.ts'
+import { duration, label, percent } from '../format.ts'
 import type { Replay, Step, Verdict } from '../types.ts'
 
-const VERDICTS: Record<Verdict['verdict'], { label: string; look: string }> = {
+const VERDICTS: Record<Verdict, { label: string; look: string }> = {
   root_cause: { label: 'Root cause', look: 'bg-rose-600 text-white' },
   symptom: { label: 'Only a symptom', look: 'bg-slate-200 text-slate-700' },
   unrelated: { label: 'Unrelated', look: 'bg-slate-200 text-slate-700' },
@@ -25,7 +25,7 @@ function Prose({ text }: { text: string }) {
 function Effort({ step }: { step: Step }) {
   return (
     <span className="text-xs text-slate-500">
-      {step.turns} turns, {step.queries.length} SQL queries, {duration(step.seconds)}
+      {step.turns} turns, {step.queries} SQL queries, {duration(step.seconds)}
     </span>
   )
 }
@@ -60,36 +60,36 @@ function Suspects({ replay }: { replay: Replay }) {
   return (
     <div className="space-y-3">
       <p>
-        The model lists everything that could have introduced the fault. It isn't allowed to decide
-        yet. <Effort step={replay.listing} />
+        The model follows the evidence, then lists its suspects. The list must include the strongest
+        alternative explanation. <Effort step={replay.before_list} />
       </p>
-      {replay.tests.map(({ suspect }) => (
-        <article key={suspect.name} className="rounded-lg border border-amber-300 bg-amber-50 p-3">
-          <h4 className="font-semibold break-words text-slate-900">{suspect.name}</h4>
-          <Prose text={suspect.claim} />
-          <Citations replay={replay} refs={suspect.citations} />
+      {replay.suspects.map(({ finding }) => (
+        <article key={finding.name} className="rounded-lg border border-amber-300 bg-amber-50 p-3">
+          <h4 className="font-semibold break-words text-slate-900">{finding.name}</h4>
+          <Prose text={finding.claim} />
+          <Citations replay={replay} refs={finding.citations} />
         </article>
       ))}
     </div>
   )
 }
 
-function Tests({ replay }: { replay: Replay }) {
+function Verdicts({ replay }: { replay: Replay }) {
   return (
     <div className="space-y-3">
-      <p>Each suspect gets its own fresh conversation, which tries to prove the claim wrong.</p>
-      {replay.tests.map(({ suspect, verdict, step }) => (
-        <article key={suspect.name} className="rounded-lg border border-slate-200 p-3">
+      <p>
+        The model tries to prove each suspect wrong. It can't finish before it has said what became
+        of every one. <Effort step={replay.after_list} />
+      </p>
+      {replay.suspects.map(({ finding, verdict, reason }) => (
+        <article key={finding.name} className="rounded-lg border border-slate-200 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            {verdict && (
-              <span className={`rounded px-2 py-0.5 text-xs ${VERDICTS[verdict.verdict].look}`}>
-                {VERDICTS[verdict.verdict].label}
-              </span>
-            )}
-            <h4 className="font-semibold break-words text-slate-900">{suspect.name}</h4>
+            <span className={`rounded px-2 py-0.5 text-xs ${VERDICTS[verdict].look}`}>
+              {VERDICTS[verdict].label}
+            </span>
+            <h4 className="font-semibold break-words text-slate-900">{finding.name}</h4>
           </div>
-          <Prose text={verdict?.reasoning ?? 'It ended without a verdict.'} />
-          {step && <Effort step={step} />}
+          <Prose text={reason} />
         </article>
       ))}
     </div>
@@ -98,9 +98,9 @@ function Tests({ replay }: { replay: Replay }) {
 
 function Decision({ replay }: { replay: Replay }) {
   const columns = new Map(replay.nodes.map(({ id, column }) => [id, column]))
-  const fromCauseToEffect = replay.edges.toSorted(
-    (a, b) => (columns.get(a.target) ?? 0) - (columns.get(b.target) ?? 0),
-  )
+  const fromCauseToEffect = replay.edges
+    .filter((edge) => edge.carried_failure)
+    .toSorted((a, b) => (columns.get(a.target) ?? 0) - (columns.get(b.target) ?? 0))
   return (
     <div className="space-y-3">
       {replay.root_causes.map((cause) => (
@@ -122,10 +122,15 @@ function Decision({ replay }: { replay: Replay }) {
       </div>
       <div>
         <h4 className="font-semibold text-slate-900">What the standard agent answered</h4>
+        <p className="mt-1 text-sm">
+          It played this incident {replay.standard_agent.length} times. Its explanations blame the
+          same cause, but it names what was damaged.
+        </p>
         <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
-          {replay.standard_agent.map(({ names, score }, index) => (
+          {replay.standard_agent.map(({ names, explanation, score }, index) => (
             <li key={index} className="break-words">
-              {names.join(' and ') || 'No usable answer'} ({Math.round(score * 100)}%)
+              <b>{names.join(' and ') || 'No usable answer'}</b> ({percent(score)})
+              <Prose text={explanation} />
             </li>
           ))}
         </ul>
@@ -134,7 +139,7 @@ function Decision({ replay }: { replay: Replay }) {
   )
 }
 
-const PANELS = [Facts, Suspects, Tests, Decision]
+const PANELS = [Facts, Suspects, Verdicts, Decision]
 
 export function StepPanel({ replay, phase }: { replay: Replay; phase: number }) {
   const Panel = PANELS[phase] ?? Facts

@@ -8,14 +8,15 @@ from pydantic import BaseModel
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
 from firstfault.runs import RunRecord
 
-BASELINE, FIRSTFAULT, VERSION_2 = "baseline", "firstfault", "firstfault-2"
+BASELINE, BASELINE_WITH_RULE = "baseline", "baseline-with-rule"
+ONE_CONVERSATION, FIRSTFAULT, VERSION_2 = "with-rule", "firstfault", "firstfault-2"
 # What was played, from simple to complete. A step means the answer after that step.
 VERSIONS = [
     ("Standard agent", BASELINE, None),
-    ("Standard agent, given the rule about edits", "baseline-with-rule", None),
+    ("Standard agent, given the rule about edits", BASELINE_WITH_RULE, None),
     ("One conversation with FirstFault's tools", "tools-only", None),
     ("One conversation with tools and timeline", "with-timeline", None),
-    ("One conversation with tools, timeline and rule", "with-rule", None),
+    ("One conversation with tools, timeline and rule", ONE_CONVERSATION, None),
     ("FirstFault, had it named every suspect it listed", FIRSTFAULT, "suspects"),
     ("FirstFault, had it named every suspect that passed its test", FIRSTFAULT, "tests"),
     ("FirstFault, with its four steps", FIRSTFAULT, None),
@@ -24,9 +25,9 @@ VERSIONS = [
 ]
 # FirstFault's lead, part by part: an agent that has the part, and the same without it.
 SHARES = [
-    ("The rule about edits", "baseline-with-rule", BASELINE),
-    ("The tools and the timeline", "with-rule", "baseline-with-rule"),
-    ("The four separate steps", FIRSTFAULT, "with-rule"),
+    ("The rule about edits", BASELINE_WITH_RULE, BASELINE),
+    ("Tools, timeline and other instructions", ONE_CONVERSATION, BASELINE_WITH_RULE),
+    ("The four separate steps", FIRSTFAULT, ONE_CONVERSATION),
 ]
 
 

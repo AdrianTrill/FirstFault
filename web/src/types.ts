@@ -9,10 +9,9 @@ export interface Entry {
 }
 
 export interface Step {
-  name: string
   seconds: number
   turns: number
-  queries: string[]
+  queries: number
 }
 
 export interface Finding {
@@ -21,16 +20,12 @@ export interface Finding {
   citations: string[]
 }
 
-export interface Verdict {
-  verdict: 'root_cause' | 'symptom' | 'unrelated'
-  reasoning: string
-  caused_by: string
-}
+export type Verdict = 'root_cause' | 'symptom' | 'unrelated'
 
-export interface TestedSuspect {
-  suspect: Finding
-  verdict: Verdict | null
-  step: Step | null
+export interface JudgedSuspect {
+  finding: Finding
+  verdict: Verdict
+  reason: string
 }
 
 export interface GraphNode {
@@ -43,20 +38,21 @@ export interface GraphEdge {
   source: string
   target: string
   why: string
+  carried_failure: boolean
 }
 
 export interface Replay {
   incident: string
   seconds: number
   timeline: Entry[]
-  listing: Step
-  tests: TestedSuspect[]
-  decision: Step
+  before_list: Step
+  after_list: Step
+  suspects: JudgedSuspect[]
   root_causes: Finding[]
   nodes: GraphNode[]
   edges: GraphEdge[]
   rows: Record<string, string>
-  standard_agent: { names: string[]; score: number }[]
+  standard_agent: { names: string[]; explanation: string; score: number }[]
 }
 
 export interface Interval {
@@ -65,34 +61,40 @@ export interface Interval {
   high: number
 }
 
-export interface AgentSummary {
-  agent: string
-  runs: number
-  score: number
-  finished: number
-  turns: number
-  minutes: number
-  public_cost_usd: number
+/** How far FirstFault is ahead of the standard agent, and what brings it there. */
+export interface Lead {
+  points: Interval
+  shares: { label: string; points: Interval }[]
 }
 
-export interface GroupResult {
-  label: string
-  incidents: number
+export interface IncidentScores {
+  incident: string
   baseline: number
+  baseline_with_rule: number
   firstfault: number
-  difference: Interval
 }
 
 export interface Results {
-  baseline: Interval
-  firstfault: Interval
-  difference: Interval
+  agents: { agent: string; score: Interval }[]
+  lead: Lead
+  /** The same, with every doubtful match counted as wrong. */
+  strict_lead: Lead
   names: number
   confirmed_names: number
-  worst_case: Interval
-  worst_case_others: Interval
-  agents: AgentSummary[]
-  groups: GroupResult[]
-  incidents: { incident: string; baseline: number; firstfault: number }[]
-  steps: { label: string; score: number }[]
+  incidents: IncidentScores[]
+  version_2: number
+}
+
+/** An agent's result on the second benchmark. */
+export interface Player {
+  agent: string
+  label: string
+  cases: number
+  first_right: Interval
+  among_first: number
+  by_set: Record<string, number>
+  turns: number
+  minutes: number
+  public_cost_usd: number
+  lead: Interval | null
 }

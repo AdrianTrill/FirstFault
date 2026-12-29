@@ -56,9 +56,10 @@ class Edge(BaseModel):
 
 
 class Reply(BaseModel):
-    """What the standard agent answered on the same incident."""
+    """What the standard agent answered on the same incident, in its own words."""
 
     names: list[str]
+    explanation: str
     score: float
 
 
@@ -115,10 +116,19 @@ def build_replay(
         ],
         rows={ref: read_citation(connection, ref) or "" for ref in sorted(cited)},
         standard_agent=[
-            Reply(names=[m.submitted_entity_name for m in run.score.matches], score=run.score.value)
+            _reply(run, run.score.value)
             for run in baseline
             if run.incident == incident and run.score
         ],
+    )
+
+
+def _reply(run: RunRecord, score: float) -> Reply:
+    factors = json.loads(run.outcome.answer or "{}").get("contributing_factors", [])
+    return Reply(
+        names=[factor["name"] for factor in factors],
+        explanation=" ".join(factor["reasoning"] for factor in factors),
+        score=score,
     )
 
 

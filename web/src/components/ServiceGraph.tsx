@@ -41,12 +41,12 @@ const FIT = { padding: '24px' } as const
 
 function lookOf(id: string, replay: Replay, phase: number): Look {
   const node = replay.nodes.find((candidate) => candidate.id === id)
-  const test = replay.tests.find(({ suspect }) => suspect.name === id)
-  const isCause = node?.role === 'root cause'
-  if (phase >= 3 && isCause) return 'cause'
-  if (phase === 2 && test) return test.verdict?.verdict === 'root_cause' ? 'cause' : 'cleared'
-  if (phase === 1 && (test || isCause)) return 'suspect'
-  return node?.role === 'failing' || node?.role === 'suspect' ? 'failing' : 'quiet'
+  const suspect = replay.suspects.find(({ finding }) => finding.name === id)
+  if (phase >= 2 && node?.role === 'root cause') return 'cause'
+  if (phase >= 2 && suspect?.verdict === 'unrelated') return 'cleared'
+  if (phase === 2 && suspect) return 'cleared'
+  if (phase === 1 && suspect) return 'suspect'
+  return node?.role === 'failing' ? 'failing' : 'quiet'
 }
 
 /** Drawn from cause to effect, so it reads left to right the way the failure travelled. */
@@ -70,7 +70,10 @@ export function ServiceGraph({ replay, phase }: { replay: Replay; phase: number 
       ids.map((id, index) => ({
         id,
         type: 'entity' as const,
-        position: { x: column * COLUMN, y: (index - (ids.length - 1) / 2) * ROW + (column % 2) * DROP },
+        position: {
+          x: column * COLUMN,
+          y: (index - (ids.length - 1) / 2) * ROW + (column % 2) * DROP,
+        },
         data: { id, look: lookOf(id, replay, phase) },
       })),
     )
@@ -78,21 +81,26 @@ export function ServiceGraph({ replay, phase }: { replay: Replay; phase: number 
 
   const edges = useMemo<Edge[]>(
     () =>
-      replay.edges.map(({ source, target }) => ({
-        id: `${source}>${target}`,
-        source: target,
-        target: source,
-        animated: phase >= 3,
-        style: { stroke: phase >= 3 ? '#e11d48' : '#94a3b8', strokeWidth: 1.5 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: phase >= 3 ? '#e11d48' : '#94a3b8' },
-      })),
+      replay.edges.map(({ source, target, carried_failure }) => {
+        const lit = phase >= 3 && carried_failure
+        const color = lit ? '#e11d48' : '#94a3b8'
+        return {
+          id: `${source}>${target}`,
+          source: target,
+          target: source,
+          animated: lit,
+          style: { stroke: color, strokeWidth: 1.5 },
+          markerEnd: { type: MarkerType.ArrowClosed, color },
+        }
+      }),
     [replay, phase],
   )
 
   return (
     <div
       ref={frame}
-      className="h-60 w-full overflow-hidden rounded-xl border border-slate-200 md:h-64">
+      className="h-60 w-full overflow-hidden rounded-xl border border-slate-200 md:h-64"
+    >
       <ReactFlow
         nodes={nodes}
         edges={edges}

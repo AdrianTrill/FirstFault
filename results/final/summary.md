@@ -15,7 +15,7 @@
 | What FirstFault's lead is made of | Points |
 | --- | --- |
 | The rule about edits | +36.8 (+21.5 to +51.9) |
-| The tools and the timeline | +9.9 (+3.2 to +17.7) |
+| Tools, timeline and other instructions | +9.9 (+3.2 to +17.7) |
 | The four separate steps | -6.9 (-13.1 to -2.2) |
 
 | Version | Score |

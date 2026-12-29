@@ -1,11 +1,11 @@
 const FAIRNESS = [
-  ['Same model on both sides', 'Only the tools, the instructions and the workflow differ.'],
+  ['Same model for every agent', 'Only the tools, the instructions and the workflow differ.'],
   [
     'Locked incidents',
-    'The 28 test incidents were not downloaded until the code was frozen and tagged.',
+    'The 28 test incidents were not downloaded until the code was frozen and tagged. The 108 test cases of the second benchmark stayed closed until their own freeze.',
   ],
   ['No answers in reach', 'Tests try to reach the answers and the internet, and fail.'],
-  ['One turn limit', "All of FirstFault's steps together get the same 100 turns."],
+  ['One turn limit', 'Every agent gets at most 100 turns, for all its steps together.'],
 ]
 
 export function Method() {

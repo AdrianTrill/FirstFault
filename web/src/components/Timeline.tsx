@@ -39,7 +39,11 @@ export function Timeline({ entries, highlight, moment }: Props) {
         <li
           key={`${entry.ref}${entry.text}`}
           className={`flex gap-2 rounded-md px-2 py-1.5 transition-opacity ${
-            isLit(entry) ? 'bg-amber-50 ring-1 ring-amber-300' : highlight.length ? 'opacity-50' : ''
+            isLit(entry)
+              ? 'bg-amber-50 ring-1 ring-amber-300'
+              : highlight.length
+                ? 'opacity-50'
+                : ''
           }`}
         >
           <time className="shrink-0 pt-0.5 font-mono text-xs text-slate-500">

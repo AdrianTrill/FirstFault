@@ -132,28 +132,25 @@ def test_agents_must_be_compared_on_the_same_incidents() -> None:
 
 
 def test_site_shows_the_final_test_as_scored_and_with_doubtful_matches_as_wrong() -> None:
-    final = [
-        *(run(name, 1, 0.0) for name in "XY"),
-        *(run(name, 1, 1.0, "firstfault") for name in "XY"),
-    ]
+    played = {"baseline": 0.0, "baseline-with-rule": 0.6, "with-rule": 0.9, "firstfault": 0.8}
+    final = [run(name, 1, score, agent) for agent, score in played.items() for name in "XY"]
     strict = [
         run.model_copy(update={"score": Score(value=run.score.value / 2)})
         for run in final
         if run.score
     ]
-
     again = [run("X", 1, 0.5, "firstfault-2"), run("Y", 1, 1.0, "firstfault-2")]
 
-    site = site_results(final, again, {"X"}, strict, agreement=(1, 2))
+    site = site_results(final, again, strict, agreement=(1, 2))
 
-    assert [(s.agent, s.interval.mean, s.lead.everywhere.mean) for s in site.standings] == [
-        ("baseline", 0.0, 1.0),
-        ("firstfault", 1.0, 0.0),
-    ]
-    assert site.incidents_with_rule == 1
-    assert [standing.lead.elsewhere.mean for standing in site.strict_standings] == [0.5, 0.0]
-    assert [(i.incident, i.baseline, i.firstfault) for i in site.incidents] == [
-        ("X", 0.0, 1.0),
-        ("Y", 0.0, 1.0),
+    assert {agent.agent: agent.score.mean for agent in site.agents} == played
+    assert (site.lead.points.mean, site.strict_lead.points.mean) == (0.8, 0.4)
+    assert [round(share.points.mean, 6) for share in site.lead.shares] == [0.6, 0.3, -0.1]
+    assert [round(share.points.mean, 6) for share in site.strict_lead.shares] == [0.3, 0.15, -0.05]
+    assert [
+        (i.incident, i.baseline, i.baseline_with_rule, i.firstfault) for i in site.incidents
+    ] == [
+        ("X", 0.0, 0.6, 0.8),
+        ("Y", 0.0, 0.6, 0.8),
     ]
     assert site.version_2 == 0.75

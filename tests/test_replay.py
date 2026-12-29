@@ -1,3 +1,4 @@
+import json
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +12,8 @@ from firstfault.agent.investigation import Design, investigator
 from firstfault.agent.timeline import Entry
 from firstfault.data.download import Incident
 from firstfault.report.replay import build_replay
+from firstfault.runs import Outcome, RunRecord
+from firstfault.scoring.score import Score
 from firstfault.transcript import Transcript
 from test_checklist import DROPPED, LIST, conclude
 from test_investigation import BANK, PAYMENT, ROOT_CAUSE, SUSPECTS
@@ -32,6 +35,22 @@ async def record(
     return path
 
 
+def scored(incident: str, answer: str | None) -> RunRecord:
+    return RunRecord(
+        agent="baseline",
+        incident=incident,
+        repeat=1,
+        model="fake",
+        outcome=Outcome(answer=answer, finished=True),
+        turns=1,
+        seconds=1,
+        input_tokens=0,
+        output_tokens=0,
+        public_cost_usd=0,
+        score=Score(value=0),
+    )
+
+
 async def test_replay_shows_how_a_run_reached_its_answer(
     shop: Incident, shop_db: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
@@ -50,6 +69,22 @@ async def test_replay_shows_how_a_run_reached_its_answer(
     columns = {node.id: node.column for node in replay.nodes}
     assert all(columns[edge.target] < columns[edge.source] for edge in replay.edges)
     assert "new_value=http://bank:1" in replay.rows["changes:1"]
+
+
+async def test_replay_quotes_what_the_standard_agent_answered(
+    shop: Incident, shop_db: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    transcript = await record(shop, tmp_path / "run.jsonl", ROOT_CAUSE, DROPPED)
+    factor = {"name": BANK, "reasoning": "It is down.", "evidence": "Logs."}
+    answer = json.dumps({"contributing_factors": [factor]})
+    runs = [scored("Shop", answer), scored("Shop", None), scored("Another", answer)]
+
+    replay = build_replay("Shop", transcript, shop_db, baseline=runs)
+
+    assert [(r.names, r.explanation, r.score) for r in replay.standard_agent] == [
+        ([BANK], "It is down.", 0.0),
+        ([], "", 0.0),
+    ]
 
 
 @pytest.mark.parametrize(("cause", "carried"), [(0, False), (1, True)])

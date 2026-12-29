@@ -9,7 +9,6 @@ from firstfault.data.split import load_split
 from firstfault.rcaeval import results as rcaeval
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.report.doubts import only_confirmed
-from firstfault.report.edits import incidents_with_rule
 from firstfault.report.replay import build_replay
 from firstfault.report.site import site_results
 from firstfault.report.summary import BASELINE
@@ -32,11 +31,9 @@ def write_site_data(run: str) -> None:
     baseline = [record for record in final if record.agent == BASELINE]
     with open_locked(load_incident(incident.snapshot, incident.databases)) as connection:
         replay = build_replay(name, transcript, connection, baseline)
-    with_rule = incidents_with_rule({record.incident for record in final}, DataFolder())
     numbers = site_results(
         final,
         played_again,
-        with_rule,
         only_confirmed(final, DataFolder()),
         matcher_agreement(final, DataFolder()),
     )

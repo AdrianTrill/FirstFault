@@ -5,14 +5,20 @@ import { ServiceGraph } from './ServiceGraph.tsx'
 import { StepPanel } from './StepPanel.tsx'
 import { Timeline } from './Timeline.tsx'
 
-const PHASES = ['Collect the facts', 'List suspects', 'Test each one', 'Drop the symptoms']
+const PHASES = ['Collect the facts', 'List suspects', 'Rule them out', 'Name the root cause']
 const SECONDS_PER_PHASE = 7
 
 /** Read the time of the first row that the root cause cites, in the timeline's own format. */
 function firstEvidence(replay: Replay): string | undefined {
   const times = replay.root_causes
     .flatMap(({ citations }) => citations)
-    .flatMap((ref) => /\btime=(\S+) (\S+)/.exec(replay.rows[ref] ?? '')?.slice(1).join('T') ?? [])
+    .flatMap(
+      (ref) =>
+        /\btime=(\S+) (\S+)/
+          .exec(replay.rows[ref] ?? '')
+          ?.slice(1)
+          .join('T') ?? [],
+    )
   return times.sort()[0]
 }
 
@@ -38,8 +44,10 @@ export function ReplayPlayer({ replay }: { replay: Replay }) {
     if (phase === last) setPhase(0)
     setPlaying(!playing)
   }
-  const suspects = replay.tests.map(({ suspect }) => suspect.name)
-  const affected = replay.nodes.map(({ id }) => id)
+  const suspects = replay.suspects.map(({ finding }) => finding.name)
+  const affected = replay.edges
+    .filter((edge) => edge.carried_failure)
+    .flatMap(({ source, target }) => [source, target])
   const highlight = [[], suspects, suspects, affected][phase]?.map((id) => parts(id).name) ?? []
   const moment = phase === 0 ? undefined : firstEvidence(replay)
 
@@ -47,8 +55,8 @@ export function ReplayPlayer({ replay }: { replay: Replay }) {
     <section id="replay" className="mx-auto max-w-6xl px-4 py-14">
       <h2 className="text-3xl font-bold text-slate-900">Watch one investigation</h2>
       <p className="mt-2 max-w-3xl">
-        This is a real run on {replay.incident}, one of the 28 incidents in the final test, chosen
-        because it is easy to follow. It took {duration(replay.seconds)}.
+        This is a real run of FirstFault 2 on {replay.incident} from ITBench-AA, chosen because it
+        is easy to follow. It took {duration(replay.seconds)}.
       </p>
       <div className="mt-6 flex flex-wrap items-center gap-2">
         <button
