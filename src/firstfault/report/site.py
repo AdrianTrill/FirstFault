@@ -1,10 +1,12 @@
 """Collects what the website shows about the final test."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from statistics import mean
 
 from pydantic import BaseModel
 
+from firstfault.report.answers import Flaw
+from firstfault.report.corrected import correct
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
 from firstfault.report.summary import (
     BASELINE,
@@ -38,6 +40,15 @@ class Lead(BaseModel):
     shares: list[Share]
 
 
+class Comparison(BaseModel):
+    """The standard agent and FirstFault on some of the incidents."""
+
+    incidents: int
+    baseline: float
+    firstfault: float
+    lead: Interval
+
+
 class SiteResults(BaseModel):
     agents: list[AgentScore]
     lead: Lead
@@ -48,6 +59,13 @@ class SiteResults(BaseModel):
     incidents: list[IncidentResult]
     # On the same incidents, played after their answers were known.
     version_2: float
+    # Incidents whose expected answer doesn't fit the data, and why.
+    flaws: dict[str, Flaw]
+    as_scored: Comparison
+    # With the restarted services as the answer where a flag never took effect.
+    corrected: Comparison
+    # Only the incidents without a flaw.
+    sound: Comparison
 
 
 def site_results(
@@ -55,6 +73,7 @@ def site_results(
     played_again: Sequence[RunRecord],
     only_confirmed: Sequence[RunRecord],
     agreement: tuple[int, int],
+    flaws: Mapping[str, Flaw],
 ) -> SiteResults:
     agents = (BASELINE, BASELINE_WITH_RULE, ONE_CONVERSATION, FIRSTFAULT)
     scores = {agent: incident_scores(final, agent) for agent in agents}
@@ -76,6 +95,23 @@ def site_results(
             for name in scores[BASELINE]
         ],
         version_2=mean(incident_scores(played_again, VERSION_2).values()),
+        flaws=dict(flaws),
+        as_scored=_compare(final, scores[BASELINE]),
+        corrected=_compare(correct(final, flaws), scores[BASELINE]),
+        sound=_compare(final, scores[BASELINE].keys() - flaws.keys()),
+    )
+
+
+def _compare(runs: Sequence[RunRecord], incidents: Collection[str]) -> Comparison:
+    theirs, ours = (
+        {name: score for name, score in incident_scores(runs, agent).items() if name in incidents}
+        for agent in (BASELINE, FIRSTFAULT)
+    )
+    return Comparison(
+        incidents=len(theirs),
+        baseline=mean(theirs.values()),
+        firstfault=mean(ours.values()),
+        lead=paired_difference(ours, theirs),
     )
 
 

@@ -15,6 +15,8 @@ from firstfault.harness import Harness, Investigate
 from firstfault.live import cli as live
 from firstfault.model import ModelClient
 from firstfault.rcaeval.cli import app as rcaeval
+from firstfault.report.answers import find_flaws
+from firstfault.report.corrected import flaws_section
 from firstfault.report.doubts import only_confirmed
 from firstfault.report.edits import incidents_with_rule
 from firstfault.report.export import write_site_data
@@ -98,6 +100,21 @@ def score(final: Final = False) -> None:
 
 
 @app.command()
+def check_answers() -> None:
+    """Check the benchmark's expected answers against its own recordings."""
+    split = load_split()
+    downloaded = [name for name in split.development + split.locked if _has(name)]
+    flaws = find_flaws(sorted(downloaded, key=lambda name: int(name.split("-")[1])), DataFolder())
+    for name, flaw in flaws.items():
+        typer.echo(f"{name}: {flaw.kind}. {flaw.explanation}.")
+    typer.echo(f"{len(flaws)} of {len(downloaded)} answers don't fit the recorded data.")
+
+
+def _has(incident: str) -> bool:
+    return DataFolder().incident(incident).snapshot.exists()
+
+
+@app.command()
 def report(
     final: Final = False,
     site: Annotated[
@@ -110,7 +127,10 @@ def report(
     results = RESULTS["final" if final else "development"]
     runs = results.load()
     incidents = split.locked if final else split.development
-    text = _tables([run for run in runs if run.incident in incidents])
+    played = [run for run in runs if run.incident in incidents]
+    text = _tables(played)
+    if final:
+        text += f"\n{flaws_section(played, find_flaws(incidents, DataFolder()))}\n"
     if played_again := [run for run in runs if run.incident not in incidents]:
         text += f"\n{PLAYED_AGAIN}\n\n{_tables([*RESULTS['final'].load(), *played_again])}"
     (results.root / "summary.md").write_text(text)

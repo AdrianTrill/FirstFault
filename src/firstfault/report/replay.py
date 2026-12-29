@@ -118,12 +118,14 @@ def build_replay(
     transcript: Path,
     connection: duckdb.DuckDBPyConnection,
     baseline: Sequence[RunRecord] = (),
+    suspects: Sequence[Finding] = (),
 ) -> Replay:
+    """Without given suspects, take them as the model listed them."""
     lines = [json.loads(line) for line in transcript.read_text().splitlines()]
     # Earlier lists and conclusions were sent back or replaced.
     listed_at, listed = [*_calls(lines, "list_suspects")][-1]
     _, concluded = [*_calls(lines, "name_root_causes")][-1]
-    suspects = Suspects.model_validate(listed).suspects
+    suspects = suspects or Suspects.model_validate(listed).suspects
     conclusion = Conclusion.model_validate(concluded)
     graph = build_graph(connection)
     causes = [cause.name for cause in conclusion.root_causes]

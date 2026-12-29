@@ -1,5 +1,6 @@
 import pytest
 
+from firstfault.report.answers import Flaw
 from firstfault.report.site import site_results
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
 from firstfault.report.summary import (
@@ -79,8 +80,8 @@ def test_incidents_with_the_rule_about_edits_are_shown_apart() -> None:
 
     theirs, ours = standings(runs, {"A", "not played"})
 
-    assert (theirs.score.with_rule, theirs.lead.with_rule.mean) == (0.0, 1.0)
-    assert (theirs.score.elsewhere, theirs.lead.elsewhere.mean) == (0.5, 0.5)
+    assert (theirs.score.inside, theirs.lead.inside.mean) == (0.0, 1.0)
+    assert (theirs.score.outside, theirs.lead.outside.mean) == (0.5, 0.5)
     assert ours.lead.everywhere.mean == 0.0
     assert "| firstfault | 100.0% |  | 100.0% |  | 100.0% |  |" in standings_table([theirs, ours])
 
@@ -141,7 +142,9 @@ def test_site_shows_the_final_test_as_scored_and_with_doubtful_matches_as_wrong(
     ]
     again = [run("X", 1, 0.5, "firstfault-2"), run("Y", 1, 1.0, "firstfault-2")]
 
-    site = site_results(final, again, strict, agreement=(1, 2))
+    flaw = Flaw(kind="incomplete", explanation="It leaves out Z.")
+
+    site = site_results(final, again, strict, agreement=(1, 2), flaws={"X": flaw})
 
     assert {agent.agent: agent.score.mean for agent in site.agents} == played
     assert (site.lead.points.mean, site.strict_lead.points.mean) == (0.8, 0.4)
@@ -154,3 +157,7 @@ def test_site_shows_the_final_test_as_scored_and_with_doubtful_matches_as_wrong(
         ("Y", 0.0, 0.6, 0.8),
     ]
     assert site.version_2 == 0.75
+    assert [(part.incidents, part.firstfault) for part in (site.as_scored, site.sound)] == [
+        (2, 0.8),
+        (1, 0.8),
+    ]

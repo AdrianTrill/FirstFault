@@ -8,6 +8,7 @@ from firstfault.data.load import load_incident
 from firstfault.data.split import load_split
 from firstfault.rcaeval import results as rcaeval
 from firstfault.rcaeval.cases import CaseFolder
+from firstfault.report.answers import find_flaws
 from firstfault.report.doubts import only_confirmed
 from firstfault.report.replay import build_replay
 from firstfault.report.site import site_results
@@ -36,6 +37,7 @@ def write_site_data(run: str) -> None:
         played_again,
         only_confirmed(final, DataFolder()),
         matcher_agreement(final, DataFolder()),
+        find_flaws(locked, DataFolder()),
     )
     second = [
         standing.model_dump(mode="json")

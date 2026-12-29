@@ -32,11 +32,11 @@ SHARES = [
 
 
 class Parts[T](BaseModel, frozen=True):
-    """A result on all incidents, on those where the rule about edits applies, and on all others."""
+    """A result on all incidents, on a group of them, and on all others."""
 
     everywhere: T
-    with_rule: T
-    elsewhere: T
+    inside: T
+    outside: T
 
 
 class Standing(BaseModel, frozen=True):
@@ -91,10 +91,10 @@ def summarise(runs: Sequence[RunRecord], agent: str) -> AgentSummary:
     )
 
 
-def standings(runs: Sequence[RunRecord], with_rule: Set[str]) -> list[Standing]:
+def standings(runs: Sequence[RunRecord], group: Set[str]) -> list[Standing]:
     """Compare FirstFault with every agent that played the same incidents."""
     ours = incident_scores(runs, FIRSTFAULT)
-    groups = (ours.keys(), ours.keys() & with_rule, ours.keys() - with_rule)
+    groups = (ours.keys(), ours.keys() & group, ours.keys() - group)
     found = []
     for label, agent, step in VERSIONS:
         theirs = {} if step else incident_scores(runs, agent)
@@ -108,8 +108,8 @@ def standings(runs: Sequence[RunRecord], with_rule: Set[str]) -> list[Standing]:
                     agent=agent,
                     label=label,
                     interval=confidence_interval(theirs),
-                    score=Parts(everywhere=scores[0], with_rule=scores[1], elsewhere=scores[2]),
-                    lead=Parts(everywhere=leads[0], with_rule=leads[1], elsewhere=leads[2]),
+                    score=Parts(everywhere=scores[0], inside=scores[1], outside=scores[2]),
+                    lead=Parts(everywhere=leads[0], inside=leads[1], outside=leads[2]),
                 )
             )
     return found
@@ -130,13 +130,11 @@ def _only(scores: Mapping[str, float], names: Iterable[str]) -> dict[str, float]
     return {name: scores[name] for name in sorted(names)}
 
 
-def standings_table(found: Sequence[Standing]) -> str:
+def standings_table(
+    found: Sequence[Standing], group: str = "Rule about edits applies", others: str = "All others"
+) -> str:
     """Show each agent's score, and how many points FirstFault is ahead with a 95% interval."""
-    parts = {
-        "everywhere": "All incidents",
-        "with_rule": "Rule about edits applies",
-        "elsewhere": "All others",
-    }
+    parts = {"everywhere": "All incidents", "inside": group, "outside": others}
     header = ["Agent", *(cell for label in parts.values() for cell in (label, "FirstFault's lead"))]
     rows = []
     for standing in found:

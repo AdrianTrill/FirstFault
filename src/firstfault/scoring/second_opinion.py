@@ -16,7 +16,7 @@ WORKLOADS = {"Deployment", "Pod"}
 
 def agrees(match: Match, truth: GroundTruth) -> bool:
     """True if the patterns lead to the same scoring group as the matcher, or both find none."""
-    fitting = [entity for entity in truth.groups if _fits(match.submitted_entity_name, entity)]
+    fitting = [entity for entity in truth.groups if fits(match.submitted_entity_name, entity)]
     # A deployment can stand for its pods, but not if the ground truth lists the deployment itself.
     exact = [e for e in fitting if f"/{e.kind}/" in match.submitted_entity_name]
     by_pattern = {entity.id for entity in exact or fitting}
@@ -28,7 +28,8 @@ def agrees(match: Match, truth: GroundTruth) -> bool:
     )
 
 
-def _fits(submitted: str, entity: Entity) -> bool:
+def fits(submitted: str, entity: Entity) -> bool:
+    """Compare a name such as shop/Deployment/web with the patterns of an expected entity."""
     namespace, _, rest = submitted.partition("/")
     kind, _, name = rest.partition("/")
     # The grading prompt also lets a chaos schedule stand for the experiment it spawned.
