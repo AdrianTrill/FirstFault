@@ -96,7 +96,7 @@ uv run firstfault investigate "The shop's home page shows an error"
 
 It reads the cluster of your current `kubectl` context and changes nothing. In this recording, someone has given the cart service of Google's [demo shop](https://github.com/GoogleCloudPlatform/microservices-demo) a wrong Redis port. FirstFault finds it in about two minutes:
 
-<img src="web/src/assets/live.gif" width="640" alt="A terminal: the shop answers with error 500, and FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380. It also says why four other suspects are not the cause.">
+<img src="docs/live.gif" width="640" alt="A terminal: the shop answers with error 500, and FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380. It also says why four other suspects are not the cause.">
 
 - **It knows what was edited.** Kubernetes only shows how things are now. FirstFault rebuilds earlier versions from old replica sets, events and edit records. For some edits, such as those of config maps, only the time is known. To know the old values too, leave `firstfault record` running.
 - **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces.

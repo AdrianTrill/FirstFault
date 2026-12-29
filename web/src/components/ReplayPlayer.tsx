@@ -1,96 +1,102 @@
-import { useEffect, useState } from 'react'
-import { duration, parts } from '../format.ts'
+import { useMemo } from 'react'
+import { duration } from '../format.ts'
 import type { Replay } from '../types.ts'
-import { ServiceGraph } from './ServiceGraph.tsx'
-import { StepPanel } from './StepPanel.tsx'
-import { Timeline } from './Timeline.tsx'
+import { Icon } from './Icon.tsx'
+import { Conclusion } from './replay/Conclusion.tsx'
+import { Facts } from './replay/Facts.tsx'
+import { LineUp } from './replay/LineUp.tsx'
+import { lengthsOf, sceneAt, STEPS } from './replay/script.ts'
+import { ServiceGraph } from './replay/ServiceGraph.tsx'
+import { recordedSpan } from './replay/time.ts'
+import { Transport } from './replay/Transport.tsx'
+import { TICK, usePlayer } from './replay/usePlayer.ts'
 
-const PHASES = ['Collect the facts', 'List suspects', 'Rule them out', 'Name the root cause']
-const SECONDS_PER_PHASE = 7
-
-/** Read the time of the first row that the root cause cites, in the timeline's own format. */
-function firstEvidence(replay: Replay): string | undefined {
-  const times = replay.root_causes
-    .flatMap(({ citations }) => citations)
-    .flatMap(
-      (ref) =>
-        /\btime=(\S+) (\S+)/
-          .exec(replay.rows[ref] ?? '')
-          ?.slice(1)
-          .join('T') ?? [],
-    )
-  return times.sort()[0]
-}
+const PANEL = 'replay-step'
 
 export function ReplayPlayer({ replay }: { replay: Replay }) {
-  const [phase, setPhase] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const last = PHASES.length - 1
-
-  useEffect(() => {
-    if (!playing) return
-    const timer = setTimeout(() => {
-      setPhase(Math.min(phase + 1, last))
-      if (phase + 1 >= last) setPlaying(false)
-    }, SECONDS_PER_PHASE * 1000)
-    return () => clearTimeout(timer)
-  }, [playing, phase, last])
-
-  const go = (next: number) => {
-    setPlaying(false)
-    setPhase(next)
-  }
-  const play = () => {
-    if (phase === last) setPhase(0)
-    setPlaying(!playing)
-  }
-  const suspects = replay.suspects.map(({ finding }) => finding.name)
-  const affected = replay.edges
-    .filter((edge) => edge.carried_failure)
-    .flatMap(({ source, target }) => [source, target])
-  const highlight = [[], suspects, suspects, affected][phase]?.map((id) => parts(id).name) ?? []
-  const moment = phase === 0 ? undefined : firstEvidence(replay)
+  const lengths = useMemo(() => lengthsOf(replay), [replay])
+  const span = useMemo(() => recordedSpan(replay), [replay])
+  const player = usePlayer(lengths)
+  const { step, tick, touched, pause } = player
+  const scene = useMemo(() => sceneAt(step, tick, replay, span), [step, tick, replay, span])
+  const seconds = Math.round((lengths.reduce((sum, length) => sum + length, 0) * TICK) / 1000)
+  const { before_list, after_list } = replay
 
   return (
-    <section id="replay" className="mx-auto max-w-6xl px-4 py-14">
-      <h2 className="text-3xl font-bold text-slate-900">Watch one investigation</h2>
-      <p className="mt-2 max-w-3xl">
-        This is a real run of FirstFault 2 on {replay.incident} from ITBench-AA, chosen because it
-        is easy to follow. It took {duration(replay.seconds)}.
-      </p>
-      <div className="mt-6 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={play}
-          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
-        >
-          {playing ? 'Pause' : phase === last ? 'Play again' : 'Play'}
-        </button>
-        {PHASES.map((label, index) => (
-          <button
-            key={label}
-            type="button"
-            aria-current={index === phase ? 'step' : undefined}
-            onClick={() => go(index)}
-            className={`rounded-lg border px-3 py-2 text-sm ${
-              index === phase
-                ? 'border-indigo-600 bg-indigo-600 font-semibold text-white'
-                : 'border-slate-300 hover:border-slate-500'
-            }`}
-          >
-            {index + 1}. {label}
-          </button>
-        ))}
-      </div>
-      <div className="mt-6 grid gap-6 lg:grid-cols-5">
-        <div className="min-w-0 space-y-5 lg:col-span-3">
-          <ServiceGraph replay={replay} phase={phase} />
-          <StepPanel replay={replay} phase={phase} />
+    <section
+      id="replay"
+      className="bg-slate-950 px-4 py-20 text-slate-300 [color-scheme:dark] sm:px-6 lg:py-28"
+    >
+      <div className="mx-auto max-w-7xl">
+        <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-6">
+          <div className="max-w-2xl">
+            <h2 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+              Watch one investigation
+            </h2>
+            <p className="mt-4 text-lg text-pretty">
+              A real run of FirstFault 2 on {replay.incident} from ITBench-AA, chosen because it is
+              easy to follow. The graph shows what the cluster recorded.
+            </p>
+          </div>
+          <dl className="flex gap-8 text-sm text-slate-400">
+            <Fact label="the real run took" value={duration(replay.seconds)} />
+            <Fact label="turns" value={String(before_list.turns + after_list.turns)} />
+            <Fact label="SQL queries" value={String(before_list.queries + after_list.queries)} />
+          </dl>
         </div>
-        <div className="min-w-0 lg:col-span-2">
-          <Timeline entries={replay.timeline} highlight={highlight} moment={moment} />
+
+        <div className="mt-10 rounded-3xl border border-white/10 bg-slate-900/50 px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8">
+          <Transport player={player} lengths={lengths} panel={PANEL} />
+
+          <div className="relative mt-8">
+            <ServiceGraph replay={replay} scene={scene} span={span} />
+            <div
+              inert={touched}
+              className={`absolute -inset-4 grid place-items-center bg-radial from-slate-950/90 to-slate-950/20 to-75% transition-opacity duration-500 ${touched ? 'opacity-0' : ''}`}
+            >
+              <button
+                type="button"
+                onClick={player.toggle}
+                className="flex items-center gap-4 rounded-full bg-white py-3 pr-7 pl-3 text-left font-semibold text-slate-950 shadow-2xl transition-[background-color,scale] duration-200 hover:scale-103 hover:bg-indigo-100 active:scale-97"
+              >
+                <span className="grid size-12 place-items-center rounded-full bg-indigo-600 text-white">
+                  <Icon name="play" className="size-6" />
+                </span>
+                <span>
+                  Play the investigation
+                  <span className="block text-sm font-normal text-slate-600">
+                    {seconds} seconds
+                  </span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            key={step === 2 ? 1 : step}
+            id={PANEL}
+            role="tabpanel"
+            aria-labelledby={`${PANEL}-tab-${step}`}
+            className="mt-8 min-h-84 animate-rise border-t border-white/10 pt-8"
+          >
+            {step === 0 && <Facts replay={replay} scene={scene} onOpen={pause} />}
+            {(step === 1 || step === 2) && <LineUp replay={replay} scene={scene} onOpen={pause} />}
+            {step === 3 && <Conclusion replay={replay} onOpen={pause} />}
+          </div>
+          <p aria-live="polite" className="sr-only">
+            {touched && `Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}
+          </p>
         </div>
       </div>
     </section>
+  )
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col-reverse">
+      <dt>{label}</dt>
+      <dd className="text-xl font-semibold text-white tabular-nums">{value}</dd>
+    </div>
   )
 }

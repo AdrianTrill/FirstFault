@@ -4,8 +4,6 @@ export const percent = (value: number): string => `${Math.round(value * 100)}%`
 export const signed = (value: number): string =>
   `${value >= 0 ? '+' : '−'}${Math.abs(Math.round(value * 100))}`
 
-export const clock = (time: string): string => time.slice(11, 19)
-
 /** Split namespace/Kind/name, so that the name can stand out. */
 export function parts(entity: string): { namespace: string; kind: string; name: string } {
   const [namespace = '', kind = '', ...name] = entity.split('/')

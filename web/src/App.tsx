@@ -16,6 +16,12 @@ const players = rcaevalJson as unknown as Player[]
 export default function App() {
   return (
     <>
+      <a
+        href="#replay"
+        className="sr-only rounded-full bg-white px-5 py-3 text-sm font-semibold text-slate-950 focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-20"
+      >
+        Skip to content
+      </a>
       <Hero results={results} />
       <main>
         <ReplayPlayer replay={replay} />

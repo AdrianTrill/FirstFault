@@ -28,10 +28,26 @@ export interface JudgedSuspect {
   reason: string
 }
 
+export interface Signal {
+  measure: 'p95 latency' | 'CPU'
+  points: [time: string, value: number][]
+  /** When it first rose above twice of anything measured before the fault. */
+  jumped: string | null
+}
+
+/** What was recorded about an entity during the incident. */
+export interface Vitals {
+  signal: Signal | null
+  /** Every minute with an event about it. */
+  events: string[]
+  first_warning: string | null
+}
+
 export interface GraphNode {
   id: string
   role: Role
   column: number
+  vitals: Vitals
 }
 
 export interface GraphEdge {
@@ -49,6 +65,8 @@ export interface Replay {
   after_list: Step
   suspects: JudgedSuspect[]
   root_causes: Finding[]
+  /** When the root cause set in. */
+  began: string | null
   nodes: GraphNode[]
   edges: GraphEdge[]
   rows: Record<string, string>

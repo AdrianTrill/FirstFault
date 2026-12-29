@@ -1,30 +1,58 @@
 import { percent, signed } from '../format.ts'
 import type { Results } from '../types.ts'
+import { Outage } from './Outage.tsx'
 
 const REPOSITORY = 'https://github.com/AdrianTrill/FirstFault'
+
+const SECTIONS = [
+  { href: '#replay', label: 'Replay' },
+  { href: '#results', label: 'Results' },
+  { href: '#live', label: 'Your cluster' },
+]
 
 export function Hero({ results }: { results: Results }) {
   const scoreOf = (name: string) =>
     percent(results.agents.find(({ agent }) => agent === name)?.score.mean ?? 0)
   const difference = results.lead.points
   return (
-    <header className="border-b border-slate-200 bg-slate-50">
-      <div className="mx-auto max-w-6xl px-4 py-16">
-        <div className="flex items-baseline justify-between gap-4">
-          <p className="font-semibold text-slate-900">FirstFault</p>
-          <a className="text-sm underline underline-offset-4" href={REPOSITORY}>
-            Code on GitHub
-          </a>
+    <header className="overflow-hidden bg-slate-950 px-4 text-slate-300 [color-scheme:dark] sm:px-6">
+      <div className="mx-auto max-w-7xl">
+        <div className="flex h-20 items-center justify-between gap-4 text-sm">
+          <p className="text-base font-semibold text-white" translate="no">
+            FirstFault
+          </p>
+          <nav aria-label="Page" className="flex items-center gap-6">
+            {SECTIONS.map(({ href, label }) => (
+              <a
+                key={href}
+                href={href}
+                className="hidden py-2 transition-colors duration-150 hover:text-white sm:block"
+              >
+                {label}
+              </a>
+            ))}
+            <a
+              href={REPOSITORY}
+              className="inline-flex min-h-11 items-center rounded-full border border-white/20 px-4 font-medium text-white transition-colors duration-150 hover:border-white/40 hover:bg-white/10 sm:min-h-9"
+            >
+              Code on GitHub
+            </a>
+          </nav>
         </div>
-        <h1 className="mt-10 max-w-3xl text-4xl font-bold text-slate-900 md:text-5xl">
-          When a cluster breaks, everything looks guilty. Find what broke first.
-        </h1>
-        <p className="mt-4 max-w-2xl text-lg">
-          An AI agent that finds the root cause of Kubernetes incidents. Code gathers the facts, and
-          the model only interprets them. It was measured against the ITBench-AA benchmark's
-          standard agent, with the same model on both sides.
-        </p>
-        <dl className="mt-10 grid gap-6 sm:grid-cols-3">
+        <div className="grid items-center gap-x-12 pt-12 lg:grid-cols-[1.35fr_1fr] lg:pt-16">
+          <div>
+            <h1 className="text-4xl font-bold tracking-tight text-balance text-white sm:text-5xl lg:text-6xl">
+              When a cluster breaks, everything looks guilty. Find what broke first.
+            </h1>
+            <p className="mt-6 max-w-2xl text-lg text-pretty">
+              An AI agent that finds the root cause of Kubernetes incidents. Code gathers the facts,
+              and the model only interprets them. It was measured against the ITBench-AA benchmark’s
+              standard agent, with the same model on both sides.
+            </p>
+          </div>
+          <Outage className="hidden w-full lg:block" />
+        </div>
+        <dl className="mt-14 grid gap-8 border-t border-white/10 pt-8 sm:grid-cols-3">
           <Figure label="Standard agent" value={scoreOf('baseline')} />
           <Figure label="FirstFault" value={scoreOf('firstfault')} strong />
           <Figure
@@ -32,13 +60,13 @@ export function Hero({ results }: { results: Results }) {
             value={`${signed(difference.mean)} points`}
           />
         </dl>
-        <p className="mt-4 text-sm text-slate-500">
-          Average score on {results.incidents.length} incidents that stayed locked until the code
-          was frozen, three runs each.
-        </p>
-        <p className="mt-6 max-w-2xl">
+        <p className="mt-8 max-w-3xl text-pretty">
+          <span className="text-slate-400">
+            Average score on {results.incidents.length} incidents that stayed locked until the code
+            was frozen, three runs each.
+          </span>{' '}
           Most of this lead comes from{' '}
-          <a className="underline underline-offset-4" href="#results">
+          <a className="text-white underline underline-offset-4" href="#results">
             one rule in the instructions
           </a>
           . With that rule, the standard agent scores {scoreOf('baseline-with-rule')}.
@@ -51,8 +79,10 @@ export function Hero({ results }: { results: Results }) {
 function Figure({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className="flex flex-col-reverse justify-end">
-      <dt className="mt-1 text-sm">{label}</dt>
-      <dd className={`text-5xl font-bold ${strong ? 'text-indigo-600' : 'text-slate-900'}`}>
+      <dt className="mt-1 text-sm text-slate-400">{label}</dt>
+      <dd
+        className={`text-5xl font-bold tracking-tight tabular-nums ${strong ? 'text-indigo-300' : 'text-white'}`}
+      >
         {value}
       </dd>
     </div>

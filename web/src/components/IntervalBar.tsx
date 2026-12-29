@@ -1,5 +1,6 @@
 import { percent } from '../format.ts'
 import type { Interval } from '../types.ts'
+import { useSeen } from '../useSeen.ts'
 
 interface Props {
   label: string
@@ -9,24 +10,23 @@ interface Props {
 
 /** A score as a bar, with its 95% interval as a line on top. */
 export function IntervalBar({ label, value, strong }: Props) {
+  const [bar, seen] = useSeen<HTMLDivElement>()
   return (
     <div>
-      <div className="flex justify-between gap-3 text-sm">
-        <span>{label}</span>
-        <span className="font-semibold whitespace-nowrap text-slate-900">
-          {percent(value.mean)}{' '}
-          <span className="font-normal text-slate-500">
-            ({percent(value.low)} to {percent(value.high)})
-          </span>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className={strong ? 'font-semibold text-slate-900' : ''}>{label}</span>
+        <span className="text-sm whitespace-nowrap text-slate-500 tabular-nums">
+          <b className="text-lg text-slate-900">{percent(value.mean)}</b> ({percent(value.low)} to{' '}
+          {percent(value.high)})
         </span>
       </div>
-      <div className="relative mt-1 h-5 rounded bg-slate-200">
+      <div ref={bar} className="relative mt-1.5 h-5 overflow-hidden rounded-md bg-slate-200/70">
         <div
-          className={`h-full rounded ${strong ? 'bg-indigo-600' : 'bg-slate-400'}`}
+          className={`h-full origin-left rounded-md transition-transform duration-700 ease-settle ${strong ? 'bg-indigo-600' : 'bg-slate-400'} ${seen ? '' : 'scale-x-0'}`}
           style={{ width: percent(value.mean) }}
         />
         <div
-          className="absolute top-1/2 h-0.5 -translate-y-1/2 bg-slate-900"
+          className={`absolute top-1/2 h-0.5 -translate-y-1/2 bg-slate-950 transition-opacity delay-500 duration-300 ${seen ? '' : 'opacity-0'}`}
           style={{ left: percent(value.low), width: percent(value.high - value.low) }}
         />
       </div>
