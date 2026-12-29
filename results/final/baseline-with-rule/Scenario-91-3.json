@@ -1,0 +1,41 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-91",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n \"contributing_factors\": [\n  {\n   \"name\": \"chaos-mesh/Schedule/otel-demo-fraud-detection-kafka-network-partition\",\n   \"reasoning\": \"This chaos-mesh Schedule is the upstream cause of the Kafka connection-closure incident. It spawns a new NetworkChaos object every minute (each lasting ~55 s) that partitions the otel-demo Kafka broker from the fraud-detection pods. During every partition the fraud-detection consumer misses its session heartbeats, so the broker evicts it, the consumer group goes empty and then re-forms roughly once per minute. That churn is what drives the firing KafkaConnectionClosureRate alert and the recurring RequestErrorRate alert for fraud-detection. The Schedule is the object whose setting introduced the failure; the ephemeral NetworkChaos CRs it spawns, the Kafka consumer evictions and the downstream error-rate alerts are all its effects, so it is the irreducible root cause for this leg of the incident.\",\n   \"evidence\": \"K8s events: Schedule/otel-demo-fraud-detection-kafka-network-partition (ns chaos-mesh) emits 'Spawned' -> 'Create new object: otel-demo-fraud-detection-kafka-network-partition-XXXXX' every 60 s (...-tfltv 18:02, ...-8f5gf 18:03, ...-pqjrl 18:04, ...-sptc2 18:05, ...-6sks4 18:07, ...-6mlbc 18:08, ...-7pb78 18:09, ...-6b7kc 18:10, ...-bfcrj 18:11, ...-qx6j4 18:13) with matching Applied/Recovered/TimeUp events, and 'Successfully apply chaos for otel-demo/fraud-detection-9fb7d885b-xdwst', '...-kqd2b' and 'otel-demo/kafka-ff7884766-29vm9'; the Schedule has been spawning since at least 2025-12-15T16:37:25Z and is still active at the end of the window. Kafka broker logs repeat every ~60 s: 'Member consumer-fraud-detection-1-... in group fraud-detection has failed, removing it from the group' -> 'Group fraud-detection with generation N is now empty' -> new member joins ~12 s later; group generations 2 -> 22 between 18:01:44 and 18:13:42. Alerts: KafkaConnectionClosureRate{job=otel-collector} firing from 17:49:35 through 18:22 (0.033 rising to 0.11) and RequestErrorRate{service_name=fraud-detection} firing 17:50/18:00/18:10/18:18.\"\n  },\n  {\n   \"name\": \"otel-demo/Deployment/fraud-detection\",\n   \"reasoning\": \"Independent of the network partition, the fraud-detection container runs against a 400Mi memory limit while its working set climbs steadily to ~400 MB, so the JVM is OOM-killed at 18:03:03 and again around 18:15. This is the only otel-demo workload that restarted during the window, and the restart left the fraud-detection Kafka group with no consumer for more than two minutes. The memory limit that independently introduced the OOMKill is set in this Deployment's container spec, so the Deployment is the root-cause object rather than the pod or ReplicaSet that merely inherited it.\",\n   \"evidence\": \"Pod otel-demo/fraud-detection-9fb7d885b-xdwst containerStatuses in the 18:06:19 and 18:11:16 object snapshots: restartCount=1, lastState.terminated.reason=OOMKilled, exitCode=137, finishedAt=2025-12-15T18:03:03Z, state.running.startedAt=2025-12-15T18:03:03Z; events 'Pulled image ... already present on machine', 'Created container: fraud-detection', 'Started container fraud-detection' at 18:03:03; Deployment Available condition lastTransitionTime=18:03:04 with generation unchanged (1). cAdvisor container_memory_working_set_bytes: 374.9 MB (17:42) -> 376.0 MB (17:51) -> 394.1 MB (18:00) -> OOM -> 370.8 MB (18:06) -> 402.0 MB (18:12) -> 70 MB (18:15, second kill), against a 400Mi (419,430,400 B) limit; no other otel-demo pod restarted in the window (all restartCount=0). Impact: Kafka group fraud-detection had no member from 18:03:44 to 18:05:58 while the JVM restarted.\"\n  },\n  {\n   \"name\": \"otel-demo/Deployment/frontend\",\n   \"reasoning\": \"The frontend Deployment runs with a 100m CPU limit (50m request), which leaves the Node.js server throttled for 18-49% of all CFS periods (mean ~32%) for the whole window. Under that starvation the event loop stalls: traces show proxy-to-frontend accept-queue gaps of ~0.9 s while the frontend handler itself needs only 2 ms, and frontend gRPC client spans are inflated ~50-100x relative to the sub-millisecond server spans. Those stalls make the frontend drop upstream connections, which the frontend-proxy records as 503 upstream_reset_before_response_started{connection_termination} and which keeps RequestErrorRate{service_name=frontend-proxy} firing. The CPU limit in this Deployment's container spec is the setting that independently introduced the failure; frontend-proxy only reports it and is therefore not listed.\",\n   \"evidence\": \"Alert CPUThrottlingHigh{namespace=otel-demo,pod=frontend-675fd7b5c5-ssc7t} firing in 31/38 alert snapshots (value ~0.31-0.33, activeAt 17:36:35); cAdvisor container_cpu_cfs_throttled_periods_total / container_cpu_cfs_periods_total = 0.18-0.49 per 3-min interval (mean 0.32) versus the 25% alert threshold. 14 frontend-proxy error log lines, all '503 UC upstream_reset_before_response_started{connection_termination}' with upstream_cluster=frontend (17:38:18, 17:45:06, 17:46:02, 17:46:45, 17:52:54, 17:56:22 x2, 17:57:10, 18:01:38, 18:01:49, 18:02:22, 18:02:50, 18:04:18, 18:12:55) against 22,855 x 200 and 2,076 x 308 successful proxy requests; alert RequestErrorRate{service_name=frontend-proxy} firing 29/38 snapshots from 17:46:01 to 18:22. Trace evidence: trace 97e6ebb4cfe423208540ef25072d7712 load-generator GET 940 ms and frontend-proxy ingress 938 ms but frontend server span only 2.3 ms; frontend grpc CartService/GetCart 99 ms vs cart server span 3 ms. Remaining firing alerts are accounted for and are not separate causes: RequestErrorRate for ad/recommendation/fraud-detection recurs exactly every 10 min and matches by-design flagd EventStream DEADLINE_EXCEEDED spans (600 s stream deadline); Watchdog and InfoInhibitor are standing noise; KubeControllerManagerDown, KubeSchedulerDown, PrometheusNotConnectedToAlertmanagers and KubeClientCertificateExpiration are environment artifacts (no Alertmanager is deployed anywhere in the cluster and EKS exposes no kube-controller-manager/kube-scheduler scrape targets), all active since 17:35-17:36 independently of the application.\"\n  }\n ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 85,
+  "seconds": 463.2,
+  "input_tokens": 6660859,
+  "output_tokens": 78374,
+  "public_cost_usd": 0.1174,
+  "score": {
+    "value": 0.3333333333333333,
+    "true_positives": 1,
+    "false_positives": 2,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-fraud-detection-kafka-network-partition",
+        "normalized_gt_entity_id": "otel-demo-fraud-detection-kafka-network-partition",
+        "reasoning": "The chaos-mesh Schedule name matches the GT NetworkChaos filter otel-demo-fraud-detection-kafka-network-partition in the chaos-mesh namespace; generated chaos Schedule resources matching the GT filter are confident matches for the spawned chaos resource."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/fraud-detection",
+        "normalized_gt_entity_id": "fraud-detection-pod-1",
+        "reasoning": "The generated Deployment fraud-detection in otel-demo corresponds to the GT Pod entity fraud-detection-pod-1 whose filter fraud-detection-.* matches fraud-detection workload pods, and Deployment/Pod are equivalent when namespace and workload name correspond."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/frontend",
+        "normalized_gt_entity_id": null,
+        "reasoning": "There is no GT entity for a frontend Deployment, Pod, Service, or alias matching otel-demo/Deployment/frontend, so it is left unmatched."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

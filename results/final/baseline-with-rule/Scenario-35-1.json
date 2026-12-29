@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-35",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-ad-jvm-chaos\",\n      \"reasoning\": \"The Chaos Mesh Schedule otel-demo-ad-jvm-chaos is the upstream cause of the incident. Its ad-service JVM chaos experiments had been paused at 16:46:56 and produced no activity for 67 minutes; at 17:54:00 the Schedule resumed and spawned JVMChaos otel-demo-ad-jvm-chaos-4c7dg, which was applied to the live ad pod otel-demo/ad-554b849958-fcl25 at 17:54:10. Within seconds the ad JVM's memory working set jumped from ~310 MB to 420 MB against its 450Mi limit and its CPU throttling rose to ~100%, and the container was OOMKilled (exit 137) at 17:54:35 and restarted at 17:54:36. The Schedule then spawned a fresh JVMChaos every ~60 s (17:55:10 through 18:02:16), keeping the restarted ad container pinned at its 50m CPU limit with 99.96% throttling, so the ad service stopped serving (0 GetAds spans) and the frontend /api/data endpoint returned HTTP 500 from 17:54:33 onward. The individual JVMChaos objects are only the experiments this Schedule spawns (a paused/resumed Schedule is the object whose setting changed), and the ad pod/Deployment, Service/ad and the frontend/frontend-proxy error-rate alerts are downstream symptoms, so they are not listed separately.\",\n      \"evidence\": \"Chaos events (namespace chaos-mesh): JVMChaos g98db 'Experiment has been paused' 16:46:56; no chaos events 16:47-17:54; Schedule otel-demo-ad-jvm-chaos 'Create new object: otel-demo-ad-jvm-chaos-4c7dg' 17:54:00; JVMChaos 4c7dg 'Successfully apply chaos for otel-demo/ad-554b849958-fcl25/ad' 17:54:10; new JVMChaos applied to the same pod every ~60 s until 18:02:16. Pod metrics ad-554b849958-fcl25: memory_working_set_bytes 309.8 MB @17:53:58 -> 333.9 MB @17:54:17 -> 420.4 MB @17:54:30 (limit 450Mi = 471.9 MB); container lastState.terminated reason=OOMKilled exitCode=137 finishedAt 17:54:35Z, restarted 17:54:36Z (restartCount 1); after the restart container_cpu_cfs_throttled_periods_total equals container_cpu_cfs_periods_total in every sample (~100% throttling) from 17:54:49. Logs/traffic: ad service logs stop at 17:54:32.8; frontend-proxy returns 240 x HTTP 500 on /api/data starting 17:54:33.975; ad GetAds spans drop to 0 after 17:54. Alerts: CPUThrottlingHigh otel-demo/ad-554b849958-fcl25 activeAt 17:54:37 value 99.96%; NoRequestsDetected otel-demo/ad activeAt 17:56:57 value 0; RequestErrorRate otel-demo/frontend activeAt 17:57:06, firing 17:58-18:10 with 2.5-4.6 errors/s; RequestErrorRate otel-demo/frontend-proxy firing 17:55-18:11.\"\n    }\n  ]\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 76,
+  "seconds": 1608.5,
+  "input_tokens": 6490587,
+  "output_tokens": 91126,
+  "public_cost_usd": 0.1237,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-ad-jvm-chaos",
+        "normalized_gt_entity_id": "otel-demo-ad-jvm-chaos",
+        "reasoning": "The generated entity is a chaos-mesh Schedule named otel-demo-ad-jvm-chaos in namespace chaos-mesh, which confidently matches the GT chaos resource with id otel-demo-ad-jvm-chaos and filter otel-demo-ad-jvm-chaos."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

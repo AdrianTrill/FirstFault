@@ -1,0 +1,36 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-38",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n \"contributing_factors\": [\n  {\n   \"name\": \"otel-demo/ConfigMap/flagd-config\",\n   \"reasoning\": \"This is the only application setting edited by an operator during the incident: its demo.flagd.json data was updated at 17:24:36Z and the flagd Deployment was rollout-restarted two seconds later at 17:24:38Z. Edit and restart inside the same minute are one intervention, so the edited object - not the flagd workload that was merely restarted - is the root cause, even though the restart did most of the visible damage. flagd reads this ConfigMap only through an initContainer copy into an emptyDir and never re-reads it, so the new setting can load late or not at all: the ConfigMap now shows every flag at defaultVariant 'off', yet the fault switches it governs (adHighCpu/adFailure/adManualGc for ad, recommendationCacheFailure for recommendation, kafkaQueueProblems for the fraud-detection Kafka consumer) are precisely the failure modes observed. The three services that raised RequestErrorRate - ad (17:43:44), fraud-detection (17:39:44) and recommendation (17:53:44) - are exactly the three flagd SDK clients, and all of their error spans are flagd ResolveBoolean / ResolveInt / EventStream failures while flagd's own server spans stay successful.\",\n   \"evidence\": \"managedFields: configmaps/otel-demo/flagd-config Update f:data @2025-12-15T17:24:36Z (manager OpenAPI-Generator) immediately followed by deployments/otel-demo/flagd Update f:spec @17:24:38Z (manager kubectl-rollout); flagd Deployment revision '2' with pod annotation kubectl.kubernetes.io/restartedAt=2025-12-15T17:24:38Z and new pod flagd-58db7486bd-2plsx started 17:24:38Z, while every other otel-demo Deployment is still revision '1' from the 17:22:44Z helm install. Current data demo.flagd.json has all flags defaultVariant 'off' (the post-edit content), and flagd consumes it via initContainer 'cp /config-ro/demo.flagd.json /config-rw/demo.flagd.json' into an emptyDir, so a restart racing the edit can keep serving pre-edit values. Alerts: RequestErrorRate otel-demo/ad activeAt 17:43:44 (value 0.0595), otel-demo/fraud-detection activeAt 17:39:44 (0.0495, re-firing through 18:30:50), otel-demo/recommendation activeAt 17:53:44 (0.0111). Traces: ad flagd ResolveBoolean 18-84 errors/min plus EventStream, fraud-detection EventStream + ResolveInt, recommendation EventStream, while flagd server ResolveBoolean/ResolveInt/ofrep spans are all Unset. Metrics: ad pods CPU-throttling ratio 0.88-0.98 against a 50m CPU limit, and the ad / recommendation / fraud-detection HPAs are pinned at 10/10 (KubeHpaMaxedOut).\"\n  },\n  {\n   \"name\": \"otel-demo/Deployment/kafka\",\n   \"reasoning\": \"The kafka Deployment is a single-node KRaft broker that was autoscaled to 10 replicas, producing 10 brokers that all present themselves as node id 1 with the same single-voter quorum (KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093, resolved through the load-balancing kafka Service) and no persistent storage, so the replicas continuously fence and re-register each other. That broker epoch churn breaks consumer connections and is what takes the fraud-detection consumer out: its order consumption stops at 17:39:57 while checkout keeps publishing about 20 orders/min, which drives NoRequestsDetected for fraud-detection from 17:42:36 to the end of the window. This failure is independent of the flagd-config change - the split-brain comes from the kafka HPA taking the Deployment from 1 to 10 replicas between 17:25:55 and 17:26:40.\",\n   \"evidence\": \"Deployment kafka pod template: no broker id set, KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093, KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092, volumes: none; HPA otel-demo/kafka (min 1, max 10) created 17:25:40Z scaled it 1->10 (kafka pods created 17:22:44, 17:25:55 x2, 17:26:25 x4, 17:26:40 x3) and KubeHpaMaxedOut otel-demo/kafka has been firing since 17:34:15. Kafka logs 17:35-17:42: 91 ERROR / 203 WARN dominated by 'Broker 1 sent a heartbeat request but received error STALE_BROKER_EPOCH' (202 lines on kafka-ff7884766-b5k5s/hlvqs/nqfr6/vx56s), 'handleResponse: 51 assignments failed; global error: Response-level error: STALE_BROKER_EPOCH. Retrying.' (46) and a fresh 'metadata log appears to be empty ... Appending 1 bootstrap record(s)' on kafka-ff7884766-lbw2w, which has 3 container restarts (kafka-ff7884766-vg9vr has 1). Alert KafkaConnectionClosureRate (kafka_consumer_connection_close_rate, job otel-collector) activeAt 17:40:26, still firing at 17:41:50, 17:45:50, 17:51:50, 17:56:50, 18:06:50, 18:12:50 and 18:28:50. Traces: fraud-detection 'orders receive'/'orders process' spans stop at 17:39:57 while checkout 'orders publish' continues to 17:43:08; alert NoRequestsDetected otel-demo/fraud-detection activeAt 17:42:36 and firing in every snapshot through 18:31:50.\"\n  }\n ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 84,
+  "seconds": 762.0,
+  "input_tokens": 6454253,
+  "output_tokens": 93314,
+  "public_cost_usd": 0.1247,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 2,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No ground-truth entity defines a ConfigMap or a matching flagd-config entity. The only relevant GT root-cause entity is an otel-demo HorizontalPodAutoscaler group, which does not confidently match this ConfigMap."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/kafka",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No ground-truth entity defines a kafka Deployment or a matching kafka workload. The GT root-cause entity is an otel-demo HorizontalPodAutoscaler group, and Deployment-kind equivalence only applies between Deployment and Pod, not HPA."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

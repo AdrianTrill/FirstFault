@@ -22,6 +22,12 @@ VERSIONS = [
     ("FirstFault without the rule about edits", "with-steps", None),
     ("FirstFault 2, a checklist in one conversation", VERSION_2, None),
 ]
+# FirstFault's lead, part by part: an agent that has the part, and the same without it.
+SHARES = [
+    ("The rule about edits", "baseline-with-rule", BASELINE),
+    ("The tools and the timeline", "with-rule", "baseline-with-rule"),
+    ("The four separate steps", FIRSTFAULT, "with-rule"),
+]
 
 
 class Parts[T](BaseModel, frozen=True):
@@ -40,6 +46,13 @@ class Standing(BaseModel, frozen=True):
     interval: Interval
     score: Parts[float]
     lead: Parts[Interval]
+
+
+class Share(BaseModel, frozen=True):
+    """How many points one part of FirstFault adds. All shares together are its lead."""
+
+    label: str
+    points: Interval
 
 
 class AgentSummary(BaseModel, frozen=True):
@@ -101,6 +114,17 @@ def standings(runs: Sequence[RunRecord], with_rule: Set[str]) -> list[Standing]:
     return found
 
 
+def shares(runs: Sequence[RunRecord]) -> list[Share]:
+    """Split FirstFault's lead over the standard agent, if all versions in between were played."""
+    found = []
+    for label, version, without in SHARES:
+        having, lacking = incident_scores(runs, version), incident_scores(runs, without)
+        if not lacking or having.keys() != lacking.keys():
+            return []
+        found.append(Share(label=label, points=paired_difference(having, lacking)))
+    return found
+
+
 def _only(scores: Mapping[str, float], names: Iterable[str]) -> dict[str, float]:
     return {name: scores[name] for name in sorted(names)}
 
@@ -134,6 +158,9 @@ def to_markdown(runs: Sequence[RunRecord], with_rule: Set[str]) -> str:
     parts = [_agents(runs, agents, scores)]
     if found := standings(runs, with_rule):
         parts.append(standings_table(found))
+    if found_shares := shares(runs):
+        rows = [[share.label, share.points.in_points()] for share in found_shares]
+        parts.append(_table(["What FirstFault's lead is made of", "Points"], rows))
     if len(agents) > 2:
         parts.append(_steps(runs))
     incidents = sorted({incident for own in scores.values() for incident in own})

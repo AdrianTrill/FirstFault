@@ -1,0 +1,36 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-27",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/shipping\",\n      \"reasoning\": \"Shipping is the most upstream service of the error cascade that produced four of the five incident alerts. The Deployment env vars show that both frontend (SHIPPING_ADDR=http://shipping:8080, plus CHECKOUT_ADDR=checkout:8080) and checkout (SHIPPING_ADDR=http://shipping:8080) call shipping directly, and frontend-proxy proxies frontend (FRONTEND_HOST=frontend), so a failure inside shipping propagates to frontend, checkout and frontend-proxy at once. Shipping is the only alerting service whose own downstream dependency is clean: quote is the sole address shipping is configured with (QUOTE_ADDR=http://quote:8080) and quote never fires an alert in any of the 23 alert snapshots, so shipping's errors are generated inside shipping rather than inherited from a dependency. This also explains the shape of the alert set: frontend's error rate is roughly double checkout's (1.16-1.82/s vs 0.27-1.02/s) because frontend fails both on its own direct calls to shipping and on the checkout calls that shipping breaks, and frontend/frontend-proxy cross their threshold ~74 s before checkout/shipping because the frontend->shipping call sits on the higher-traffic cart/checkout path. Nothing downstream can explain shipping (neither frontend nor checkout is called by shipping), so removing this entity leaves the checkout, frontend and frontend-proxy alerts unexplained. No setting edit or restart preceded the alert - the shipping Deployment spec is unchanged since the 21:34:05 Helm install (managedFields show no later spec update) and its pod ran with 0 restarts - so this is not a restart artifact.\",\n      \"evidence\": \"Firing alert HighRequestErrorRate{namespace=otel-demo, service_name=shipping, severity=critical}, activeAt 2026-03-12T21:45:46.323Z and still firing in every snapshot through 21:59:23Z (values 0.27-0.96 errors/s). The same rule fires for checkout (activeAt 21:45:46.323Z, 0.27-1.02) and for frontend and frontend-proxy (activeAt 2026-03-12T21:44:32.866Z, 0.29-1.82). Call graph reconstructed from Deployment env vars: frontend-proxy -> frontend (FRONTEND_HOST=frontend), frontend -> shipping (SHIPPING_ADDR=http://shipping:8080) and frontend -> checkout (CHECKOUT_ADDR=checkout:8080), checkout -> shipping (SHIPPING_ADDR=http://shipping:8080), shipping -> quote (QUOTE_ADDR=http://quote:8080); quote has no firing alert in any of the 23 alert snapshots and emitted no error spans. No restart/OOM to attribute the errors to: pod shipping-5968966967-wbnx9 was Running and Ready with 0 restarts in both object snapshots, memory max ~5 MB against its 20Mi limit, and container_memory_failcnt = 0.\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/accounting\",\n      \"reasoning\": \"Accounting is the only service in the incident with a latency alert and it lies outside the frontend -> checkout -> shipping error cascade, so its degradation is an independent failure that cannot be explained by the shipping entity. Accounting has no Kubernetes Service and no inbound callers: it is a Kafka consumer/worker whose only dependencies are Kafka (KAFKA_ADDR=kafka:9092) and PostgreSQL (DB_CONNECTION_STRING=Host=postgresql). No latency or error alert fires for the other PostgreSQL-backed services (product-catalog, product-reviews), so the slow path is not PostgreSQL, and the only failing operation observed inside accounting is its own Kafka consumer span 'orders receive'. The degradation is therefore local to the accounting workload's consumer loop, and accounting must be listed separately to account for the HighRequestLatency alert - no other entity in this list explains it.\",\n      \"evidence\": \"Firing alert HighRequestLatency{namespace=otel-demo, service_name=accounting, severity=warning}, activeAt 2026-03-12T21:48:16.323Z and firing continuously through 21:59:23Z at a constant 15000 ms (p95 pinned at the 15 s histogram bucket against the 5000 ms threshold) - the only latency alert of the incident. Consumer-path failure in traces: span 'orders receive' (span_kind=Consumer, service accounting) at 2026-03-12T21:34:41.635 with status_message 'Subscribed topic not available: orders: Broker: Unknown topic or partition', plus the matching ERROR log from pod accounting-5cb447776d-l9dbc at 21:34:41.716 ('Consume error: {reason}'). Accounting was Running/Ready with 0 restarts in the 21:39:37 snapshot (it was still Pending in initContainer wait-for-kafka at 21:34:37), and its memory/CPU stayed far from its limits (no OOM: container_memory_failcnt = 0), so the latency is not a resource-exhaustion or restart artifact.\"\n    }\n  ]\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 80,
+  "seconds": 960.8,
+  "input_tokens": 5650824,
+  "output_tokens": 99392,
+  "public_cost_usd": 0.1226,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 2,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/shipping",
+        "normalized_gt_entity_id": "shipping-pod-1",
+        "reasoning": "Generated Deployment/shipping in namespace otel-demo corresponds to the GT Pod entity shipping-pod-1 whose filter is shipping-.* in otel-demo; Deployment and Pod are equivalent for workload normalization when namespace and workload name correspond."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/accounting",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No confident match: GT has only accounting-service-1 with kind Service and filter accounting\\b, while the generated entity is a Deployment/accounting. Deployment/Pod equivalence does not apply to a Service, and there is no alias or accounting Pod group linking them."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

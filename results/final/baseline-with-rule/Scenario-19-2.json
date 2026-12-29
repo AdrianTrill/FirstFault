@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-19",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-email-checkout-network-partition\",\n      \"reasoning\": \"The chaos-mesh Schedule 'otel-demo-email-checkout-network-partition' is the independent upstream cause of the incident. From 17:53:00Z it spawned a new NetworkChaos experiment every minute (\\u2026-9xnx8 at 17:53, \\u2026-nz4lm at 17:54, through \\u2026-5czjs at 18:02), each applying a network fault to the otel-demo shipping pod (shipping-75d58f5d84-jgxvv) and quote pod (quote-6b5877698d-8fn9w). Shipping's calls to quote:8080/getquote immediately started hitting the 5s client deadline (first failure 17:53:03.307Z; 358 of 419 shipping->quote spans failed after 17:53 vs 0 of 900 before, p95 5001ms vs 49.9ms), while the quote pod itself stayed healthy (server-side /getquote spans 0.3ms p95 and only 61 of 419 requests arrived, so quote CPU fell from ~1.2m to ~0.3m). The shipping /get-quote 500s propagated to checkout PlaceOrder (gRPC status 13 'shipping quote failure\\u2026') and frontend POST /api/checkout 500s, which is what the RequestLatency/RequestErrorRate alerts for shipping, checkout, frontend and frontend-proxy report. shipping and quote are victims of this injected network fault, not independent root causes. The intermittent frontend-proxy error-rate firings before 17:53 are background Envoy 503 UC keep-alive resets unrelated to any pod failure, and the CPUThrottlingHigh alerts (frontend, postgresql) plus the control-plane/monitoring alerts (KubeControllerManagerDown, KubeSchedulerDown, PrometheusNotConnectedToAlertmanagers, KubeClientCertificateExpiration) are pre-existing baseline conditions unrelated to the incident traffic.\",\n      \"evidence\": \"K8s events: chaos-mesh Schedule/otel-demo-email-checkout-network-partition emitted 'Spawned' events at 17:53:00Z, 17:54:00Z \\u2026 18:02:00Z creating NetworkChaos otel-demo-email-checkout-network-partition-9xnx8, -nz4lm, -85v74, -rw58g, -lwvxl, -769cj, -q7g8w, -fsflv, -5ks6l, -5czjs; each child logged Started/Applied at :00 and TimeUp/Recovered at :55 for otel-demo/shipping-75d58f5d84-jgxvv and otel-demo/quote-6b5877698d-8fn9w. Traces: shipping 'POST quote' (http://quote:8080/getquote) 0/900 errors before 17:53 vs 358/419 errors after, all 'Timeout' at ~5000ms (first 17:53:03.307Z, last 18:04:28.7Z); quote 'POST /getquote' server spans dropped from ~190/5min to 61 total after 17:53 with 0.3ms p95; checkout PlaceOrder 358 errors (gRPC 13, 'shipping quote failure: failed POST to email service: expected 200, got 500'); frontend POST /api/checkout 358 x HTTP 500; frontend-proxy access log 306 x 500 from 17:53:03Z to 18:03:00Z. Alerts: RequestLatency shipping and checkout activeAt 17:55:06Z (~9.7e3s), RequestErrorRate shipping/checkout activeAt 17:55:06Z, RequestErrorRate frontend activeAt 17:54:06Z, plus frontend-proxy error-rate/latency. Background noise: 22 frontend-proxy 503 UC 'upstream_reset_before_response_started{connection_termination}' between 17:30:45Z and 18:02:30Z (source of the intermittent frontend-proxy error-rate alert from 17:37); an earlier run of the same Schedule at 16:28-16:46 targeted the previous pods shipping-75d58f5d84-pkjdv and quote-6b5877698d-snjn8 and no shipping failures occurred between 17:20 and 17:52.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 70,
+  "seconds": 552.4,
+  "input_tokens": 5704787,
+  "output_tokens": 54842,
+  "public_cost_usd": 0.081,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-email-checkout-network-partition",
+        "normalized_gt_entity_id": "otel-demo-email-checkout-network-partition",
+        "reasoning": "The generated entity name exactly matches the GT Schedule entity ID and kind/namespace: chaos-mesh/Schedule/otel-demo-email-checkout-network-partition, whose filter is .*email-checkout-network-partition."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-35",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-ad-jvm-chaos\",\n      \"reasoning\": \"The chaos-mesh Schedule 'otel-demo-ad-jvm-chaos' (namespace chaos-mesh) is the object that introduced the fault: it spawns a JVMChaos experiment against the otel-demo ad pod every minute. The run that began at 17:54:00Z spawned JVMChaos otel-demo-ad-jvm-chaos-4c7dg, which was applied to otel-demo/ad-554b849958-fcl25/ad at 17:54:10Z. Within seconds the ad container's memory jumped from ~334 MB (17:54:17) to ~421 MB (17:54:29) against its 450Mi limit, the ad service stopped logging at 17:54:32.817, the ad container was restarted by the kubelet at 17:54:36 (restartCount 1), and frontend-proxy started returning 500s on /api/data at 17:54:33.975. The Schedule kept spawning new JVMChaos children every minute (applied at 17:55:10, 17:56:15, 17:57:09, 17:58:06, 17:59:05, 18:00:18, 18:01:20, 18:02:16), so the ad JVM never recovered: ad logs never resume before the end of the data (17:58:57) and ad CPU stayed pinned at its 50m limit (99.96% CFS throttling) through 18:04, which explains NoRequestsDetected(ad) (18:02-18:11), CPUThrottlingHigh(ad) (18:10-18:11) and the downstream frontend/frontend-proxy RequestErrorRate alerts (GetAds and /api/data 5xx). The ad container restart at 17:54:36 and the CPU throttling are effects, not causes: the restart is a workload that was only restarted, and the low 50m CPU limit only amplifies the chaos-induced CPU burn. The individual JVMChaos children (e.g. -4c7dg) are ephemeral intermediates spawned by this Schedule, and the frontend/frontend-proxy are downstream symptoms, so they are excluded. No other workload, node or config changed in the window: all 5 nodes stayed Ready, otel-demo/ConfigMap/flagd-config has every fault flag 'off', and only the ad pod shows anomalous CPU/memory behaviour.\",\n      \"evidence\": \"K8s events, namespace chaos-mesh, involvedObject Schedule/otel-demo-ad-jvm-chaos: 'Spawned Create new object: otel-demo-ad-jvm-chaos-4c7dg' at 2025-12-15T17:54:00Z plus 'Successfully update lastScheduleTime' at 17:54:00Z, then Spawned -tdvvl 17:55:00, -7fjbx 17:56:11, -7zk5w 17:57:07, -t8tf2 17:58:03, -9jglq 17:59:00, -9626f 18:00:13, -t4jlc 18:01:10, -452d7 18:02:08, -qttkp 18:03:07. JVMChaos events: 'Successfully apply chaos for otel-demo/ad-554b849958-fcl25/ad' at 17:54:10, 17:55:10, 17:56:15, 17:57:09, 17:58:06, 17:59:05, 18:00:18, 18:01:20, 18:02:16 and 'Successfully recover chaos' at 17:54:55, 17:56:11, 17:57:07, 17:58:03, 17:59:00, 18:00:13, 18:01:10, 18:02:08, 18:03:07. Pod events for ad-554b849958-fcl25: Pulled/Created/Started count=2, lastTimestamp 17:54:35-17:54:36Z; pod status restartCount=1, startedAt 2025-12-15T17:54:36Z. cAdvisor: ad container memory_working_set ~334 MB at 17:54:17 -> 420.7 MB at 17:54:29 (limit 450Mi = 471,859,200 B) -> 2.6 MB right after restart; container CPU pinned at the 50m limit (~0.049 cores) from 17:54:31 through 18:04 with CFS throttled-period ratio rising from 10-30% to 53-100%. Logs: last ad log line 17:54:32.817 and no ad logs until the data ends at 17:58:57; frontend-proxy Envoy access logs show 500s on /api/data and /api/data?contextKeys=* starting 17:54:33.975 (duration 0 ms). Alerts: NoRequestsDetected ad 18:02-18:11 (value 0), CPUThrottlingHigh ad container ad-554b849958-fcl25 99.96% at 18:10-18:11, RequestErrorRate frontend-proxy from 17:42 (0.033) rising to 0.817 at 18:11, RequestErrorRate frontend from 17:58 (3.37) to 18:10 (2.47). OTel span metrics: frontend grpc.oteldemo.AdService/GetAds and 'executing api route (pages) /api/data' status_code=STATUS_CODE_ERROR deltas ~100-136/min from ~17:56 to 18:04, while all other services show only baseline sporadic flagd EventStream errors.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 86,
+  "seconds": 623.9,
+  "input_tokens": 7135765,
+  "output_tokens": 63378,
+  "public_cost_usd": 0.1006,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-ad-jvm-chaos",
+        "normalized_gt_entity_id": "otel-demo-ad-jvm-chaos",
+        "reasoning": "The generated chaos-mesh Schedule name and namespace match the GT root-cause filter 'otel-demo-ad-jvm-chaos' in namespace 'chaos-mesh'; per the chaos resource matching rule, this is a confident match to the GT JVMChaos entity."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

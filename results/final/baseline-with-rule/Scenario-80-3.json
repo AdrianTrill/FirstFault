@@ -1,0 +1,41 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-80",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/kafka\",\n      \"reasoning\": \"The kafka Deployment runs 2 replicas but is configured as a single-node KRaft quorum: both pods use node id 1 and the same voter address KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093, and the kafka Service is a plain ClusterIP VIP instead of a headless per-pod service. Both brokers therefore act as controller node 1 and continuously fight over the controller epoch, so the 'orders' topic can never be created/assigned consistently. Checkout's Kafka producer fails on every publish, which is the upstream cause of the 100% checkout failures, the frontend-proxy 504s and the silent accounting service. The pods themselves are healthy (no restarts, low CPU/memory), so this is a configuration/split-brain failure, not resource exhaustion.\",\n      \"evidence\": \"Deployment/kafka replicas=2 (the only otel-demo Deployment with more than one replica; created 17:22:32Z by helm, never updated). Both kafka-ff7884766-skk8d and kafka-ff7884766-xclnk log '[QuorumController id=1]' from 17:33:39Z to 18:03Z, with 177 'STALE_BROKER_EPOCH' errors, 177 'AssignReplicasToDirs ... StaleBrokerEpochException' errors and 18,703 topic auto-creation requests. Checkout 'orders publish' spans: 536/536 Error (452 'circuit breaker is open', 84 'kafka server: Request was for a topic or partition that does not exist on this broker'). frontend-proxy access logs: 899/899 POST /api/checkout returned 504 'UT' (response timeout) between 17:33Z and 18:02Z. Alerts explained: RequestErrorRate and RequestLatency on checkout (activeAt 17:34:31Z), RequestErrorRate and RequestLatency on frontend-proxy (activeAt 17:34:31Z), NoRequestsDetected on accounting (activeAt 17:33:22Z, entire window). Both kafka containers restartCount=0, Ready since 17:22:34Z, ~640MB of 900Mi and ~27m of 400m CPU.\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad container is limited to 450Mi of memory but runs a JVM with no heap cap (no JAVA_OPTS), and its working set grew until it hit the limit and was OOMKilled at 17:52:12Z. During the restart the ad service returned HTTP 500 for every /api/data request, which is the direct cause of the frontend error-rate alert and of the ad no-requests alert. This failure is independent of the Kafka outage.\",\n      \"evidence\": \"Deployment/ad limits memory=450Mi (requests 225Mi), image ghcr.io/open-telemetry/demo:2.1.3-ad, no JAVA_OPTS. Container 3c243152... working set 422,993,920 B at 17:33:44Z rising to 468,869,120 B at 17:52:01Z (limit 471,859,200 B); pod ad-554b849958-4chjq containerStatuses.lastState.terminated.reason=OOMKilled, exitCode=137, finishedAt 17:52:12Z, restartCount 0->1, new container 83ce518b... started 17:52:12Z ('Started container ad' event). frontend-proxy /api/data*: 365 HTTP 500 responses from 17:52Z through 17:59Z, with 200s resuming at 18:00Z. Alerts explained: RequestErrorRate on frontend (activeAt 17:53:31Z, cleared 18:01Z) and NoRequestsDetected on ad (activeAt 17:54:22Z, cleared 18:01Z).\"\n    },\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"flagd-config is the only application configuration object edited during the incident: it was written at 17:24:22Z by manager OpenAPI-Generator (the flagd UI/API), and Deployment/flagd was rollout-restarted 2 seconds later at 17:24:24Z solely to load that edit. The edit and the restart are one intervention, and the root cause is the object whose setting was edited, never the flagd workload that was only restarted. This ConfigMap is the feature-flag source of truth consumed by every otel-demo service (adFailure/adHighCpu/adManualGc for ad, kafkaQueueProblems for checkout's Kafka producer, etc.). The values captured in the snapshots read back as all 'off' - i.e. the new setting appears to have loaded late or not at all - but the forced flagd restart did re-establish flag evaluation streams at 17:24:26Z.\",\n      \"evidence\": \"ConfigMap/flagd-config managedFields: helm at 17:22:32Z, then OpenAPI-Generator Update at 2025-12-15T17:24:22Z on f:data.f:demo.flagd.json. Deployment/flagd managedFields: kubectl-rollout Update at 17:24:24Z, generation 1->2, new ReplicaSet flagd-74b449b84f, pod-template annotation kubectl.kubernetes.io/restartedAt=2025-12-15T17:24:24Z; old pod flagd-c47676d99-skvtk terminated at 17:24:26Z. This is the only edit+restart pair in the whole dataset. Trace evidence: recommendation '/flagd.evaluation.v1.Service/EventStream' spans fail with DEADLINE_EXCEEDED (grpc status 4) starting 17:24:26Z and recurring at 17:34:26Z and 17:44:26Z. The demo.flagd.json captured in all six object snapshots (17:37:44Z-18:02:44Z) shows all 12 flags with defaultVariant 'off'.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 89,
+  "seconds": 710.3,
+  "input_tokens": 7901598,
+  "output_tokens": 95719,
+  "public_cost_usd": 0.1268,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 3,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/kafka",
+        "normalized_gt_entity_id": null,
+        "reasoning": "The generated entity is a Deployment named kafka in otel-demo, but the only matching GT entity is kafka-service-1 with kind Service. Deployment/Service kind equivalence is not allowed by the rules, and there is no explicit alias linking them."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No ground-truth entity has filter or kind matching a Deployment named ad in the otel-demo namespace."
+      },
+      {
+        "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No ground-truth entity has filter or kind matching a ConfigMap named flagd-config in the otel-demo namespace."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

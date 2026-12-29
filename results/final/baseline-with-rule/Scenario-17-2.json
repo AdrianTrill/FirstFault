@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-17",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/product-catalog\",\n      \"reasoning\": \"product-catalog is the independent upstream cause of the incident. Starting at 17:52:00 UTC the network path of its pod (product-catalog-7c7f8b68dc-7rqh9) was delayed, while the product-catalog process itself stayed fast: frontend->product-catalog gRPC client span p50 went from ~1.43 ms (17:28-17:51) to 214.5 s at 17:52, 168.8 s at 17:53, 109.7 s at 17:54, 52.7 s at 17:55 and 16.2 s at 17:56, whereas product-catalog server spans stayed at ~0.10 ms p50 (max 482 ms) the whole time. That gap proves the fault is on product-catalog's network path, not in its application code. Every caller that depends on product-catalog (frontend GetProduct, checkout GetProduct/PlaceOrder, recommendation ListProducts) then hung until Envoy's 15 s response timeout, producing the 504s, the latency and error-rate alerts and the request starvation of downstream services. The delay was injected by Chaos Mesh: Schedule chaos-mesh/Schedule/otel-demo-product-catalog-network-delay spawns a NetworkChaos object every minute (17:52:00 -jj42n, 17:53:00 -6rtdg, 17:54:00 -bx27q, 17:55:00 -x5l64, 17:56:00 -b5dxg, 17:57:00 -gjgf2, 17:58:00 -d9vpw, 17:59:00 -26dqc, 18:00:00 -hcwrz), each lasting 55 s and each reporting 'Successfully apply chaos for otel-demo/product-catalog-7c7f8b68dc-7rqh9'. No ConfigMap, Secret or Deployment spec was edited in the incident window (the only resourceVersion changes in the 17:32-17:57 object snapshots are the unrelated fraud-detection rollout), so this is not an edit/restart intervention. frontend, frontend-proxy, checkout and recommendation are excluded because they failed only as downstream consumers of product-catalog and their failure is fully explained by this entity.\",\n      \"evidence\": \"Chaos Mesh events: Schedule chaos-mesh/otel-demo-product-catalog-network-delay was active 16:28-16:44 (targeting the then-current pod), then dormant with no experiments spawned between 16:45:00Z and 17:51:59Z, and resumed exactly at the incident start: it Spawned NetworkChaos otel-demo-product-catalog-network-delay-jj42n at 17:52:00Z and then one every minute until 18:00:00Z (TimeUp/Recovered at :55 of each minute), each with 'Successfully apply chaos for otel-demo/product-catalog-7c7f8b68dc-7rqh9'. Traces: frontend grpc.oteldemo.ProductCatalogService/GetProduct client p50 1.43 ms before 17:52 vs 214.5 s (17:52), 168.8 s (17:53), 109.7 s (17:54), 52.7 s (17:55), 16.2 s (17:56), while product-catalog server spans stayed ~0.10 ms p50 / 482 ms max. Error spans (StatusCode=Error) jump from 1-4 per minute to 535 at 17:52 and 600+/min afterwards: 507 frontend ProductCatalogService/GetProduct, 391 frontend GET /api/products/{productId}, 42 checkout GetProduct, 42 checkout PlaceOrder with 'failed to prepare order: failed to get product #...', 1230 frontend-proxy ingress and 1125 load-generator GET errors. frontend-proxy Envoy logs: 1,058 x HTTP 504 with details 'response_timeout', starting exactly 17:52:00.099 through 18:00:07 (versus only 10 x 503 upstream_reset scattered over the preceding hour). Alerts: RequestLatency (>15000 ms) activeAt 17:54:01 and firing through 18:12 for the otel-demo services; RequestErrorRate for otel-demo escalated from 0.011 at 17:33:01 to 1.378 at 17:54:01 and stayed ~1.4-1.8; NoRequestsDetected activeAt 17:54:56 (recommendation) and 17:59:56 (product-catalog). Log volume across otel-demo collapsed at 17:52 (product-catalog 634 -> 137 -> ~0-12 lines/min) even though product-catalog kept logging 'Product Found' and reloading its catalog every 10 s through 17:59, confirming the pod was alive and healthy but unreachable over the network.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 87,
+  "seconds": 609.8,
+  "input_tokens": 7122702,
+  "output_tokens": 63895,
+  "public_cost_usd": 0.1026,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/product-catalog",
+        "normalized_gt_entity_id": "productcatalog-pod-1",
+        "reasoning": "The generated entity is a Deployment named product-catalog in otel-demo. By workload kind equivalence, Deployment maps to Pod when namespace and workload name correspond, matching GT Pod productcatalog-pod-1 with filter product-catalog-.* in otel-demo. This Pod is also in the explicit alias group with productcatalog-service-1."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

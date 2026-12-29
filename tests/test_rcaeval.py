@@ -130,21 +130,34 @@ def test_no_answer_counts_as_a_miss() -> None:
     assert [among_first(position) for position in (1, 2, 5, 6, None)] == [1, 0.8, 0.2, 0, 0]
 
 
-def test_report_compares_the_agents_on_the_same_cases(cases: CaseFolder) -> None:
-    def run(player: str, *ranks: str) -> RunRecord:
-        return RunRecord(
-            agent=player,
-            incident=CASE,
-            repeat=1,
-            model="fake",
-            outcome=Outcome(answer=json.dumps({"ranks": ranks}), finished=True),
-            turns=10,
-            seconds=60,
-            input_tokens=1,
-            output_tokens=1,
-            public_cost_usd=0.01,
-        )
+def run(player: str, *ranks: str, case: str = CASE) -> RunRecord:
+    return RunRecord(
+        agent=player,
+        incident=case,
+        repeat=1,
+        model="fake",
+        outcome=Outcome(answer=json.dumps({"ranks": ranks}), finished=True),
+        turns=10,
+        seconds=60,
+        input_tokens=1,
+        output_tokens=1,
+        public_cost_usd=0.01,
+    )
 
+
+def test_a_perfect_score_still_has_an_interval(cases: CaseFolder) -> None:
+    names = [f"re2-ob-{number:04}" for number in range(1, 109)]
+    labels = [json.dumps({"case_id": name, "service": "payment"}) for name in names]
+    cases.answer(CASE).write_text("\n".join(labels))
+
+    [ours] = standings([run("firstfault", "payment", case=name) for name in names], cases)
+
+    # The exact lower limit for n of n is 0.025 ** (1 / n).
+    assert ours.first_right.low == pytest.approx(0.025 ** (1 / 108))
+    assert (ours.first_right.mean, ours.first_right.high) == (1.0, 1.0)
+
+
+def test_report_compares_the_agents_on_the_same_cases(cases: CaseFolder) -> None:
     runs = [run("firstfault", "payment"), run("reference", "web", "payment")]
     theirs, ours = standings(runs, cases)
 
@@ -154,7 +167,7 @@ def test_report_compares_the_agents_on_the_same_cases(cases: CaseFolder) -> None
     assert theirs.lead_among_first
     assert (theirs.lead.mean, round(theirs.lead_among_first.mean, 6)) == (1.0, 0.2)
     text = to_markdown([theirs, ours])
-    assert "| 0.0% (0.0% to 0.0%) | +100.0 (+100.0 to +100.0) | 80.0% |" in text
+    assert "| 0.0% (0.0% to 97.5%) | +100.0 (+100.0 to +100.0) | 80.0% |" in text
 
 
 FAKE_BRIDGE = """

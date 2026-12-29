@@ -1,0 +1,36 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-27",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/Deployment/ad\",\n      \"reasoning\": \"The ad Deployment ships an extremely tight CPU budget (limit 150m, request 50m) for a JVM service that is called on every frontend /api/data request. From 21:34:24 the ad container was pinned exactly at its 150m ceiling and CFS-throttled 73.9% of all scheduling periods, so AdService/GetAds could not answer within the frontend deadline. This is an independent upstream cause, not a symptom: every frontend/frontend-proxy error after 21:35:25 is precisely the /api/data -> AdService/GetAds path (113 of 113 span errors, through 21:37:19; 160 GetAds errors in total from 21:34:29 to 21:37:16), plus 6 'connect ECONNREFUSED 100.64.87.192:8080' socket errors to the ad ClusterIP. It is the only workload with this throttling profile and no other listed entity explains it, so removing it would leave the ad-dependent error stream and the CPUThrottlingHigh/info alert unexplained. Downstream of this failure are the HighRequestErrorRate alerts for frontend and frontend-proxy (activeAt 21:44:32, still firing at 21:59), which cover the same /api/data failures; frontend/frontend-proxy are therefore not listed as separate causes. The whole otel-demo release was (re)created at 21:34:05 and all workloads restarted together, but ad's failure is driven by its own CPU-limit setting and persisted for ~3 minutes after the restart, so the restart alone does not account for it.\",\n      \"evidence\": \"Pod metrics ad-7f4b99488b-rwq57 (node i-0a398b7a39f14cb53): container_cpu_cfs_throttled_periods_total 1598 of container_cpu_cfs_periods_total 2163 = 73.9% throttled (21:34:06-21:39:50); container_cpu_usage_seconds_total:sum_irate flat at 0.1488/0.1502/0.1495/0.1494 cores at 21:34:50/21:35:20/21:35:50/21:36:20 against the Deployment's 150m limit, then collapsing to ~0.01 after 21:37:20; working set grew to 389 MB (72.5% of the 512Mi limit). Traces: 160 frontend grpc.oteldemo.AdService/GetAds error spans 21:34:29-21:37:16 and all 113 frontend/frontend-proxy error spans after 21:35:25 are GET /api/data -> GetAds; 4 ad->flagd ResolveBoolean spans at 21:37:19 took 817-900 ms and failed (CPU starvation); 6 frontend tcp.connect 'ECONNREFUSED 100.64.87.192:8080' (ad ClusterIP). Alerts: InfoInhibitor firing for namespace otel-demo, pod ad-7f4b99488b-rwq57, container ad, activeAt 21:34:52 through 21:41:23 (the info-level CPUThrottlingHigh alert on the ad container, later inhibited when warning alerts started in the namespace); HighRequestErrorRate frontend and frontend-proxy activeAt 21:44:32, value 0.58-1.82 errors/s, still firing in the 21:59:23 snapshot.\"\n    },\n    {\n      \"name\": \"otel-demo/Deployment/product-catalog\",\n      \"reasoning\": \"The product-catalog Deployment starts its container without any wait-for-database init container (accounting, checkout and fraud-detection all have wait-for-kafka; cart has wait-for-valkey-cart), so when the freshly deployed pod started at 21:34:09 - before the postgresql container had even started at 21:34:24 - it crashed on its DB connection and entered a CrashLoopBackOff, leaving the product-catalog Service with no ready endpoints. The resulting gRPC UNAVAILABLE / connection-refused errors propagated to every caller: the frontend product pages, the recommendation service and checkout PlaceOrder. This is independent of the ad failure (disjoint error window 21:34:25-21:35:23 vs 21:34:29-21:37:19) and cannot be explained by any other listed entity, so it is irreducible. Downstream of it are the HighRequestErrorRate alerts for checkout and shipping (activeAt 21:45:46, value ~0.27-1.02, firing 21:59) - checkout PlaceOrder fails while product-catalog has no endpoints; shipping shows no independent failure (pod Running/Ready with 0 restarts, zero shipping error spans and no shipping error-rate series, its alert merely mirrors checkout's value), so checkout and shipping are not listed as causes. The HighRequestLatency warning for accounting (activeAt 21:48:16, constant 15000 ms) is not explained by either listed entity: the only accounting evidence in the snapshot is a single consumer error at 21:34:41 ('Subscribed topic not available: orders: Broker: Unknown topic or partition') during the fresh KRaft bootstrap logged by kafka at 21:34:34, and the captured accounting spanmetrics show no latency above the 143 ms bucket, so no independent entity failure behind that alert is corroborated by the snapshot data and none is listed.\",\n      \"evidence\": \"Kubernetes events for pod product-catalog-757f656dc7-gwxwh: 3x Warning BackOff 'Back-off restarting failed container product-catalog' at 21:34:10.5, 21:34:28.5 and 21:34:40.9; pod status shows container terminated with exitCode 1, reason Error (started 21:34:09 and 21:34:26, restartCount 2 at the 21:34:37 snapshot, restartCount 3 at 21:39:37, successful restart only at 21:34:55). Startup dependency: postgresql container started at 21:34:24 while product-catalog started at 21:34:09, and product-reviews logged 'OperationalError: connection to server at \\\"postgresql\\\" (100.66.45.213), port 5432 failed: Operation not permitted' at 21:34:22; the product-catalog Deployment has no wait-for-postgres init container. Trace impact: 303 frontend ProductCatalogService/GetProduct error spans 21:34:28-21:35:23, 27 ListRecommendations errors, 30 recommendation->product-catalog 'grpc UNAVAILABLE ... ipv4:100.67.99.42:8080: connect: Operation not permitted' spans 21:34:25-21:35:01, 41 frontend CheckoutService/PlaceOrder errors 21:34:29-21:35:18 and frontend tcp.connect 'EPERM 100.67.99.42:8080' (product-catalog ClusterIP). Alerts: HighRequestErrorRate frontend/frontend-proxy activeAt 21:44:32 and HighRequestErrorRate checkout/shipping activeAt 21:45:46, all still firing in the 21:59:23 snapshot.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 86,
+  "seconds": 713.2,
+  "input_tokens": 6713578,
+  "output_tokens": 94787,
+  "public_cost_usd": 0.1236,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 2,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/Deployment/ad",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No ground-truth group, alias, or fault entity corresponds to an ad Deployment, ad Service, or ad Pod in the otel-demo namespace."
+      },
+      {
+        "submitted_entity_name": "otel-demo/Deployment/product-catalog",
+        "normalized_gt_entity_id": null,
+        "reasoning": "No ground-truth group, alias, or fault entity corresponds to product-catalog in the otel-demo namespace."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

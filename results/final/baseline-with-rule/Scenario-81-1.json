@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-81",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition\",\n      \"reasoning\": \"The Chaos Mesh Schedule otel-demo-shipping-quote-network-partition was re-activated at 17:58:00 and, from that second until 18:08, spawned a new NetworkChaos experiment every minute that partitioned the shipping pod from both quote pods for 55 s of every 60 s (Applied at HH:MM:00, Recovered/TimeUp at HH:MM:55). With traffic dropped, shipping's gRPC /get-quote calls hang for 5-10 s and fail while quote never receives the requests at all. Checkout's PlaceOrder blocks on that same shipping quote call and fails 1:1 with shipping (630 error spans each, identical per-minute deltas, zero error spans in quote), the frontend /api/checkout route then returns 500 after ~5 s, and frontend-proxy records the 5xx. Everything downstream - shipping, checkout, frontend, frontend-proxy and their RequestErrorRate/RequestLatency alerts - is therefore explained by this one object and is deliberately excluded. The per-minute NetworkChaos children (-nh2wt, -wg96t, -w588w, -r952x, -x4hvd, -m59h5, -sq968, -2c44x, -8h4xd, -xb6sh, -kx8th) are ephemeral objects this Schedule creates, so they fail the irreducibility test and are not separate causes. The monitoring-plane alerts (KubeControllerManagerDown, KubeSchedulerDown, PrometheusNotConnectedToAlertmanagers, KubeClientCertificateExpiration, Watchdog, InfoInhibitor) all pre-date the incident from 17:35 onwards and are unrelated noise, and the flagd Deployment rollout restart at 17:25:48 with its flagd-config ConfigMap (all flags off) happened 32 minutes earlier with no impact at the time, so neither is causal.\",\n      \"evidence\": \"Chaos: Schedule otel-demo-shipping-quote-network-partition (ns chaos-mesh) Spawned ...-nh2wt at 17:58:00 and one child every minute through 18:08:00 (wg96t, w588w, r952x, x4hvd, m59h5, sq968, 2c44x, 8h4xd, xb6sh, kx8th); each child logged 'Successfully apply chaos' for otel-demo/shipping-75d58f5d84-6xkt9, otel-demo/quote-6b5877698d-x9hwt and otel-demo/quote-6b5877698d-sdl5b at HH:MM:00 and 'Successfully recover chaos'/TimeUp at HH:MM:55, with matching PodNetworkChaos Updated events on the same three pods; Schedule resourceVersion jumped 1966214 (16:49) -> 1985960 (17:58). Impact: quote 'Calculated quote' logs stop at 17:57:59.869 and resume 17:58:55.201, then only ~5 s bursts at HH:MM:55-59 (2-10 logs/min vs 25-45/min before); shipping 'Requesting quote' stays 30-37/min while 'Sending Quote' and 'Tracking ID Created' collapse from ~35/min to 2-10/min; shipping error-span total 630 with per-minute deltas +106,+70,+50,+58,+48,+54,+56,+62,+54,+72 exactly matching checkout's 630, and quote has zero error spans; shipping /get-quote latency gains a 5-10 s bucket from 17:59. Edge: last /api/checkout 200 at 17:57:59.861 (113 ms), then 300 frontend-proxy 500s on POST /api/checkout from 17:58:04.881 to 18:08:25.162 with durations 5007-6092 ms (median 5086 ms), all via_upstream. Alerts (otel-demo, warning): RequestErrorRate frontend and frontend-proxy active 17:59:58, checkout and shipping 18:00:58; RequestLatency checkout 17:59:58 (~9.0-9.3 s), shipping 18:00:58 (~9.6-9.7 s) and frontend-proxy 18:13:58. Traces end at 17:44 and do not cover the window; no pod restarts, OOMKills, CPU/memory anomalies or spec edits to otel-demo objects occurred during the incident.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 81,
+  "seconds": 519.9,
+  "input_tokens": 5510971,
+  "output_tokens": 51556,
+  "public_cost_usd": 0.0859,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-shipping-quote-network-partition",
+        "normalized_gt_entity_id": "otel-demo-shipping-quote-network-partition",
+        "reasoning": "The generated Chaos Mesh Schedule name matches the GT NetworkChaos root-cause entity name and namespace (chaos-mesh), and the rules allow a chaos resource of any kind to match when name and namespace correspond."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

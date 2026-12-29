@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-11",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"Root cause: an edit to the otel-demo ConfigMap flagd-config flipped the demo fault flag kafkaQueueProblems from 'off' to 'on' (variant value 100, described as 'Overloads Kafka queue while simultaneously introducing a consumer side delay leading to a lag spike'). The write landed at ~17:48:4x (resourceVersion 1591057 -> 1599127, bracketed by object-RV/time anchors RoleBinding otel-demo/agent-access RV 1598839 @17:47:35 and Pod kafka-5c9d7cc485-hrd97 RV 1599148 @17:48:47) and was made together with a restart of the kafka Deployment (pod-template annotation kubectl.kubernetes.io/restartedAt=2025-12-15T17:48:47Z). An edit and a restart within the same minute are one intervention, so the root cause is the object whose setting was edited, not the kafka workload that was only restarted - even though the restart is what did most of the damage. The new value never actually reached the running flagd pod (flagd copies /config-ro/demo.flagd.json into an emptyDir in an initContainer at pod start and was last restarted at 17:17:28, so kafkaQueueProblems=on was never loaded); the outage was produced by the restart performed as part of the same intervention. That restart took the single Kafka broker down at 17:48:49 and brought it back at 17:50:24 with an empty KRaft metadata log ('The metadata log appears to be empty ... de-novo KRaft cluster'; /tmp/kafka-logs is not persisted), re-creating the orders topic and consumer offsets from scratch. checkout's Sarama producer then failed with 'connection refused' and 'circuit breaker is open' (17:48:52-17:50:01) and stayed at 10-30 s publish latency (p50 15.9-16.8 s vs ~0.2 ms before 17:48), pushing CheckoutService/PlaceOrder past the frontend-proxy 15 s route timeout and generating 504 (UT) responses on POST /api/checkout (up to 78.8% error rate). This explains the firing alerts RequestLatency on checkout (15000 ms, activeAt 17:51:18) and RequestErrorRate on frontend-proxy (0.4, activeAt 17:51:18); frontend-proxy is a downstream symptom and is intentionally not listed. The third firing alert, RequestErrorRate on ad (1.1%, activeAt 17:52:18), is unrelated to this edit: it is a pre-existing periodic condition in which ad's flagd.evaluation.v1.Service/EventStream client hits its 600 s gRPC deadline roughly every 10 minutes (errors at 17:21:37, 17:31:39, 17:41:40; the 17:51:40 expiry raised the EventStream error counter 2 -> 3 at the 17:52:10 scrape, i.e. 1 error out of ~90 ad spans), while ad's user-facing GetAds traffic had no errors.\",\n      \"evidence\": \"Alerts (snapshot 17:53:45Z): RequestLatency service=checkout above 1500ms, current 15000ms, activeAt 17:51:18Z; RequestErrorRate service=frontend-proxy current 0.4, activeAt 17:51:18Z; RequestErrorRate service=ad current 0.0111, activeAt 17:52:18Z. || ConfigMap otel-demo/flagd-config: snapshots 17:29:22-17:44:26 show resourceVersion 1591057 with kafkaQueueProblems.defaultVariant='off'; snapshot 17:49:22 shows resourceVersion 1599127 with defaultVariant='on' (only that flag changed of 12). Object-RV/time anchors: RoleBinding otel-demo/agent-access RV 1598839 created 17:47:35, Pod otel-demo/kafka-5c9d7cc485-hrd97 RV 1599148 created 17:48:47 => the ConfigMap write (RV 1599127) fell in the same minute as the Kafka restart. Deployment otel-demo/kafka pod template annotation kubectl.kubernetes.io/restartedAt=2025-12-15T17:48:47Z (generation 1->2, RV 1599159); events 'Scaled up replica set kafka-5c9d7cc485 from 0 to 1' 17:48:47 and 'Scaled down replica set kafka-ff7884766 from 1 to 0' 17:48:49. || Kafka logs: '[BrokerServer id=1] Transition from STARTED to SHUTTING_DOWN' 17:48:49.399; new broker 'The metadata log appears to be empty. Appending 1 bootstrap record(s)...' 17:50:17.829, 'Unable to read the broker epoch in /tmp/kafka-logs' 17:50:21.9, 'Kafka Server started' 17:50:24; single broker with ephemeral log dir (no PVC in the Kafka pod template). || checkout ERROR logs: 'kafka: client has run out of available brokers to talk to: dial tcp 100.65.62.181:9092: connect: connection refused' from 17:48:52.144 plus 39 'circuit breaker is open' failures through 17:50:29. Traces: checkout 'orders publish' 39 error spans 17:48:52-17:50:01, p50 15.9 s / p95 28.3 s / max 32.3 s in 17:50-18:00 vs p50 ~0.2 ms before 17:48; frontend-proxy ingress 504 'UT' on POST /api/checkout 166 spans between 17:49 and 17:58 (0% error before 17:49, 38.7% at 17:50, 78.8% at 17:51); load-generator POST spans failing at exactly ~15.00 s (proxy route timeout). || ad alert: ad span-metric flagd.evaluation.v1.Service/EventStream STATUS_CODE_ERROR counter went 2 -> 3 at the 17:52:10 scrape, DEADLINE_EXCEEDED (gRPC status 4) spans of ~600 s starting 17:21:37, 17:31:39, 17:41:40 - recurring since before the ConfigMap edit - and no error spans on oteldemo.AdService/GetAds.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 89,
+  "seconds": 816.6,
+  "input_tokens": 7101106,
+  "output_tokens": 74481,
+  "public_cost_usd": 0.1102,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+        "normalized_gt_entity_id": "flagd-config",
+        "reasoning": "The generated entity name explicitly matches the GT group with id 'flagd-config', kind 'ConfigMap', name 'flagd-config', and namespace 'otel-demo'."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

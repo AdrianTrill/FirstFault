@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-91",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"otel-demo/ConfigMap/flagd-config\",\n      \"reasoning\": \"The flagd-config ConfigMap is the source of the demo.flagd.json feature-flag definitions that every otel-demo service resolves behaviour from (ad, recommendation, fraud-detection, payment, checkout, frontend). Its data.demo.flagd.json key was rewritten at 2025-12-15T17:26:08Z by a non-Helm client (field manager OpenAPI-Generator), and 2 seconds later, at 17:26:10Z, the flagd Deployment was rollout-restarted (field manager kubectl-rollout, pod-template annotation kubectl.kubernetes.io/restartedAt=2025-12-15T17:26:10Z), moving it to generation 2 / revision 2 and replacing pod flagd-c47676d99-6x7rq with flagd-b97854656-hkj4j. The edit and the immediate restart of the workload that consumes the setting are one intervention, and the edited object (this ConfigMap) is the root cause, never the flagd Deployment that was only restarted. The restart did most of the observable damage: swapping the flagd pod dropped the flag-evaluation gRPC streams and produced the flag-resolution error burst that is already fully accumulated at the start of the trace/metric window (ad: 174 of its eventual 182 error spans present at the first scrape, 17:38:04Z). The new setting itself had no visible lasting effect - all 12 flags are still state=ENABLED with defaultVariant=off and only variant values changed (e.g. paymentFailure 90% = 0.95 vs upstream 0.9), so no flag was ever switched on; that the change appears inert does NOT move responsibility to the restarted flagd workload. The application-level alerts in the window are all on flag-dependent services (RequestErrorRate on ad, recommendation, fraud-detection, frontend-proxy) and recur on the ~600s flagd EventStream deadline/reconnect cycle. The remaining firing alerts are not caused by this object: KubeControllerManagerDown, KubeSchedulerDown and PrometheusNotConnectedToAlertmanagers are monitoring-plane artifacts (Prometheus pod recreated 17:35:39Z), CPUThrottlingHigh on frontend is a pre-existing limit condition (activeAt 17:36:35Z), and KafkaConnectionClosureRate concerns the Kafka/otel-collector path.\",\n      \"evidence\": \"ConfigMap otel-demo/flagd-config (created 17:24:03Z by helm) carries managedFields entry {manager: OpenAPI-Generator, operation: Update, time: 2025-12-15T17:26:08Z, fieldsV1: f:data -> f:demo.flagd.json}; its resourceVersion 1976312 is unchanged through 18:11Z (single edit). Deployment otel-demo/flagd has deployment.kubernetes.io/revision=2, generation 2 and managedFields {manager: kubectl-rollout, operation: Update, time: 2025-12-15T17:26:10Z} on spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt; all other otel-demo Deployments remain revision 1. K8s events: 17:26:10Z 'Scaled up replica set flagd-b97854656 from 0 to 1' and 'Created pod: flagd-b97854656-hkj4j'; 17:26:13Z 'Started container flagd' on the new pod together with 'Scaled down replica set flagd-c47676d99 from 1 to 0' and 'Stopping container flagd' on the old pod flagd-c47676d99-6x7rq. Flag-evaluation damage: otel-collector spanmetrics (metrics/service_ad_raw.tsv) show 174 error spans on flagd.evaluation.v1 calls already at the first scrape 17:38:04Z and only 182 by 18:17:34Z, i.e. the burst sits in the minutes around the 17:26 restart; payment 3 error spans, fraud-detection flagd EventStream errors 0->4, recommendation 2->6, frontend-proxy ingress errors 568->642. Trace error spans carry flagd.evaluation.v1.Service/EventStream gRPC status 4 DEADLINE_EXCEEDED ('stream closed due to server-side timeout') from ad, fraud-detection and recommendation. Firing alerts: RequestErrorRate on frontend-proxy (activeAt 17:46:01Z, recurring to 18:22Z), recommendation (17:48:01/17:58:01/18:08:01/18:18:01Z), fraud-detection (17:50:01/18:00:01/18:10:01/18:18:01Z) and ad (17:52:01/18:02:01/18:12:01Z). No other otel-demo object was edited during the window (the only other writes are the 18:03:04Z kubelet status updates for the fraud-detection pod).\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 90,
+  "seconds": 723.0,
+  "input_tokens": 7888919,
+  "output_tokens": 68688,
+  "public_cost_usd": 0.1092,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 1,
+    "missed_root_causes": 1,
+    "matches": [
+      {
+        "submitted_entity_name": "otel-demo/ConfigMap/flagd-config",
+        "normalized_gt_entity_id": null,
+        "reasoning": "The generated entity is a ConfigMap named flagd-config in namespace otel-demo. The Ground Truth contains only NetworkChaos, Pod, and Service entities related to fraud-detection and Kafka, with no ConfigMap, flagd, or alias metadata that explicitly identifies this generated entity. Therefore no confident match can be established."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

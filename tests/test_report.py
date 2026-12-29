@@ -4,6 +4,7 @@ from firstfault.report.site import site_results
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
 from firstfault.report.summary import (
     incident_scores,
+    shares,
     standings,
     standings_table,
     summarise,
@@ -82,6 +83,17 @@ def test_incidents_with_the_rule_about_edits_are_shown_apart() -> None:
     assert (theirs.score.elsewhere, theirs.lead.elsewhere.mean) == (0.5, 0.5)
     assert ours.lead.everywhere.mean == 0.0
     assert "| firstfault | 100.0% |  | 100.0% |  | 100.0% |  |" in standings_table([theirs, ours])
+
+
+def test_the_shares_add_up_to_the_lead() -> None:
+    played = {"baseline": 0.1, "baseline-with-rule": 0.6, "with-rule": 0.9, "firstfault": 0.8}
+    runs = [run(name, 1, score, agent) for agent, score in played.items() for name in "AB"]
+
+    points = [round(share.points.mean, 6) for share in shares(runs)]
+
+    assert points == [0.5, 0.3, -0.1]
+    assert "| The four separate steps | -10.0 (-10.0 to -10.0) |" in to_markdown(runs, set())
+    assert shares(runs[1:]) == []
 
 
 def test_firstfault_is_only_compared_on_the_same_incidents() -> None:

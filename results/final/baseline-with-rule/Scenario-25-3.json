@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-25",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress\",\n      \"reasoning\": \"The Chaos Mesh Schedule 'otel-demo-recommendation-cpu-stress' (namespace chaos-mesh) is the independent upstream cause. Starting at 17:55:00 it fired once per minute, each time spawning a StressChaos experiment (jn58v, gwd9j, tq59h, lwlmp, h7zr7, 6p484, vmtj8, flf8h, q55wg) that injected CPU stress into the otel-demo/recommendation pod recommendation-5f45f75855-htttv, container 'recommendation'. Because the stress ran ~55s back-to-back every minute, the container was pinned against its 100m CPU limit and CFS-throttled ~97% of periods (vs ~5% baseline), so the recommendation service became unresponsive: span latency jumped from ~2ms to ~700ms and then to >15s hangs, recommendation spans stopped being exported after 17:56, and log output stalled for up to ~46s. The frontend/frontend-proxy therefore timed out at 15s on GET /api/recommendations (Envoy 504 UT from 17:56:37), which is what produced the observed RequestLatency alerts on frontend and frontend-proxy (17:58:04), the NoRequestsDetected alert for the recommendation Service (17:58:20) and the sustained RequestErrorRate on frontend-proxy. The pod's own CPUThrottlingHigh alert (17:56:03, 96-97% throttling) is the direct fingerprint of this injected stress. The recommendation Deployment's small 100m CPU limit amplifies the impact, but that spec was not changed during the incident window and did not by itself introduce the failure; removing the Schedule removes the incident, so no other entity qualifies as an independent root cause.\",\n      \"evidence\": \"Chaos K8s events (chaos-mesh.org/v1alpha1, ns chaos-mesh): Schedule otel-demo-recommendation-cpu-stress (UID 021807f0-080b-4507-8269-0f6c704f56ba) emitted 'Spawned - Create new object: otel-demo-recommendation-cpu-stress-<id>' at 17:55:00, 17:56:00, 17:57:00, 17:58:00, 17:59:00, 18:00:00, 18:01:00, 18:02:00 and 18:03:00, each followed by StressChaos 'Started'/'Applied - Successfully apply chaos for otel-demo/recommendation-5f45f75855-htttv/recommendation' and 'TimeUp - Time up according to the duration' ~55s later. Metrics: recommendation container_cpu_cfs_throttled_periods/container_cpu_cfs_periods ratio ~4.8% (17:45-17:55) -> ~97% (17:55-18:01) -> ~95.7% (18:01-18:05), with container CPU pinned at the 100m limit; pod recommendation-5f45f75855-htttv unchanged (created 17:16:41, no Deployment edit/restart in window). Traces: recommendation span median latency ~2ms before 17:55 -> ~697ms at 17:55, no recommendation spans after 17:56. Logs: recommendation log gaps up to 45.8s starting 17:57:06. Envoy frontend-proxy access logs: 504 UT (upstream request timeout, 15000ms) on GET /api/recommendations from 17:56:37 through 18:03, peaking ~24/min at 17:59. Alerts: CPUThrottlingHigh pod recommendation-5f45f75855-htttv activeAt 17:56:03 (96-97% throttling), NoRequestsDetected service recommendation activeAt 17:58:20, RequestLatency frontend and frontend-proxy activeAt 17:58:04 (values up to ~7.7s), RequestErrorRate frontend-proxy activeAt 17:45:04 and continuing through 18:16.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 84,
+  "seconds": 475.4,
+  "input_tokens": 7671212,
+  "output_tokens": 51218,
+  "public_cost_usd": 0.0924,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-recommendation-cpu-stress",
+        "normalized_gt_entity_id": "otel-demo-recommendation-cpu-stress",
+        "reasoning": "The generated entity name exactly matches the GT group id 'otel-demo-recommendation-cpu-stress' with kind 'Schedule' and namespace 'chaos-mesh', so it is a confident match."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

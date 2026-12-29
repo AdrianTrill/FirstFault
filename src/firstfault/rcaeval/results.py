@@ -2,8 +2,10 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from statistics import mean
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
+from scipy.stats import binomtest
 
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
@@ -86,7 +88,7 @@ def standings(runs: Sequence[RunRecord], cases: CaseFolder) -> list[Standing]:
                 agent=agent,
                 label=label,
                 cases=len(first),
-                first_right=confidence_interval(first),
+                first_right=_rate(first),
                 among_first=mean(five.values()),
                 by_set=_by_set(first),
                 turns=mean(run.turns for run in own),
@@ -97,6 +99,15 @@ def standings(runs: Sequence[RunRecord], cases: CaseFolder) -> list[Standing]:
             )
         )
     return found
+
+
+def _rate(scores: Mapping[str, float]) -> Interval:
+    """Give yes-or-no results an exact interval. A bootstrap sees no doubt in a perfect score."""
+    if not set(scores.values()) <= {0, 1}:
+        return confidence_interval(scores)
+    right, cases = int(sum(scores.values())), len(scores)
+    exact: Any = binomtest(right, cases).proportion_ci()
+    return Interval(mean=right / cases, low=float(exact.low), high=float(exact.high))
 
 
 def _scores(

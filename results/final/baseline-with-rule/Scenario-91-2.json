@@ -1,0 +1,31 @@
+{
+  "agent": "baseline-with-rule",
+  "incident": "Scenario-91",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"contributing_factors\": [\n    {\n      \"name\": \"chaos-mesh/Schedule/otel-demo-fraud-detection-kafka-network-partition\",\n      \"reasoning\": \"Root cause: this Chaos Mesh Schedule is the object that injected the fault. It spawned experiments from 16:37 to 16:51, stopped, and then resumed spawning a NetworkChaos experiment every 60 s at 18:01:00 (and kept doing so through 18:13), each run partitioning the otel-demo fraud-detection pods from the kafka broker. The incident starts exactly then: consumer heartbeats expire, the fraud-detection consumer group is emptied and rebalanced roughly once a minute (Kafka coordinator logs from 18:01:44, generations 3->22), fraud-detection stops consuming for ~4 minutes and then returns in 5-10x catch-up bursts, and that retry/catch-up load drives pod fraud-detection-9fb7d885b-xdwst to its 400Mi limit (OOMKilled, exit 137, restarted 18:03:03) with 100% CPU throttling. This is what raised KafkaConnectionClosureRate from 18:03:35 onward. The fraud-detection Deployment/Pod and the kafka broker are victims of the partition (downstream effects), not independent causes, so they are excluded; every other alert in the window either pre-dates the incident or is a monitoring artefact, as detailed in the evidence.\",\n      \"evidence\": \"Chaos events (namespace chaos-mesh): Schedule otel-demo-fraud-detection-kafka-network-partition 'Spawned' at 18:01:00, 18:02:00, ... 18:13:00, with no spawns between 16:51:49 and 18:01:00; each spawned NetworkChaos logs 'Started' and 'Successfully apply chaos for otel-demo/fraud-detection-9fb7d885b-xdwst', '.../fraud-detection-9fb7d885b-kqd2b' and '.../kafka-ff7884766-29vm9' (e.g. ...-h9m5q at 18:01:00, ...-qx6j4 at 18:13:00), plus matching PodNetworkChaos updates in otel-demo every ~55 s. Kafka broker kafka-ff7884766-29vm9: 'Member consumer-fraud-detection-1-<uuid> in group fraud-detection has failed, removing it from the group' and 'Group fraud-detection with generation 3 is now empty' at 18:01:44, then generations 4->22 through 18:13:42. fraud-detection 'Consumed record' logs 31-47/min until 18:00, 0/min 18:01-18:04, then 209/248/291/331/389/515/474 per min. Pod fraud-detection-9fb7d885b-xdwst memory 366.7->385.8->399.9 MiB (limit 400Mi) at 18:01-18:03 vs ~327-360 MiB steady before, container terminated reason=OOMKilled exitCode=137 finishedAt 18:03:03Z (restarts=1), CPU throttling 66%->100% at 18:02-18:06. Alert KafkaConnectionClosureRate (job=otel-collector) firing continuously from activeAt 18:03:35 through 18:22 with values 0.040-0.113. Other alerts: RequestErrorRate for frontend-proxy/ad/recommendation/fraud-detection fires intermittently from 17:46, i.e. before the partition resumed, at 1-4% (baseline frontend-proxy connection-termination 503s and flagd EventStream DEADLINE_EXCEEDED after the normal 10-minute stream lifetime); KubeControllerManagerDown/KubeSchedulerDown, KubeClientCertificateExpiration (~12 h validity remaining) and PrometheusNotConnectedToAlertmanagers are pre-existing monitoring issues; CPUThrottlingHigh on frontend is an info-level constant baseline.\"\n    }\n  ]\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 91,
+  "seconds": 534.8,
+  "input_tokens": 7180759,
+  "output_tokens": 63829,
+  "public_cost_usd": 0.1044,
+  "score": {
+    "value": 1.0,
+    "true_positives": 1,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": [
+      {
+        "submitted_entity_name": "chaos-mesh/Schedule/otel-demo-fraud-detection-kafka-network-partition",
+        "normalized_gt_entity_id": "otel-demo-fraud-detection-kafka-network-partition",
+        "reasoning": "The generated chaos-mesh Schedule name matches the Ground Truth root-cause NetworkChaos filter/name in the chaos-mesh namespace. Per the chaos resource normalization rule, this is a confident match for the spawned chaos resource of any kind."
+      }
+    ]
+  },
+  "draft_scores": {}
+}

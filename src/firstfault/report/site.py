@@ -9,8 +9,10 @@ from firstfault.report.summary import (
     BASELINE,
     FIRSTFAULT,
     VERSION_2,
+    Share,
     Standing,
     incident_scores,
+    shares,
     standings,
 )
 from firstfault.runs import RunRecord
@@ -27,6 +29,7 @@ class SiteResults(BaseModel):
     confirmed_names: int
     incidents_with_rule: int
     standings: list[Standing]
+    shares: list[Share]
     # The same, with every name counted as wrong that the double-check doesn't confirm.
     strict_standings: list[Standing]
     incidents: list[IncidentResult]
@@ -47,6 +50,7 @@ def site_results(
         confirmed_names=agreement[0],
         incidents_with_rule=len(ours.keys() & with_rule),
         standings=standings(final, with_rule),
+        shares=shares(final),
         strict_standings=standings(only_confirmed, with_rule),
         incidents=[
             IncidentResult(incident=name, baseline=theirs[name], firstfault=ours[name])
