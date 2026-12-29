@@ -40,10 +40,10 @@ class CaseFolder:
         return self.root / "tasks" / f"{name.rsplit('-', 1)[0]}.answers.jsonl"
 
     def faulty_service(self, name: str) -> str:
-        lines = self.answer(name).read_text().splitlines()
+        lines = self.answer(name).read_text("utf-8").splitlines()
         labels = {label["case_id"]: label for label in map(json.loads, lines)}
         return str(labels[name]["service"])
 
 
 def read_info(case: Path) -> CaseInfo:
-    return CaseInfo.model_validate_json((case / "task.json").read_text())
+    return CaseInfo.model_validate_json((case / "task.json").read_text("utf-8"))

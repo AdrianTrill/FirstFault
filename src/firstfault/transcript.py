@@ -21,7 +21,7 @@ class Transcript(AgentLoggerBase):
         self._clock = clock
         self._start = clock()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("")
+        path.write_text("", "utf-8")
 
     @property
     def seconds(self) -> float:
@@ -31,7 +31,7 @@ class Transcript(AgentLoggerBase):
         if isinstance(content, BaseModel):
             content = content.model_dump(mode="json", exclude_none=True)
         line = {"seconds": self.seconds, "kind": kind, "content": content}
-        with self.path.open("a") as file:
+        with self.path.open("a", encoding="utf-8") as file:
             file.write(json.dumps(line) + "\n")
 
     def assistant_message(

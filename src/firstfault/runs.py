@@ -48,11 +48,11 @@ class RunStore:
     def save(self, record: RunRecord) -> None:
         path = self.root / record.agent / f"{record.incident}-{record.repeat}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(record.model_dump_json(indent=2) + "\n")
+        path.write_text(record.model_dump_json(indent=2) + "\n", "utf-8")
 
     def load(self) -> list[RunRecord]:
         paths = sorted(self.root.glob("*/*.json"))
-        return [RunRecord.model_validate_json(path.read_text()) for path in paths]
+        return [RunRecord.model_validate_json(path.read_text("utf-8")) for path in paths]
 
     def missing(self, agent: str, incidents: Sequence[str]) -> list[tuple[str, int]]:
         """List the runs still to do: every incident once, then again for the next repeat."""
@@ -70,7 +70,7 @@ class RunStore:
             "error": type(error).__name__,
         }
         self.root.mkdir(parents=True, exist_ok=True)
-        with (self.root / "setup-failures.jsonl").open("a") as file:
+        with (self.root / "setup-failures.jsonl").open("a", encoding="utf-8") as file:
             file.write(json.dumps(entry) + "\n")
 
 

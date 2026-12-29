@@ -1,6 +1,8 @@
 """The firstfault command line."""
 
 import asyncio
+import sys
+from io import TextIOWrapper
 from typing import Annotated
 
 import typer
@@ -46,6 +48,10 @@ app.command()(live.record)
 @app.callback()
 def main() -> None:
     """Find the root cause of Kubernetes incidents, and measure it on ITBench-AA."""
+    # Logs can contain anything, but a terminal on Windows may not be able to show it.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, TextIOWrapper):
+            stream.reconfigure(errors="replace")
 
 
 @app.command()
@@ -133,7 +139,7 @@ def report(
         text += f"\n{flaws_section(played, find_flaws(incidents, DataFolder()))}\n"
     if played_again := [run for run in runs if run.incident not in incidents]:
         text += f"\n{PLAYED_AGAIN}\n\n{_tables([*RESULTS['final'].load(), *played_again])}"
-    (results.root / "summary.md").write_text(text)
+    (results.root / "summary.md").write_text(text, "utf-8")
     typer.echo(text)
     if site:
         write_site_data(site)

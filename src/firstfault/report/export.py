@@ -44,6 +44,6 @@ def write_site_data(run: str) -> None:
         for standing in rcaeval.standings(rcaeval.RESULTS["final"].load(), CaseFolder())
     ]
     SITE_DATA.mkdir(parents=True, exist_ok=True)
-    (SITE_DATA / "replay.json").write_text(replay.model_dump_json(indent=1) + "\n")
-    (SITE_DATA / "results.json").write_text(numbers.model_dump_json(indent=1) + "\n")
-    (SITE_DATA / "rcaeval.json").write_text(json.dumps(second, indent=1) + "\n")
+    (SITE_DATA / "replay.json").write_text(replay.model_dump_json(indent=1) + "\n", "utf-8")
+    (SITE_DATA / "results.json").write_text(numbers.model_dump_json(indent=1) + "\n", "utf-8")
+    (SITE_DATA / "rcaeval.json").write_text(json.dumps(second, indent=1) + "\n", "utf-8")

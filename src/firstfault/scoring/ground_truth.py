@@ -45,6 +45,6 @@ class GroundTruth(BaseModel, frozen=True):
 
 def load_ground_truth(path: Path) -> GroundTruth:
     """Entities sit at the top level in some files and under spec in others."""
-    document = yaml.safe_load(path.read_text())
+    document = yaml.safe_load(path.read_text("utf-8"))
     spec = document.get("spec", document)
     return GroundTruth(document=document, groups=spec["groups"], aliases=spec.get("aliases") or ())

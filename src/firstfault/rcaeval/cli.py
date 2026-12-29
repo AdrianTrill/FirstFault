@@ -74,5 +74,5 @@ def report(final: Final = False) -> None:
     """Show how often each agent names the faulty service first, and save it next to the runs."""
     results = RESULTS["final" if final else "development"]
     text = to_markdown(standings(results.load(), CaseFolder()))
-    (results.root / "summary.md").write_text(text)
+    (results.root / "summary.md").write_text(text, "utf-8")
     typer.echo(text)

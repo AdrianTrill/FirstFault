@@ -38,8 +38,8 @@ def make_split() -> Split:
 
 
 def load_split() -> Split:
-    return Split.model_validate_json(SPLIT_FILE.read_text())
+    return Split.model_validate_json(SPLIT_FILE.read_text("utf-8"))
 
 
 if __name__ == "__main__":
-    SPLIT_FILE.write_text(make_split().model_dump_json(indent=2) + "\n")
+    SPLIT_FILE.write_text(make_split().model_dump_json(indent=2) + "\n", "utf-8")

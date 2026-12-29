@@ -62,7 +62,9 @@ def is_frozen(repository: Path) -> bool:
     """True while src/ matches one of the freeze tags."""
 
     def git(*arguments: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["git", *arguments], cwd=repository, capture_output=True, text=True)
+        return subprocess.run(
+            ["git", *arguments], cwd=repository, capture_output=True, encoding="utf-8"
+        )
 
     tags = git("for-each-ref", "--format=%(refname)", FREEZE_TAGS).stdout.split()
     return any(git("diff", "--quiet", tag, "--", "src").returncode == 0 for tag in tags)

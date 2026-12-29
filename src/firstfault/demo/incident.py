@@ -23,7 +23,7 @@ def write_incident(folder: Path) -> dict[str, int]:
     for minute in range(int((END - START) / timedelta(minutes=1)) + 1):
         time = START + timedelta(minutes=minute)
         name = f"alerts_at_{time:%Y-%m-%dT%H-%M-%S}.json"
-        (folder / "alerts" / name).write_text(json.dumps(alerts_at(time)))
+        (folder / "alerts" / name).write_text(json.dumps(alerts_at(time)), "utf-8")
     calls = Traffic().run()
     bodies = [{"Timestamp": str(time), "Body": body} for time, body in objects()]
     happened = [{"Timestamp": str(END), "Body": event} for event in events()]

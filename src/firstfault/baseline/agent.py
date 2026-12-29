@@ -15,7 +15,7 @@ from firstfault.runs import Outcome
 from firstfault.sandbox.container import OfflineSandbox
 from firstfault.transcript import Transcript
 
-PROMPT = Path(__file__).with_name("prompt.txt").read_text()
+PROMPT = Path(__file__).with_name("prompt.txt").read_text("utf-8")
 ANSWER_FILE = "/home/user/agent_output.json"
 
 

@@ -10,7 +10,7 @@ from firstfault.rcaeval.cases import read_info
 from firstfault.runs import Outcome
 from firstfault.transcript import Transcript
 
-PROMPT = (Path(__file__).parent / "prompts" / "standard.txt").read_text()
+PROMPT = (Path(__file__).parent / "prompts" / "standard.txt").read_text("utf-8")
 FILES = ("metrics.csv", "metrics_raw.csv", "logs.csv", "traces.csv")
 
 

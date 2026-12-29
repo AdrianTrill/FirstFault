@@ -19,7 +19,9 @@ from firstfault.runs import Outcome
 from firstfault.sandbox.database import open_locked
 from firstfault.transcript import Transcript
 
-PROMPTS = {path.stem: path.read_text() for path in Path(__file__).parent.glob("prompts/*.txt")}
+PROMPTS = {
+    path.stem: path.read_text("utf-8") for path in Path(__file__).parent.glob("prompts/*.txt")
+}
 # Some services record no calls of their own. Their callers name them, as in app.CartService/Get.
 SILENT_CALLS = r"""
     SELECT service, lower(regexp_extract(name, '(\w+)/\w+$', 1)) AS callee, count(*),

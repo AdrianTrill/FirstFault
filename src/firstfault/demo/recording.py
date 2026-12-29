@@ -55,7 +55,7 @@ class Recording:
 
 
 def read_turns(transcript: Path) -> list[Turn]:
-    lines = [json.loads(line) for line in transcript.read_text().splitlines()]
+    lines = [json.loads(line) for line in transcript.read_text("utf-8").splitlines()]
     return [
         Turn(
             seconds=line["seconds"],

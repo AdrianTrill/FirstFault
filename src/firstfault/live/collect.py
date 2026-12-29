@@ -87,7 +87,7 @@ def record_objects(objects: Iterable[Json], recording: Path) -> int:
     now = _format(datetime.now(UTC))
     new = [body for body in objects if _write_number(body) not in known]
     recording.parent.mkdir(parents=True, exist_ok=True)
-    with recording.open("a") as file:
+    with recording.open("a", encoding="utf-8") as file:
         for body in new:
             file.write(json.dumps([now, hide_confidential(body)]) + "\n")
     return len(new)
@@ -102,7 +102,9 @@ def _write_number(body: Json) -> tuple[str, str]:
 def read_recording(recording: Path) -> list[Version]:
     if not recording.exists():
         return []
-    return [(time, body) for time, body in map(json.loads, recording.read_text().splitlines())]
+    return [
+        (time, body) for time, body in map(json.loads, recording.read_text("utf-8").splitlines())
+    ]
 
 
 def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> dict[str, int]:
@@ -149,7 +151,7 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
     if scope.prometheus:
         (folder / "alerts").mkdir()
         name = f"alerts_at_{end:%Y-%m-%dT%H-%M-%S}.json"
-        (folder / "alerts" / name).write_text(json.dumps(read_alerts(scope.prometheus)))
+        (folder / "alerts" / name).write_text(json.dumps(read_alerts(scope.prometheus)), "utf-8")
     return counts
 
 

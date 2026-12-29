@@ -121,7 +121,7 @@ def build_replay(
     suspects: Sequence[Finding] = (),
 ) -> Replay:
     """Without given suspects, take them as the model listed them."""
-    lines = [json.loads(line) for line in transcript.read_text().splitlines()]
+    lines = [json.loads(line) for line in transcript.read_text("utf-8").splitlines()]
     # Earlier lists and conclusions were sent back or replaced.
     listed_at, listed = [*_calls(lines, "list_suspects")][-1]
     _, concluded = [*_calls(lines, "name_root_causes")][-1]

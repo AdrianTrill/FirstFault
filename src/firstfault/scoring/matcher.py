@@ -16,7 +16,7 @@ from stirrup.core.models import LLMClient, UserMessage, joined_text
 
 from firstfault.scoring.ground_truth import GroundTruth
 
-PROMPT = Path(__file__).with_name("grading_prompt.txt").read_text()
+PROMPT = Path(__file__).with_name("grading_prompt.txt").read_text("utf-8")
 VOTES = 3
 ATTEMPTS = 3
 
