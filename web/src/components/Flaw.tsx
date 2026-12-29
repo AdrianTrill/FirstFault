@@ -52,7 +52,14 @@ export function Flaw({ results }: { results: Results }) {
             </p>
             <p>
               Code finds these cases without looking at any score. All of this was found after the
-              test. On your own cluster, FirstFault doesn’t use the rule.
+              test, and is{' '}
+              <a
+                className="underline underline-offset-4"
+                href="https://github.com/itbench-hub/ITBench/issues/1735"
+              >
+                reported to the authors
+              </a>
+              . On your own cluster, FirstFault doesn’t use the rule.
             </p>
             <a
               className="inline-flex min-h-11 items-center font-medium text-indigo-700 underline underline-offset-4"
