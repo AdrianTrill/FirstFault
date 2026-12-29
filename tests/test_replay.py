@@ -69,6 +69,10 @@ async def test_replay_shows_how_a_run_reached_its_answer(
     columns = {node.id: node.column for node in replay.nodes}
     assert all(columns[edge.target] < columns[edge.source] for edge in replay.edges)
     assert "new_value=http://bank:1" in replay.rows["changes:1"]
+    assert replay.began == datetime(2025, 1, 1, 10, 5)
+    assert {node.id: node.vitals.events for node in replay.nodes}[PAYMENT] == [
+        datetime(2025, 1, 1, 10, 6)
+    ]
 
 
 async def test_replay_quotes_what_the_standard_agent_answered(

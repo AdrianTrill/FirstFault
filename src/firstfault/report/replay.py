@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterator, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,6 +16,7 @@ from firstfault.agent.evidence import read_citation
 from firstfault.agent.graph import Graph, build_graph
 from firstfault.agent.timeline import Entry, collect_entries
 from firstfault.agent.toolbox import find_node
+from firstfault.report.vitals import Vitals, read_vitals
 from firstfault.runs import RunRecord
 
 FAILING = """
@@ -46,6 +48,7 @@ class Node(BaseModel):
     role: Role
     # Left to right, from cause to effect.
     column: int
+    vitals: Vitals
 
 
 class Edge(BaseModel):
@@ -71,6 +74,8 @@ class Replay(BaseModel):
     after_list: Step
     suspects: list[JudgedSuspect]
     root_causes: list[Finding]
+    # The first change or event that the root cause cites.
+    began: datetime | None
     nodes: list[Node]
     edges: list[Edge]
     rows: dict[str, str]
@@ -91,7 +96,12 @@ def build_replay(
     conclusion = Conclusion.model_validate(concluded)
     graph = build_graph(connection)
     causes = [cause.name for cause in conclusion.root_causes]
-    nodes = _nodes(graph, causes, [s.name for s in suspects], _failing(connection, graph))
+    began = _began(connection, conclusion.root_causes)
+    places = _places(graph, causes, [s.name for s in suspects], _failing(connection, graph))
+    nodes = [
+        Node(id=node, role=role, column=column, vitals=read_vitals(connection, node, began))
+        for node, role, column in places
+    ]
     shown = {node.id for node in nodes}
     origins = {node.id for node in nodes if node.role == "root cause"}
     reached = origins.union(*(nx.ancestors(graph, origin) for origin in origins))
@@ -108,6 +118,7 @@ def build_replay(
         after_list=_step(lines[listed_at + 1 :]),
         suspects=[_judge(suspect, conclusion) for suspect in suspects],
         root_causes=conclusion.root_causes,
+        began=began,
         nodes=nodes,
         edges=[
             Edge(source=source, target=target, why=data["why"], carried_failure=target in reached)
@@ -156,13 +167,28 @@ def _step(lines: Sequence[Line]) -> Step:
     )
 
 
+def _began(connection: duckdb.DuckDBPyConnection, causes: Sequence[Finding]) -> datetime | None:
+    refs = [ref for cause in causes for ref in cause.citations]
+    times = [
+        time
+        for table in ("changes", "events")
+        for (time,) in connection.execute(
+            f"SELECT time FROM {table} WHERE list_contains($refs, $table || ':' || row_id)",
+            {"refs": refs, "table": table},
+        ).fetchall()
+    ]
+    return min(times, default=None)
+
+
 def _failing(connection: duckdb.DuckDBPyConnection, graph: Graph) -> set[str]:
     """Find the entities that alerts or error rates point at."""
     names = [name for (name,) in connection.execute(FAILING).fetchall()]
     return {node for name in names if (node := find_node(graph, name))}
 
 
-def _nodes(graph: Graph, causes: list[str], suspects: list[str], failing: set[str]) -> list[Node]:
+def _places(
+    graph: Graph, causes: list[str], suspects: list[str], failing: set[str]
+) -> list[tuple[str, Role, int]]:
     """Keep the suspects, and the way from the root cause to the failing services."""
     targets = {node for name in causes if (node := find_node(graph, name))}
     others = {node for name in suspects if (node := find_node(graph, name))} - targets
@@ -178,7 +204,7 @@ def _nodes(graph: Graph, causes: list[str], suspects: list[str], failing: set[st
         **dict.fromkeys(targets, "root cause"),
     }
     columns = _columns(graph.subgraph(kept))
-    return [Node(id=node, role=role, column=columns[node]) for node, role in sorted(roles.items())]
+    return [(node, role, columns[node]) for node, role in sorted(roles.items())]
 
 
 def _columns(graph: Graph) -> dict[str, int]:
