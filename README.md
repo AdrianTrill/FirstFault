@@ -1,15 +1,119 @@
 # FirstFault
 
-An AI agent that finds the root cause of Kubernetes incidents. It was measured on two public benchmarks and works on [your own cluster](#use-it-on-your-own-cluster). [Watch one investigation, step by step](https://adriantrill.github.io/FirstFault/).
+**When a cluster breaks, everything looks guilty. FirstFault finds what broke first.**
 
-[![FirstFault works through one incident: it collects facts, lists suspects, rules them out, and names a CPU stress experiment as the root cause.](docs/replay.gif)](https://adriantrill.github.io/FirstFault/)
+It is an AI agent that finds the root cause of Kubernetes incidents. Plain code gathers the facts, the model only interprets them, and every answer cites the rows that support it. It was measured on two public benchmarks, and it works on your own cluster.
 
-## In short
+[Play an investigation](https://adriantrill.github.io/FirstFault/#play) · [Watch the film](https://adriantrill.github.io/FirstFault/#film) (80 seconds) · [See the page it makes](https://adriantrill.github.io/FirstFault/example.html) · [Read the results](#results-on-itbench-aa)
 
-- **FirstFault scores 72.6% on ITBench-AA, the benchmark's own standard agent 32.8%.** Both used the same model, on 28 incidents that stayed locked until the code was frozen.
-- **Most of that lead comes from one rule in the instructions.** Given the same rule, the standard agent scores 69.6%.
-- **FirstFault's tools add about 10 points, and its four separate steps cost 7.** So version 2 works in one conversation.
-- **On RCAEval, a second benchmark, all agents tie at 100%.** It is too easy to tell them apart.
+[![CI](https://github.com/AdrianTrill/FirstFault/actions/workflows/ci.yml/badge.svg)](https://github.com/AdrianTrill/FirstFault/actions/workflows/ci.yml)
+
+[![FirstFault works through one incident: it collects facts, lists suspects, says what became of each, and names a CPU stress test as the root cause.](docs/replay.gif)](https://adriantrill.github.io/FirstFault/#play)
+
+## Try it in a minute
+
+With [uv](https://docs.astral.sh/uv/) installed, this needs no cluster and no API key:
+
+```sh
+uvx --from git+https://github.com/AdrianTrill/FirstFault firstfault demo
+```
+
+It makes up the outage of a small shop, investigates it, and opens [this page](https://adriantrill.github.io/FirstFault/example.html) in your browser. Only the model's answers are a recording, taken from a real run. The 37,736 rows of data are made up on the spot, and every query and every check really runs.
+
+[<img src="web/src/assets/page.png" width="840" alt="The page of an investigation. It names payment as the root cause, shows that its BANK_URL was changed from port 8080 to 8081, and draws how the failure reached checkout and web. Three other suspects are marked as symptom or unrelated.">](https://adriantrill.github.io/FirstFault/example.html)
+
+## What came out
+
+ITBench-AA is a public benchmark of Kubernetes incidents that comes with its own standard agent. Both agents used the same model, on 28 incidents that stayed locked until the code was frozen. This is where FirstFault's lead comes from:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/lead-dark.svg">
+  <img src="docs/lead-light.svg" width="840" alt="The standard agent scores 32.8%. One rule about edits adds 36.8 points, FirstFault's tools, timeline and other instructions add 9.9, and its four separate steps cost 6.9. That leaves 72.6%.">
+</picture>
+
+- **FirstFault scores 72.6%, the standard agent 32.8%.** But most of that lead is a single rule in the instructions, which teaches the model to name what was done, not what suffered. With the same rule, the standard agent scores 69.6%.
+- **Better tools help.** SQL, a dependency graph and a timeline add about 10 points and need less time.
+- **More steps hurt.** Testing every suspect in a conversation of its own sounded better, but it cost 7 points. So version 2 works in one conversation.
+- **A second benchmark ends in a tie.** On [RCAEval](#results-on-rcaeval), every agent with a language model finds every fault. It is too easy to tell them apart.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph code["Plain code"]
+    direction TB
+    raw["Objects, events, alerts,<br>logs, traces, metrics"] --> db[("Locked<br>DuckDB")]
+    db --> facts["Timeline of<br>dated facts"]
+    db --> links["Graph of what<br>depends on what"]
+  end
+  subgraph model["Model"]
+    direction TB
+    ask["Follows the evidence<br>with SQL and the graph"] --> list["Lists up to<br>five suspects"]
+    list --> judge["Says what became<br>of each one"]
+  end
+  code --> model
+  model --> check{"Do the cited<br>rows exist?"}
+  check -- "no: try again" --> model
+  check -- yes --> answer["Root cause,<br>evidence, replay"]
+```
+
+1. **Code collects the facts.** Each incident is loaded into DuckDB. Plain code lists every change to the cluster field by field, works out calls, errors and latency per minute, and builds a graph of what depends on what.
+2. **The model investigates.** It starts from a timeline of these facts, and finds out more with SQL and the graph.
+3. **It lists its suspects.** Up to five, including the strongest alternative explanation. It tries to prove each one wrong.
+4. **It names the root cause.** It must also say why it dropped every other suspect, and cite rows that exist and that name the entity. Code checks this and sends the answer back if anything is missing.
+
+All of this is one conversation of at most 100 turns, the same as for the standard agent. In practice, the model does most of its checking before it writes the list. So the checklist doesn't make it more accurate. It makes it say what it ruled out and why.
+
+### Why it's built this way
+
+- **Facts before opinions.** An incident can hold more than a gigabyte of data, which no model can read. Whatever can be computed is computed: which setting changed, when errors jumped, who calls whom. The model starts from a few dozen dated facts instead of raw files.
+- **SQL instead of a shell.** The standard agent searches the files with Python. FirstFault asks a database. In one conversation, that takes 5.3 minutes per run instead of 8.9. The database is read-only, can't open files and can't change its own settings, so the model can't reach anything else, such as the benchmark's answers.
+- **Evidence that can be checked.** A cited row doesn't prove an answer right. But a person can check it quickly, and an answer without rows is never accepted.
+- **One conversation instead of a pipeline.** The separate steps looked harmless on the development incidents. Only the locked ones showed their cost: judged on its own, the right suspect was dismissed in 8 runs.
+- **Nothing between the agents but their design.** Both run on [Stirrup](https://github.com/ArtificialAnalysis/Stirrup), the benchmark's own framework, with the same model, settings and turn limit. Otherwise, the difference could come from anywhere.
+
+### What each part adds
+
+Measured on the 12 development incidents of ITBench-AA, three runs each. FirstFault was tuned on them.
+
+| Version | Score |
+| --- | --- |
+| Standard agent | 30.1% |
+| FirstFault's tools, in one conversation | 56.5% |
+| + timeline | 52.5% |
+| + rule about edits | 73.6% |
+| + four separate steps = FirstFault | 73.6% |
+| + a checklist instead of the steps = FirstFault 2 | 75.0% |
+
+Here the steps looked harmless. Only the locked incidents showed that they cost points.
+
+## Use it on your own cluster
+
+You need `kubectl` and a model behind any OpenAI-compatible API. Set these three as environment variables, or in a file called `.env` in the folder you are in:
+
+```sh
+MODEL_BASE_URL=https://your-server.example/v1
+MODEL_API_KEY=your-key
+MODEL_NAME=your-model
+```
+
+Then install it, and say what goes wrong:
+
+```sh
+uv tool install git+https://github.com/AdrianTrill/FirstFault
+firstfault investigate "The shop's home page shows an error" --open
+```
+
+It reads the cluster of your current `kubectl` context and changes nothing. The answer appears in the terminal, and `--open` also shows it as a page: what was changed, which suspects were ruled out and why, and how the failure spread. The page is one file that works offline and sends nothing anywhere. Everything is kept in `~/.firstfault`, which only you can read.
+
+In this recording, someone has given the cart service of Google's [demo shop](https://github.com/GoogleCloudPlatform/microservices-demo) a wrong Redis port. FirstFault finds it in about two minutes:
+
+<img src="docs/live.gif" width="640" alt="A terminal: the shop answers with error 500, and FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380. It also says why four other suspects are not the cause.">
+
+- **It knows what was edited.** Kubernetes only shows how things are now. FirstFault rebuilds earlier versions from old replica sets, events and edit records. For some edits, such as those of config maps, only the time is known. To know the old values too, leave `firstfault record` running.
+- **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces.
+- **It takes minutes.** `--thorough` gives it the benchmark's 100 turns and more thinking.
+- **What the model gets to see.** Objects, events and logs of the last hour. Secrets are never read, and values with confidential names, such as `DB_PASSWORD`, are hidden. Logs are sent as they are, so use a model that you trust with them.
 
 ## Results on ITBench-AA
 
@@ -88,45 +192,6 @@ The version with one conversation also loses points by naming too much. In Scena
 
 The agents with a language model all use the one from above, with the same settings and at most 100 turns. Names are compared exactly, so no model judges the answers, and RCAEval's own evaluator agrees on every case. Its second measure, Avg@5, shows the same picture. Every run is in [results/rcaeval/final](results/rcaeval/final).
 
-## Use it on your own cluster
-
-```sh
-uv run firstfault investigate "The shop's home page shows an error"
-```
-
-It reads the cluster of your current `kubectl` context and changes nothing. In this recording, someone has given the cart service of Google's [demo shop](https://github.com/GoogleCloudPlatform/microservices-demo) a wrong Redis port. FirstFault finds it in about two minutes:
-
-<img src="docs/live.gif" width="640" alt="A terminal: the shop answers with error 500, and FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380. It also says why four other suspects are not the cause.">
-
-- **It knows what was edited.** Kubernetes only shows how things are now. FirstFault rebuilds earlier versions from old replica sets, events and edit records. For some edits, such as those of config maps, only the time is known. To know the old values too, leave `firstfault record` running.
-- **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces.
-- **It takes minutes.** `--thorough` gives it the benchmark's 100 turns and more thinking.
-- **What the model gets to see.** Objects, events and logs of the last hour. Secrets are never read, and values with confidential names, such as `DB_PASSWORD`, are hidden. Logs are sent as they are.
-
-## How it works
-
-1. **Code collects the facts.** Each incident is loaded into DuckDB. Plain code lists every change to the cluster field by field, works out calls, errors and latency per minute, and builds a graph of what depends on what.
-2. **The model investigates.** It starts from a timeline of these facts, and finds out more with SQL and the graph.
-3. **It lists its suspects.** Up to five, including the strongest alternative explanation. It tries to prove each one wrong.
-4. **It names the root cause.** It must also say why it dropped every other suspect, and cite rows that exist and that name the entity. Code checks this and sends the answer back if anything is missing.
-
-All of this is one conversation of at most 100 turns, the same as for the standard agent. In practice, the model does most of its checking before it writes the list. So the checklist doesn't make it more accurate. It makes it say what it ruled out and why.
-
-### What each part adds
-
-Measured on the 12 development incidents of ITBench-AA, three runs each. FirstFault was tuned on them.
-
-| Version | Score |
-| --- | --- |
-| Standard agent | 30.1% |
-| FirstFault's tools, in one conversation | 56.5% |
-| + timeline | 52.5% |
-| + rule about edits | 73.6% |
-| + four separate steps = FirstFault | 73.6% |
-| + a checklist instead of the steps = FirstFault 2 | 75.0% |
-
-Here the steps looked harmless. Only the locked incidents showed that they cost points.
-
 ## Doubts about some of ITBench-AA's answers
 
 - **Scenario-13** expects a feature flag that was edited to make every payment fail. But once the payment service is back up, it shows no errors. The flag server copies its settings from the config map only when it starts, and no restart of it was recorded. The outage fits the restart of the payment service better. The rule about edits follows the benchmark anyway.
@@ -160,7 +225,7 @@ The [tests](tests) try to break each of these rules.
 - During the later tests, the computer's disk filled up once, and one reading of the sandbox's memory failed. The runs this interrupted were repeated. No finished run was affected.
 - After the scoring of the final test, the check on the answer matcher crashed on a pattern that isn't a valid regular expression. Fixing it changed no score. Counting doubtful matches as wrong was added after the test.
 
-## Setup
+## Repeat the tests
 
 You need [uv](https://docs.astral.sh/uv/), Docker, any OpenAI-compatible API, and 10 GB of free disk space for the development incidents or 35 GB for all.
 
@@ -174,8 +239,6 @@ uv run firstfault score
 uv run firstfault report
 uv run pytest               # needs Docker running, but no API
 ```
-
-The website is in [web](web). Run it with `npm ci` and `npm run dev`.
 
 RCAEval needs 25 GB more:
 
@@ -193,6 +256,21 @@ These commands play the development incidents. To repeat a test, check out its t
 | What the lead is made of: `baseline --with-rule` and `run --design with-rule` | [`frozen-extra`](https://github.com/AdrianTrill/FirstFault/tree/frozen-extra) |
 | RCAEval | [`frozen-rcaeval-firstfault`](https://github.com/AdrianTrill/FirstFault/tree/frozen-rcaeval-firstfault) |
 | The simple rule on RCAEval: `rcaeval run --agent growth` | [`frozen-rcaeval-growth`](https://github.com/AdrianTrill/FirstFault/tree/frozen-rcaeval-growth) |
+
+## Where to find what
+
+| Folder | What is in it |
+| --- | --- |
+| [src/firstfault/agent](src/firstfault/agent) | FirstFault: the timeline, the graph, the tools, the checklist and the prompts |
+| [src/firstfault/baseline](src/firstfault/baseline) | The standard agent, rebuilt from the benchmark's rules |
+| [src/firstfault/live](src/firstfault/live) | Reading a running cluster, and the page of an investigation |
+| [src/firstfault/demo](src/firstfault/demo) | The made-up outage and the recorded run |
+| [src/firstfault/sandbox](src/firstfault/sandbox) | The container without a network, and the locked database |
+| [src/firstfault/scoring](src/firstfault/scoring) | The answer matcher and the official score |
+| [src/firstfault/rcaeval](src/firstfault/rcaeval) | The second benchmark |
+| [src/firstfault/report](src/firstfault/report) | Intervals, tables and the website's data |
+| [results](results) | Every run of every test, with its answer and score |
+| [web](web) | The website, and the page of an investigation. Start with `npm ci` and `npm run dev`; `npm run build:page` puts the page into the Python package |
 
 ## Data
 
