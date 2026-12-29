@@ -17,8 +17,9 @@ const players = rcaevalJson as unknown as Player[]
 /** The browser looks for the part of the page in a link before React has drawn it. */
 function useLinkedPart() {
   useEffect(() => {
+    const id = window.location.hash.slice(1)
+    if (!id) return
     const frame = requestAnimationFrame(() => {
-      const id = window.location.hash.slice(1)
       document.getElementById(id)?.scrollIntoView({ behavior: 'instant' })
     })
     return () => cancelAnimationFrame(frame)
