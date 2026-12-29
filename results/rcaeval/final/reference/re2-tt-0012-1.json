@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re2-tt-0012",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"ts-travel-service_diskio\",\"ts-travel-service_cpu\",\"ts-travel-service_mem\",\"ts-travel-service\",\"ts-travel-service_latency\",\"ts-admin-travel-service\",\"ts-food-service\",\"ts-seat-service\",\"ts-preserve-service\",\"ts-ticketinfo-service\"],\"reasoning\":\"At inject time ts-travel-service alone shows a sustained resource explosion while its workload stays flat (~8 req/s): diskio 52k→24M (~470x, ~20x above every peer pod on its node), cpu 2.8→37 (13x, starting 1706203559), mem 276MB→1GiB cap (sawtooth = page-cache reclaim), and its own latency 0.13s→0.85s. The fault is local to the process: travel-service's in-process Mongo repository spans degrade 35-40x (TripRepository.findAll p90 1.7→70ms) while the identical sibling ts-travel2-service (same spans, same downstreams) is unchanged (p90 1.70→1.73ms) and route/station/train/mongo are flat, ruling out downstream services and the DB. Callers only feel the effect: ts-admin-travel-service p90 x10, ts-food-service p90 x15.6, ts-seat-service p90 x5.9, ts-preserve-service p50 x3.7. Logs show only scattered transient Mongo socket exceptions (1-9 per service, a handful of 500s), not a sustained error source, so the primary injected fault is disk I/O stress on ts-travel-service (diskio first, with cpu/mem as secondary consequences).\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 22,
+  "seconds": 176.4,
+  "input_tokens": 804011,
+  "output_tokens": 20658,
+  "public_cost_usd": 0.0267,
+  "score": null,
+  "draft_scores": {}
+}

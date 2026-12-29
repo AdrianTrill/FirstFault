@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re3-ob-0023",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\"adservice\", \"frontend\", \"frontend-external\", \"recommendationservice\", \"checkoutservice\"],\n  \"reasoning\": \"The failure originates in adservice. Nine seconds after the 13:04:46 UTC injection (13:04:55.30) the adservice pod adservice-b9bcc6cc9-sqfmd logged '*** shutting down gRPC ads server since JVM is shutting down' / '*** server shut down' and went silent (2,208 adservice log lines pre-fault vs 84 post-fault). Its replacement adservice-574c5fd7b4-26pcp started at 13:04:58 but crash-looped with java.net.BindException: Address in use on 0.0.0.0:15000 (8 restart attempts through the end of the capture), so AdService never recovered. Only adservice's container metrics (cpu, memory, sockets, network) vanish after the fault (671/721 post-fault samples NaN); all other containers and node CPU/memory/network metrics are unchanged (|z|<1). Adservice KPIs: error rate 0 -> 0.30/s, latency p50 3.0ms -> 55.6ms, p90 4.8ms -> 169.5ms, request rate 6.15 -> 0.94/s. Traces: frontend->AdService/GetAds goes from 0/2,208 errors to 2,166/2,191 (98.9%, gRPC 14 UNAVAILABLE and 4 DEADLINE_EXCEEDED, first at 13:04:55.30), while every other operation keeps ~0% errors and flat latency. Frontend logs 'failed to retrieve ads' 2,166 times from 13:04:55.40 (once before the fault), frontend p90 latency rises 48.9ms -> 70.9ms (root-span p90 ~129ms just after onset) and frontend-external 5xx activity triples (15 -> 45 seconds with non-zero errors): downstream symptoms only. AdService is a leaf with no downstream dependencies, so no other service can explain its failure. Causal chain: adservice pod terminated + replacement stuck in CrashLoopBackOff (port 15000 bind failure) -> AdService UNAVAILABLE -> frontend 'failed to retrieve ads'/latency -> frontend-external 5xx. The other candidates (recommendationservice, checkoutservice, cartservice, productcatalogservice, currencyservice, paymentservice, shippingservice, emailservice, redis) show only small, non-time-aligned latency drift (<=3%) and no error-rate change.\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 38,
+  "seconds": 176.7,
+  "input_tokens": 1875514,
+  "output_tokens": 24354,
+  "public_cost_usd": 0.0349,
+  "score": null,
+  "draft_scores": {}
+}

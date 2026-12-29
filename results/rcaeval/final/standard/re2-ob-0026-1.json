@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0026",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n \"ranks\": [\n  \"recommendationservice\",\n  \"frontend\",\n  \"productcatalogservice\",\n  \"frontend-external\",\n  \"cartservice\"\n ],\n \"reasoning\": \"Root cause is recommendationservice. Onset is instantaneous at the injection time 1705537934 (+6s): its container memory jumps 47MB->422MB and then sits pinned at its 450MiB cgroup limit (471,859,200B) for the whole post-fault window, page cache rises 0.25MB->420MB, cgroup memory-allocation failures jump from ~8/s to a peak of ~171/s, and block-I/O that was exactly zero before the fault appears (~8.7e9 units/s, 44MB/s fs writes) - an in-container CPU/memory/IO stress fault, not a traffic effect (throughput flat, 18.95->18.76 req/s). CPU goes 2.8->19.9 cores, i.e. pinned at its 20-core quota, with system CPU time up 32x. Consequence inside the service: recommendationservice self-time p90 3.5ms->92ms (26x) and ListRecommendations p90 4.4ms->98.8ms (22x), p99 7.1ms->196ms (28x); 20% of post-fault spans land in 90-105ms with a second cluster at ~196ms - the classic 100ms CFS-throttle quantization. Its calls to productcatalogservice look slow from the client side (p90 4ms->96ms) but productcatalogservice server spans stay at 13-15us with flat self-time and CPU, proving the delay is scheduling inside recommendationservice, not the callee. frontend is a victim, not a cause: its root spans for requests that call recommendationservice doubled (p50 53ms->112ms, mean 83ms->137ms) while requests that never call it are unchanged (p50 8.9ms->9.1ms, mean 53.5ms->52.5ms); frontend self-time is unchanged and there are zero errors/5xx anywhere (all statusCode=0, no network drops/errors). Every other service is statistically flat (productcatalogservice, currencyservice, cartservice, redis, adservice, shippingservice, paymentservice, emailservice, checkoutservice). Causal chain: recommendationservice CPU/memory saturation (throttled at quota) -> ListRecommendations tail latency 20x -> frontend pages that use recommendations 2x slower -> frontend-external user-visible latency. Ranks 2-5 (frontend, productcatalogservice, frontend-external, cartservice) are upstream callers / adjacent dependencies that show only propagated or noise-level symptoms and no independent fault.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 25,
+  "seconds": 303.1,
+  "input_tokens": 957492,
+  "output_tokens": 23031,
+  "public_cost_usd": 0.0273,
+  "score": null,
+  "draft_scores": {}
+}

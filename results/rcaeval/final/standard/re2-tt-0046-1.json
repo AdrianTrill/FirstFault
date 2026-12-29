@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0046",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-train-service\",\n    \"ts-train-mongo\",\n    \"ts-travel-service\",\n    \"ts-travel2-service\",\n    \"ts-basic-service\"\n  ],\n  \"reasoning\": \"Fault onset is 17:03:43 (1708448623). The earliest and only self-generated anomaly appears inside ts-train-service: its MongoDB spans ('find ts.trainType' / TrainTypeRepository.findById) jump from p90 1.3 ms / p99 2.1 ms / 0% slow before the fault to p90 202.5 ms / p99 214.5 ms / 10.2% of calls >50 ms afterwards, with delays quantised at ~200, ~400 and ~800 ms - the classic TCP RTO/back-off signature of packet loss, not a DB slowdown. No other service's Mongo spans change at all (all remain 0% slow), so the fault is local to the train-service<->train-mongo path. It is on the train-service side rather than on mongo because the network path into/out of ts-train-service is also degraded: gaps between caller client spans and ts-train-service server spans exceed 50 ms for 2.9% of inbound requests and 2.2% of responses after the fault versus 0/8480 before, while every other service's inbound path stays at ~0%. Those HTTP-path delays are statistically independent of whether the same request also had a slow Mongo call (19.7% vs 19.3% baseline), so they are not queueing behind Mongo - the train-service pod's own traffic is losing packets. Immediately after this, at 17:03:57 ts-train-service logged a MongoSocketReadException 'Prematurely reached end of stream' to ts-train-mongo, closed and rebuilt its driver pool (sockets 13->17 on the service, 6->9 on mongo) with a burst of CPU (3.3->11.2), RSS (+16 MB) and page faults. ts-train-service istio latency degrades from p90 9 ms -> 187 ms and p99 17 ms -> 558 ms, and only then do its callers degrade: ts-travel-service p99 0.86 s -> 2.87 s, ts-travel2-service p99 0.39 s -> 1.70 s, ts-basic-service p99 56 ms -> 874 ms, followed by ts-admin-travel-service, ts-preserve-service, ts-seat-service, ts-ticketinfo-service and ts-ui-dashboard, plus downstream 500s at 17:03:57 (travel, admin-travel), 17:07:21 (preserve) and 17:12:02 (seat, travel). ts-train-mongo itself looks healthy (CPU flat 1.39->1.47, no restart, checkpoints continue), so it is ranked second only as the other endpoint of the impaired connection; the travel/travel2/basic services are downstream victims that call ts-train-service directly.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 53,
+  "seconds": 581.7,
+  "input_tokens": 4182736,
+  "output_tokens": 59140,
+  "public_cost_usd": 0.0742,
+  "score": null,
+  "draft_scores": {}
+}

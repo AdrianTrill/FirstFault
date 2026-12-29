@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re2-tt-0049",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"ts-travel-service_latency\",\"ts-travel-service\",\"ts-travel-mongo\",\"ts-seat-service_latency\",\"ts-train-service_latency\",\"ts-route-service_latency\",\"ts-ticketinfo-service_latency\",\"ts-food-service_latency\",\"ts-preserve-service_latency\",\"ts-travel-service_socket\"],\"reasoning\":\"At inject time every ts-travel-service operation gained exact +200 ms increments: TripRepository/TripRepository.findByTripId 1.4->201.5 ms, GET routes/{tripId} 9->410 ms and train_types/{tripId} 9->410 ms (1 Mongo op + 1 outbound HTTP call each), admin_trip 58->2271 ms (~11 outbound calls: findAll + 2 calls per trip), trips/left 602->15079 ms (~72 calls), trip_detail +5.6 s. The delay therefore hits all of its outbound traffic (Mongo AND HTTP), not just the DB, so the pod, not ts-travel-mongo, is the source; ts-travel-service_socket doubles 15->31 and its diskio spikes 30x exactly at 1706013574. Client-observed latency of its callees ts-train-service (9->165 ms), ts-route-service (5->150 ms) and ts-ticketinfo-service (33->165 ms) rises while their own server-side spans stay flat (3.8->4.0 ms, 3.0->3.1 ms, 9.6->10.1 ms), confirming the delay is on the travel-service side of those connections. The identical twin ts-travel2-service and its mongo are completely unaffected (TripRepository 1.44->1.44 ms, latency 0.358->0.360 s), ruling out a shared DB/node fault. Callers ts-seat-service (p90 12.7->612 ms), ts-food-service (38.9->640.8 ms) and ts-preserve-service (463->7592 ms) only feel the effect downstream. Root cause: ~200 ms network latency injected on ts-travel-service.\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 28,
+  "seconds": 256.9,
+  "input_tokens": 845416,
+  "output_tokens": 31902,
+  "public_cost_usd": 0.0324,
+  "score": null,
+  "draft_scores": {}
+}

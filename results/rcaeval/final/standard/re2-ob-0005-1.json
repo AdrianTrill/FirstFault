@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0005",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"emailservice\",\n    \"checkoutservice\",\n    \"frontend\",\n    \"shippingservice\",\n    \"paymentservice\"\n  ],\n  \"reasoning\": \"Root cause is emailservice CPU saturation. At 16:31:24 UTC (fault time +15 s) only emailservice shows a step change: container CPU jumps from ~0.35 to ~20.0 cores (exactly its 20-core cgroup quota, spec-cpu-quota=20000) and stays pinned for the remaining 12 min, while its request rate is unchanged (~0.8-1.6 req/s before and after), so the burn is not load-driven. At the same second its memory-cache/mapped-file goes 0 -> 2.2 MB and RSS rises ~6 MB, the signature of a stress process started inside the pod. Consequently emailservice latency-90 rises 4.6 ms -> ~85-92 ms and its server-side SendOrderConfirmation span p95 rises 0.55 ms -> 73.5 ms (134x, p99 0.9 -> 79.6 ms), with most of the wait occurring before the server span starts (client-start->server-start gap p75 ~63 ms), i.e. requests queueing for CPU inside emailservice. The effect then propagates upstream: checkoutservice->emailservice client span p95 5.6 ms -> 84.9 ms (p50 4.1 -> 24.1 ms), checkoutservice PlaceOrder p50 79.6 -> 109.2 ms (p95 181 -> 208 ms) and frontend PlaceOrder p50 83.2 -> 112.5 ms (p99 229 -> 305 ms). Onset ordering confirms the direction (emailservice at +15 s, checkoutservice latency-50 doubling only at ~+40-60 s, frontend latency-90 rising mildly afterwards), and no other service shows a step change at the fault time (productcatalog/shipping/currency/payment/redis/ad/cart/recommendation metrics are flat or slowly drifting). No errors are recorded (all trace status codes 0, frontend_error=0, no error logs), so this is a latency-only degradation originating in emailservice; ranks 2-5 are the downstream victims/other checkout dependencies with only secondary latency drift.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 37,
+  "seconds": 202.4,
+  "input_tokens": 1514569,
+  "output_tokens": 19645,
+  "public_cost_usd": 0.028,
+  "score": null,
+  "draft_scores": {}
+}

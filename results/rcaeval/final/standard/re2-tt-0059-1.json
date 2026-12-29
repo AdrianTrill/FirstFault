@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0059",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n \"ranks\": [\n  \"ts-train-service\",\n  \"ts-train-mongo\",\n  \"ts-basic-service\",\n  \"ts-travel-service\",\n  \"ts-travel2-service\"\n ],\n \"reasoning\": \"Root cause: ts-train-service, where a ~200 ms network egress delay starts exactly at the 17:21:32 injection time. Evidence: (1) Onset is exact - the last fast Mongo call in ts-train-service (find ts.trainType) starts 17:21:32.286 and every call after 17:21:32.747 takes >=200 ms (p50 1.1 ms -> 201.3 ms), while every other Mongo collection in every other service is unchanged (find ts.station/routes/config/price_config/trip/orders all ~1-2 ms, post/pre ratio ~1.0). (2) Only ts-train-service processing explodes: server-span p50 4.45 ms -> 405 ms (91x); decomposition shows head/gaps/tail unchanged and 100% of the added time inside its two sequential Mongo calls (+200 ms each). (3) Decisive: the response path from ts-train-service to all three callers (basic-service, travel-service, travel2-service) gains exactly +200 ms (median 0.68 ms -> 200.8 ms) while the request path into it is unchanged (1.50 ms -> 1.50 ms). A delay inside ts-train-mongo could not delay train-service HTTP responses, so the ~200 ms sits on ts-train-service egress, hitting both its Mongo queries and its responses. (4) No resource fault: ts-train-service CPU 3.13 -> 2.76, ts-train-mongo CPU 1.32 -> 1.30, mongo disk I/O flat and WiredTiger checkpoints still exactly every 60 s - mongo is healthy, and no container shows CPU/memory anomalies. (5) Consequence: ts-train-service opened Mongo connections #11-#15 from 17:21:40 (its only log lines in the capture) and sockets grew 13.2 -> 24.6 (ts-train-mongo 8 -> 12.4). Causal chain: ts-train-service (+600 ms per call) -> ts-basic-service (p90 45 ms -> 646 ms) -> ts-ticketinfo-service (50 ms -> 651 ms) -> ts-seat-service (60 ms -> 663 ms); ts-travel-service (300 ms -> 2.74 s) and ts-travel2-service (336 ms -> 2.76 s) -> ts-admin-travel-service (p50 158 ms -> 6.18 s) and ts-preserve/preserve-other-service (0.56 s -> 4.2 s) -> ts-ui-dashboard (0.69 s -> 4.64 s, first 5xx at 17:30:19). Services off the train-service path (route, station, price, config, order, food, consign, assurance, auth, ...) stay flat (~1.0x). ts-train-mongo is ranked second only because the symptom surfaces on its queries, followed by the three direct callers of ts-train-service that absorb and amplify the delay.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 37,
+  "seconds": 382.0,
+  "input_tokens": 1909455,
+  "output_tokens": 34602,
+  "public_cost_usd": 0.0417,
+  "score": null,
+  "draft_scores": {}
+}

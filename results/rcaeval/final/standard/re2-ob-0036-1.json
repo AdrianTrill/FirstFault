@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0036",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\"currencyservice\", \"checkoutservice\", \"frontend\", \"cartservice\", \"frontend-external\"],\n  \"reasoning\": \"Fault onset is exactly the injection time: the share of slow (>30 ms) frontend->currencyservice calls jumps from ~10-15% to 70-95% at 20:07:14 UTC. currencyservice is the only service with an intrinsic resource anomaly: its container memory goes from ~44 MB to its 256 MB cgroup limit (page cache 0 -> 221 MB), disk writes go from exactly 0 to ~20-30 MB per scrape interval (blkio device usage 0 -> ~1.1e10), CPU rises 34 -> 49 and its socket count 4 -> 7; no other pod shows anything comparable. At the same moment inbound latency to currencyservice explodes (Istio p50 4.1 ms -> 62 ms, 15x; trace client p50 5.0 ms -> 87 ms) while currencyservice's own server-span duration stays flat (140 us -> 137 us), i.e. requests queue before the handler runs - the delay is inside the currencyservice pod. Both callers are hit equally (frontend Convert 5.0 -> 87 ms, checkoutservice Convert 5.4 -> 84 ms) while their calls to every other dependency are unchanged (productcatalog 2.4 -> 2.6 ms, payment 4.8 -> 4.9 ms, email 4.1 -> 4.1 ms, shipping 3.2 -> 3.6 ms), ruling out a caller-side fault. Downstream, checkoutservice PlaceOrder p50 rises 101 -> 297 ms but its self-time excluding currency calls is flat (30 -> 32 ms), and frontend page latency rises p50 48 -> 179 ms / p90 197 -> 678 ms with self-time flat (~1.2 ms) and currency child time up 4.9x - both are only victims. No errors anywhere (all trace statusCode 0, no error logs), consistent with a resource-stress (I/O + memory) fault on currencyservice rather than a crash. Ranks 4-5 show only weak ripple effects (cartservice p99 9 ms -> 392 ms; frontend-external error metric 0 -> 0.13 at 20:09:46).\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 47,
+  "seconds": 292.7,
+  "input_tokens": 2492718,
+  "output_tokens": 29640,
+  "public_cost_usd": 0.0418,
+  "score": null,
+  "draft_scores": {}
+}

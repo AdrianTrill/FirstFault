@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0022",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n \"ranks\": [\n  \"productcatalogservice\",\n  \"recommendationservice\",\n  \"frontend\",\n  \"checkoutservice\",\n  \"adservice\"\n ],\n \"reasoning\": \"The fault is localized to productcatalogservice. Within ~15 s of 11:40:51 UTC its container memory jumps from ~10 MB to its 128 MiB cgroup limit (134,217,728 B) and stays pinned for 460/600 post-fault samples; container memory-failures (page fault/reclaim) explode from ~48/s to ~18,600/s (peak 21,879) and CPU rises 3.7->18.1 (4.9x), system CPU 1.1->6.5 (5.9x). It is the only container with a resource anomaly - every other service's memory stays within 8% and CPU falls 10-45% as throughput drops ~20-25%. Traces show the delay sits inside productcatalogservice: client-observed calls to it explode (frontend GetProduct p50 2.3 ms->71 ms, frontend ListProducts 2.7 ms->691 ms, recommendation ListProducts 3.2 ms->75 ms, checkout GetProduct 2.7 ms->62 ms) while its own server spans stay in the microsecond range (GetProduct p50 0.013 ms->0.006 ms) - requests wait 13-660 ms before the handler starts - and its destination-side Istio latency rises most of all (p50 2.0 ms->51.9 ms, 26x; p99 5.0 ms->2.20 s, 444x). It is a leaf service (no downstream calls), so it cannot inherit this latency, and even its own OTel Export span degrades 8.4 ms->97 ms while other services' exporters are unchanged, confirming process-level starvation. All other services are pure victims: recommendationservice p50 3.75->76.5 ms but self-time 0.50->0.59 ms (all inside its ListProducts child call), frontend root p50 42 ms->918 ms with self-time 1.06->1.20 ms, checkout PlaceOrder 92->200 ms with self-time 61->43 ms. The only errors are 17 frontend 'failed to retrieve ads' warnings (11 DeadlineExceeded + 6 Unavailable at the 100 ms ad deadline, 0.4% of ad calls) with adservice p99 5.2->20 ms - collateral frontend scheduling delay, not the origin. Causal chain: productcatalogservice memory exhaustion/reclaim starvation -> gRPC requests queue before the handler -> recommendationservice and checkoutservice slow -> frontend p50 42 ms->918 ms and ~20-25% throughput loss -> a few ad calls exceed the frontend's 100 ms deadline.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 28,
+  "seconds": 413.1,
+  "input_tokens": 1280184,
+  "output_tokens": 28026,
+  "public_cost_usd": 0.0345,
+  "score": null,
+  "draft_scores": {}
+}

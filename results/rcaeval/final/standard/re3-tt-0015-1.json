@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re3-tt-0015",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-auth-service\",\n    \"ts-auth-mongo\",\n    \"ts-ui-dashboard\",\n    \"ts-admin-travel-service\",\n    \"ts-order-other-service\"\n  ],\n  \"reasoning\": \"The failure starts in ts-auth-service. Its old pod was serving logins normally until 19:05:50.6, then shut down at 19:05:53 and its replacement only reported 'Started AuthApplication' at 19:06:58; auth-service trace root spans have a 66.7s gap (19:05:50.6-19:06:57.3). This is the only service with pod/spec churn at the fault: aggregate container CPU quota and memory limit doubled (40k->80k, 734MB->1.47GB) as overlapping auth pods were created, CPU peaked at 79.9 vs a 4.33 pre-fault mean (pre max 6.59), memory reached 620MB vs 231MB pre-fault max, and sockets rose from 9 to 22. The user-visible consequence matches exactly: ts-ui-dashboard returned 29 HTTP 503 responses on /api/v1/users/login from 19:06:02 to 19:06:58, and non-auth trace spans ceased by 19:07:04 as clients could no longer authenticate. Downstream error spikes at ts-admin-travel-service (error metric 0.733) and ts-order-other-service (Invalid UUID exception from a missing account id) occur after the auth gap and are effects, not origins. ts-auth-mongo is ranked second only because it is auth-service's direct dependency; its CPU stayed 0.35-0.46, memory stayed ~66MB, checkpoint logs were uninterrupted, and auth latency was normal until the auth pod stopped, so it did not originate the outage. Ranks 3-5 are lower-confidence downstream symptoms.\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 51,
+  "seconds": 330.9,
+  "input_tokens": 4887203,
+  "output_tokens": 38059,
+  "public_cost_usd": 0.0694,
+  "score": null,
+  "draft_scores": {}
+}

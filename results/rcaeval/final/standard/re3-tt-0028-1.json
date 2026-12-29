@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re3-tt-0028",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-auth-service\",\n    \"ts-auth-mongo\",\n    \"ts-ui-dashboard\",\n    \"ts-admin-travel-service\",\n    \"ts-order-service\"\n  ],\n  \"reasoning\": \"ts-auth-service is the only service that changes state at the fault time. It is the only pod in the cluster that is replaced: a new-version pod (ts-auth-service-856585895c-5dtsk) appears at 12:03:22 (11s after the 12:03:11 injection), the healthy pod ts-auth-service-75dfb9459b-9fhd6 is SIGTERM'd at 12:03:33.85 (graceful Spring context close, last successful login 12:03:33.80), and the replacement only reports 'Started AuthApplication' at 12:04:31.70. During that gap the first errors of the whole incident appear: POST /api/v1/users/login returns 503 24 times (12:03:39.6 -> 12:04:32.2) at ts-ui-dashboard, and 200s resume at 12:04:38.9. After the rollout every login is served by the new code version (only the new pod emits the new 'LOGIN USER NEW:' log template, 648x vs 0x on the old pod) and returns a 75-byte error body instead of the 353/380-byte token, with username/password reversed (username :111111/:222222), so authentication stays broken for the rest of the run. Everything else follows: ts-admin-travel-service 403s (13) and ts-order-service / ts-order-other-service 500 'IllegalArgumentException: Invalid UUID string:' (empty account id) occur only inside the 12:03:39-12:04:32 auth outage, and downstream workload decays to ~0 (route-service 5.25->0.32, train-service 4.02->0.18, travel-service 0.59->0.05, station/basic/ticketinfo/price/config ~0.1x) while login rate doubles 25/min -> 48/min from retries. The auth CPU (4.5->75) and memory (227MB->565MB) spike is the JVM warm-up of the replacement pods (quota also raised 40m->80m), not a separate fault. ts-auth-mongo is exonerated (CPU flat 0.384->0.384, mongo spans faster p50 2.1ms->1.3ms); ts-ui-dashboard only proxies/surfaces the 503s; ts-admin-travel-service and ts-order-service are downstream victims lacking a token/user id.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 38,
+  "seconds": 300.2,
+  "input_tokens": 1971397,
+  "output_tokens": 37013,
+  "public_cost_usd": 0.0456,
+  "score": null,
+  "draft_scores": {}
+}

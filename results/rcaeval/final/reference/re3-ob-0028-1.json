@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re3-ob-0028",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"emailservice\",\"emailservice_latency\",\"emailservice_socket\",\"emailservice_mem\",\"emailservice_workload\",\"emailservice_cpu\",\"checkoutservice_latency\",\"checkoutservice\"],\"reasoning\":\"emailservice is the root cause: right after inject its pod enters a restart/crash loop (7 startup \\\"Traceback ... TypeError: add_HealthServicer_to_server() missing 'server'\\\" and \\\"starting the email service\\\" logs after vs 0 before), and it stops serving (4 server spans after vs 105 before). Its only caller checkoutservice fails 97/101 SendOrderConfirmation calls with \\\"no healthy upstream\\\"/\\\"Connection refused\\\" (0 before), while checkout's own CPU/socket and all other services stay normal, so checkout is only a victim. emailservice_latency steps 0.0046s -> ~0.19s at 1732284495 (highest non-spurious anomaly score), then emailservice_socket falls 3->0 and emailservice_mem collapses 49.7MB->3.1MB at ~1732284768, with workload/CPU flatlining — the signature of the emailservice container being killed/unavailable rather than a CPU, disk or dependency fault (redis_diskio's huge score is a periodic background burst present before and after inject).\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 20,
+  "seconds": 373.1,
+  "input_tokens": 798983,
+  "output_tokens": 35809,
+  "public_cost_usd": 0.0379,
+  "score": null,
+  "draft_scores": {}
+}

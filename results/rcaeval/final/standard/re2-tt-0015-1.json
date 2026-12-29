@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0015",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n\"ranks\": [\"ts-order-service\", \"ts-security-service\", \"ts-travel-service\", \"ts-seat-service\", \"ts-inside-payment-service\"],\n\"reasoning\": \"Only ts-order-service changes at the injection second (1706200452 = 16:34:12 UTC), and the change is local to its own container: CPU 2.5 -> 36.6 cores (peak 40.2 = its 40-core quota), memory 264 MB -> 772 MB mean and repeatedly pinned at its exact 1 GiB limit (1073.7 MB), page faults 450/s -> 135,000/s (peak 152,000/s) - the order-service container is thrashing memory and burning mostly system CPU in kernel/GC work. Its trace self-time p90 (duration minus child spans) rises 2.8 ms -> 47.6 ms (x17) already in the first 5 s after the fault, while every other service's self-time stays within 1.1x of baseline, so no other service is independently slow. Dependencies are healthy: ts-order-mongo CPU 0.67 -> 0.69 cores and memory 67.6 -> 68.1 MB, order-service Mongo child spans stay fast (find ts.orders p90 2.6 -> 3.1 ms) and ts-station-service is unchanged, so the time is lost inside order-service, not downstream. Log-derived request handling p90 rises 7.6 ms -> 89 ms with no new templates and no errors. Callers degrade only on the calls that reach order-service: security-service order-calling spans p90 13 ms -> 623 ms (x48) vs x1.9 for its other spans, travel-service 12 ms -> 594 ms (x50) vs x1.3, inside-payment 9.5 -> 86 ms (x9), seat-service 15 -> 62 ms (x4); istio p90 follows (order-service 28 -> 371 ms, security 67 -> 534 ms, preserve 883 -> 1709 ms, inside-payment 108 -> 222 ms, travel 175 -> 256 ms, seat 64 -> 92 ms, ui-dashboard 546 -> 761 ms) with zero error logs and all dashboard responses HTTP 200. Causal chain: ts-order-service memory/CPU exhaustion -> order APIs slow -> security/travel/seat/inside-payment/preserve and checkout/UI latency. Ranks 2-5 are the strongest downstream victims of that chain, not independent fault origins.\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 42,
+  "seconds": 292.0,
+  "input_tokens": 2049244,
+  "output_tokens": 27966,
+  "public_cost_usd": 0.0384,
+  "score": null,
+  "draft_scores": {}
+}

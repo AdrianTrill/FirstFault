@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0087",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"recommendationservice\",\n    \"frontend\",\n    \"productcatalogservice\",\n    \"currencyservice\",\n    \"checkoutservice\"\n  ],\n  \"reasoning\": \"The fault originates in recommendationservice as a CPU-saturation event starting exactly at 2024-01-17 21:50:57 UTC. Its container CPU jumps from ~2.8 to ~20.0 cores, pinned exactly at its 20-core cgroup quota (user CPU 2.4 -> 18.1 cores, system CPU flat, request rate flat at ~19 rps, memory-mapped file 0 -> 2.3 MB at the same second), i.e. a CPU burner inside that pod. Its Istio latency degrades immediately: p50 7.4 -> 41.7 ms, p90 9.6 -> 89.9 ms, p99 19 -> 202 ms; 28.5% of ListRecommendations server spans exceed 20 ms vs 0.1% before, with a sharp cutoff near 100 ms (CFS throttling period). The stall is at the recommendationservice pod boundary: the gap from the frontend client-span start to the recommendationservice server-span start grows p50 2.2 -> 22.2 ms (p90 3.2 -> 62.3 ms) while the response-path gap is unchanged (1.5 -> 1.7 ms). productcatalogservice is exonerated: recommendationservice client spans to it inflate (p90 3.8 -> 56.6 ms) but productcatalogservice server spans stay at p50 14 us / p90 20 us and its CPU is flat (3.6 -> 3.4 cores) - the apparent downstream slowness is CPU starvation of the caller. frontend is a victim, not the cause: of all its outbound calls only RecommendationService/ListRecommendations slows (median 7.5 -> 44.2 ms, 5.9x), its root spans containing a recommendation call go 48 -> 98 ms while root spans without one are unchanged (8.6 -> 8.9 ms), and frontend CPU is flat (8.8 -> 8.5 cores). All remaining services (currency, cart, adservice, shipping, payment, email, redis) show flat CPU and unchanged server-side latency, and there are no errors or restarts anywhere (istio-error-total = 0, all span statusCode = 0, steady log volume), so the causal chain is: recommendationservice CPU saturation -> CFS throttling and request queueing in that pod -> frontend recommendation calls 6x slower -> product/cart page latency doubled for users.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 31,
+  "seconds": 190.1,
+  "input_tokens": 1360420,
+  "output_tokens": 23841,
+  "public_cost_usd": 0.031,
+  "score": null,
+  "draft_scores": {}
+}

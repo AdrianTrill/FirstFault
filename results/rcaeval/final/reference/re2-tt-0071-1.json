@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re2-tt-0071",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"ts-order-service_cpu\",\"ts-order-service\",\"ts-order-service_latency\",\"ts-order-service_socket\",\"ts-order-mongo\",\"ts-config-service_latency\",\"ts-security-service\",\"ts-inside-payment-service\",\"ts-seat-service\",\"ts-order-service_mem\"],\"reasoning\":\"ts-order-service_cpu steps up exactly at the 1705935125 inject time (4.2% -> 8.6/15.8/20/28/32% within ~45s, then pinned at ~40% for the rest of the window) while its workload metric is flat, so this is not load-driven. Service latency rises in lockstep (0.021s -> 0.09s, ~3.5x) and socket count climbs (11.7 -> 14.7) from queueing. The slowdown is inside the service, not downstream: its Mongo repository spans keep their p50 (findByTravelDateAndTrainNumber 2.45->2.39ms, save 2.08->2.05ms), ts-order-mongo CPU/diskio are flat, and its only downstream, ts-station-service, is unchanged. Callers that depend on it show tail-latency inflation (ts-security-service p90 13->65ms, ts-inside-payment-service 12->77ms, ts-seat-service 13->52ms), i.e. effects, not causes. ts-config-service_latency (top raw anomaly score) only has a late transient spike at t+500s, and the other top-scored series (route-plan/cancel/notification/rebook CPU-mem) are brief common burst noise, so they are ranked below.\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 103.4,
+  "input_tokens": 499956,
+  "output_tokens": 12646,
+  "public_cost_usd": 0.0205,
+  "score": null,
+  "draft_scores": {}
+}

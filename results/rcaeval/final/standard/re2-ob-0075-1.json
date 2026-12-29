@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0075",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"checkoutservice\",\n    \"frontend\",\n    \"paymentservice\",\n    \"cartservice\",\n    \"emailservice\"\n  ],\n  \"reasoning\": \"checkoutservice is the origin. Within 6s of the 01:01:17Z (1705626077) injection only its container metrics change: CPU 0.41 -> 19.6 cores (48x, pinned at its 20-core quota for 149s), RSS 14MB -> 268MB (= its 256Mi cgroup limit, at the limit for 90s), page faults 2.5 -> ~37,500/s, with restart-style memory resets at +29s and +101s; all other 10 services keep flat CPU/memory and node metrics are unchanged. Its own latency degrades in step (Istio p90 0.21s -> 1.82s, ~10x; PlaceOrder p90 ~0.12s -> 2.0-2.2s, p99 2.3s), while every downstream destination it calls (productcatalog, currency, payment, email, shipping, cart, ad, recommendation) shows unchanged server-side latency and self-time (~1.0x), so the delay originates inside checkoutservice, not in a dependency. frontend only inherits the damage: frontend->PlaceOrder spans carry the latency, and at +216-218s three spans fail with gRPC status 14 (UNAVAILABLE) with frontend error logs at +218.4s ('failed to complete the order: rpc error: code = Unavailable ... connection refused ... /cart/checkout') while checkoutservice was restarting; frontend_error rises 0 -> ~1% at +226s. The minor later wobbles in paymentservice (Istio p99 9.8ms -> ~24ms), cartservice (p95 1.35x, p99 up to ~100ms from +120s) and emailservice (p95 4.8 -> 8.3ms from +60s) all start well after checkoutservice's +6s onset and are side effects of its CPU starvation/restarts, not causes. Everything recovers when checkoutservice CPU drops back (~+243s) and latency normalises by ~+260s, confirming the causal chain: checkoutservice CPU/memory exhaustion -> OOM restarts and PlaceOrder slowdown -> frontend /cart/checkout timeouts and UNAVAILABLE/5xx errors.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 19,
+  "seconds": 168.1,
+  "input_tokens": 722708,
+  "output_tokens": 17951,
+  "public_cost_usd": 0.0226,
+  "score": null,
+  "draft_scores": {}
+}

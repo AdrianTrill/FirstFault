@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re3-tt-0013",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-auth-service\",\n    \"ts-auth-mongo\",\n    \"ts-ui-dashboard\",\n    \"ts-admin-basic-info-service\",\n    \"ts-travel2-service\"\n  ],\n  \"reasoning\": \"The failure starts in ts-auth-service. It is the only service whose pod lifecycle changes at the injection time (2024-12-10 13:14:06): the old pod ts-auth-service-75dfb9459b-7cjbv is gracefully shut down at 13:14:29 (last valid JWT issued 13:14:27), while a new pod ts-auth-service-54976f76bc-vpgpt from a different ReplicaSet/image (OTel agent 1.30.0 vs 2.0.0) starts at 13:14:15 and becomes ready at 13:15:30. The new version runs a changed login path ('LOGIN USER NEW:<user>', 347 occurrences) and returns a null token: 347/347 logins after 13:15:31 log 'nullUSER TOKEN' (vs 363/363 valid JWTs before), and the dashboard login response shrinks from 353-380 to 134-146 bytes. During the restart window (13:14:29-13:15:30) /api/v1/users/login returns 503 (25 times at the dashboard).\\n\\nFrom 13:15:32 every downstream service rejects the empty JWT at its security filter with 'Token is not properly constructed ... JWT strings must contain exactly 2 period characters. Found: 0' (1,710 MalformedJwtException errors: admin-basic-info 778, admin-travel 390, travel2 310, travel 82, food 78, assurance 28, order 26, order-other 18; zero before the fault). Traces show requests now die before any business logic: ts-travel-service POST /trips/left drops from 78.9 ms/30.5 spans per trace to 3.4 ms/5.2 spans (travel2 80 ms/26.8 -> 3.0 ms/4.2), and services behind the JWT gate lose all traffic (ts-route-service 5.49 -> 0.13 req/s, ts-train-service 4.32 -> 0 req/s, logs from route/basic/ticketinfo/station/price/config stop at ~13:15:31). Metrics confirm the origin: ts-auth-service CPU 4.65 -> peak 77.9, memory 229 MB -> 596 MB, sockets 9.4 -> 21 (largest anomaly of all 68 services, tied to the new pod + JVM start), whereas ts-auth-mongo is flat (CPU 0.396 -> 0.392, memory 70.99 -> 71.04 MB) and node metrics are stable, refuting a DB, node or network root cause. The frontend goes from 100% HTTP 200 to 64.5% 500 + 1.9% 503 after the fault.\\n\\nCausal chain: faulty ts-auth-service version returns null JWTs (503 while restarting) -> ts-ui-dashboard holds an empty token -> every business service (admin-basic-info, admin-travel, travel, travel2, food, assurance, order, order-other) rejects the malformed JWT with HTTP 500 before executing any logic -> route/train/station/basic/ticketinfo/price/config are never called -> dashboard 5xx (~66%). ts-auth-mongo, ts-ui-dashboard and the travel/admin services are downstream victims or ruled-out dependencies, not the origin.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 43,
+  "seconds": 199.9,
+  "input_tokens": 2909954,
+  "output_tokens": 25069,
+  "public_cost_usd": 0.0444,
+  "score": null,
+  "draft_scores": {}
+}

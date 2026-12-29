@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0071",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-order-service\",\n    \"ts-order-mongo\",\n    \"ts-station-service\",\n    \"ts-security-service\",\n    \"ts-seat-service\"\n  ],\n  \"reasoning\": \"ts-order-service is the only service that breaks at 14:52:05 UTC (1705935125). CPU: its container jumps from a ~5% baseline (max 17% over the previous 12 min) to its full 0.4-core cgroup quota (~40%) and stays pinned there for the rest of the window (83% of post-fault samples >=95% of quota; no other service ever approaches its limit). Latency/self-time: ts-order-service trace self-time p90 goes 3.4 ms -> 43.7 ms (12.9x) immediately (first >30 ms span at +1.6 s) and every endpoint degrades (POST /order/tickets p90 7.6 -> 52.7 ms; GET /order/{travelDate}/{trainNumber} 6.8 -> 67 ms; GET /order/security/... 7.0 -> 66 ms; istio p50 7.9 -> 37.2 ms, p99 90 -> 226 ms) while its request rate barely moves (5.2 -> 5.9 req/s) and response sizes are unchanged, so this is not load. It is internal, not a dependency: DB-facing spans inside ts-order-service stay nearly flat (find ts.orders p90 1.8 -> 2.4 ms) while JVM-side spans grow 7-13x, and both dependencies are healthy (ts-order-mongo CPU 0.63 -> 0.66, blkio flat; ts-station-service latency p50/p90 3.56/8.01 ms -> 3.61/8.16 ms, CPU 6.5% -> 6.9%). Callers only inherit the effect: the share of their span time spent waiting on ts-order-service rises from 55-78% to 93-97% (ts-seat-service 55%->93%, ts-security-service 65%->93%, ts-travel-service 64%->97%, ts-inside-payment-service 78%->95%), and no other service shows a self-time increase (all <=1.05x). No restarts (no startup logs; memory 268 -> 281 MB vs 524 MB limit), no errors (dashboard returns 200s, log volume stable), no disk or memory anomaly, which is consistent with CPU stress injected on ts-order-service rather than a pod kill or a dependency fault. Ranks 2-3 are the closest dependencies of ts-order-service (both metrics flat, listed only as alternative explanations); ranks 4-5 are the strongest downstream victims.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 52,
+  "seconds": 346.2,
+  "input_tokens": 2906793,
+  "output_tokens": 34820,
+  "public_cost_usd": 0.0481,
+  "score": null,
+  "draft_scores": {}
+}

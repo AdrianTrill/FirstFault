@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0056",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n\"ranks\": [\"ts-train-service\", \"ts-train-mongo\", \"ts-basic-service\", \"ts-travel-service\", \"ts-travel2-service\"],\n\"reasoning\": \"Root cause: CPU saturation inside ts-train-service starting at the injection time. Its container CPU jumps from 3.1 cores (pre-fault mean, max 4.3) to 36.5 cores (max 40.06 = its 40-core cgroup quota) at 16:56:48, 9 s after the 16:56:39 injection, and stays pinned while its request volume is flat (workload 20.9 -> 19.9 req/s; 37.8k -> 35.6k spans). Traces show the delay originates inside the service: its exclusive (self) span time p99 rises 2.3 ms -> 65.6 ms (29x) and GET /api/v1/trainservice/trains/{id} p90 4.3 ms -> 25.7 ms (p99 11 ms -> 78 ms), while its Mongo child call 'find ts.trainType' keeps an unchanged p50/p90 (1.06/1.34 ms -> 1.12/1.61 ms) and ts-train-mongo CPU stays flat (1.33 -> 1.27 cores), so the database is not the bottleneck (it only gains pooled connections, 6 -> 8). Every other service's exclusive time is essentially flat; their latency grows only while waiting on train-service (top edges: travel-service p90 4.9 -> 62.8 ms, travel2-service 4.9 -> 61.6 ms, basic-service 5.0 -> 57.9 ms), then propagates to ticketinfo/seat -> travel/travel2 -> admin-travel-service (root span median 154 -> 405 ms) and finally ui-dashboard (first errors 16:57:19) with 500s logged in seat/travel2 at 16:57:14. Node metrics, all other containers and pod lifetimes show no comparable change, so ts-train-service explains all downstream symptoms and is the service where the failure starts.\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 41,
+  "seconds": 388.7,
+  "input_tokens": 1866536,
+  "output_tokens": 23388,
+  "public_cost_usd": 0.0344,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0077",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"checkoutservice\",\n    \"frontend\",\n    \"cartservice\",\n    \"paymentservice\",\n    \"emailservice\"\n  ],\n  \"reasoning\": \"checkoutservice is the origin of the failure. Right after the injection (09:25:13 UTC / 1705656313) its container CPU ramps from a 0.39-core baseline (max 0.59) to a 19.6-core peak, i.e. its full 20-core quota, between 09:25:20 and 09:29:15 (CPU-usage max ratio 33x; CPU-system-seconds z=113), while its request rate (~1 rps), memory (10->21 MB of a 256 MB limit), network throughput and drop/error counters stay flat - the CPU burn is not demand-, memory- or network-driven, and no other container shows any CPU deviation (max post/pre ratio 1.0). checkoutservice's own server-side latency rises only in that window (istio p90 229->324 ms, p99 305->508 ms) and so does PlaceOrder: p50 100->300 ms, p90 185->477 ms, p99 281->620 ms during 09:25:13-09:28:43, returning to p50 100 ms / p90 183 ms / p99 298 ms once the CPU stress ends. Its dependencies are healthy server-side (payment Charge 421->426 us, email 300->283 us, productcatalog GetProduct 14->15 us, currency Convert 620->534 us, recommendation 8.27->8.31 ms), yet every RPC checkoutservice makes shows ~90-100 ms client-side p99 stalls (client-span minus server-span gap), the signature of CPU/CFS throttling inside the caller rather than slow callees; there are no retries and all span status codes are 0. Blast radius matches: frontend requests containing PlaceOrder degrade (p90 225->394 ms, p99 314->683 ms) while non-checkout frontend requests are unchanged (p90 151->155 ms). frontend, cartservice, paymentservice and emailservice only reflect checkoutservice's throttling - their own server-side CPU and latency stay at baseline - so they are ranked after it.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 36,
+  "seconds": 255.2,
+  "input_tokens": 1606615,
+  "output_tokens": 25432,
+  "public_cost_usd": 0.0328,
+  "score": null,
+  "draft_scores": {}
+}

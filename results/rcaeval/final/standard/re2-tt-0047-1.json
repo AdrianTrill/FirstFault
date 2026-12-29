@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0047",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-travel-service\",\n    \"ts-seat-service\",\n    \"ts-admin-travel-service\",\n    \"ts-food-service\",\n    \"ts-preserve-service\"\n  ],\n  \"reasoning\": \"ts-travel-service is where the failure starts. At the 02:37:51 injection, its container CPU jumps within ~6 s from 3.1-3.7% to 8%, then ramps and pins at ~39.7% of a core (container cpu-usage 0.040 -> 0.339 cores, 8.5x), exactly its cgroup quota (container-spec-cpu-quota=40000 => 0.40 cores), i.e. it is CFS-throttled, while its request workload is unchanged (8.8 -> 9.4 req/s, +6%) and memory/socket step (+6.8 MB, 16 -> 28 sockets) marks a discrete event in that container. The delay is generated INSIDE travel-service, not downstream: its client-side overhead (client span minus downstream server span) p90 rises 3.3 -> 79 ms (~one 100 ms CFS period) whereas every other service stays flat (seat 3.8 -> 4.9 ms, travel2 3.2 -> 3.5 ms, food 3.9 -> 5.6 ms); its Mongo repository spans p90 rise 1.7 -> 66 ms while the inner Mongo driver spans stay 1.0 -> 1.2 ms; route/train/ticketinfo/order calls stay at 3-6 ms. Consequently all travel-service endpoints slow (routes/{tripId} p50 10 -> 82 ms, train_types 9 -> 77 ms, admin_trip 64 -> 319 ms, trips/left 681 -> 1627 ms), and callers degrade ONLY on requests that call travel-service: seat-service 12.1 -> 86.8 ms with travel calls vs 11.2 -> 11.7 ms without; food-service 12.8 -> 75.8 vs 7.5 -> 7.2 ms; admin-travel-service 67 -> 375 ms on the travel-service path vs 123 -> 132 ms on its travel2-only path; preserve-service 268 -> 922 vs 12.6 -> 12.8 ms; ui-dashboard latency-90 0.61 -> 1.01 s. Excluding all spans that touch travel-service, every other service is flat (p90 ratios 0.92-1.23) and there are no 5xx/error metrics, so this is a pure latency/CPU fault. Alternatives are refuted: ts-travel-mongo is healthy (CPU 0.93x, memory 1.00x, disk 0.88x, inner queries fast) so it is not a slow-DB story; ts-seat-service has flat CPU, a flat client-side gap and flat non-travel traffic - its slow left_tickets calls are just two nested ~100 ms travel-service calls; ts-travel2-service is flat; node CPU is flat/decreasing and no pod restarts occurred. Causal chain: ts-travel-service CPU saturation -> CFS throttling (~100 ms stalls) -> travel-service endpoint latency up -> seat/food/admin-travel/preserve services waiting on it -> ui-dashboard latency up.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 35,
+  "seconds": 368.2,
+  "input_tokens": 1662507,
+  "output_tokens": 32177,
+  "public_cost_usd": 0.0401,
+  "score": null,
+  "draft_scores": {}
+}

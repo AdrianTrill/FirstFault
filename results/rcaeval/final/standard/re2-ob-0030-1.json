@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0030",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"currencyservice\",\n    \"frontend\",\n    \"checkoutservice\",\n    \"cartservice\",\n    \"recommendationservice\"\n  ],\n  \"reasoning\": \"The failure starts inside currencyservice. At the 21:26:59 injection, currencyservice is the only container whose CPU rises - from ~32 to 49.8-50.0, exactly its CFS quota (spec_cpu_quota 50000 / period 100000 = 0.5 core) - and it stays pinned there, while a new ~2.2 MB mapped binary appears in its memory cgroup at 21:27:11 (page cache 28 KB -> 2.24 MB), i.e. an injected CPU-burning process. Caller load did not increase (istio requests/s 79 -> 75), yet the service became slow: istio latency-50 4.1 ms -> 68.6 ms, frontend->CurrencyService/Convert spans 5.2 ms -> 92.6 ms, while currencyservice's own handler spans stayed fast (139 us -> 131 us) - the added time is the ~78 ms wait before the handler runs, and 95% of its server spans now start in a narrow 25 ms slice of each 100 ms CFS period (vs 47% before), the signature of CPU throttling rather than network delay (no packet drops/errors; packets/req fell). Container sockets 4 -> ~18 and RSS 42 -> 52 MB show requests queueing. This delay precedes and explains every downstream symptom: checkoutservice PlaceOrder p50 99 -> 308 ms (its Convert calls 5 -> 88 ms), frontend root span p50 48 -> 214 ms with frontend self-time unchanged (1.19 -> 1.26 ms), and brief frontend-external 5xx at 21:27:46-21:28:00. Every other service's CPU fell and its self-time is flat (productcatalog 12->11 us, recommendation 475->476 us, payment 198->194 us, email 265->261 us, ad 3.2->3.4 ms, redis unchanged), so they are victims. Frontend and checkoutservice are ranked next as the largest direct callers/sufferers of currencyservice, then cartservice (tail latency p95 5.7 -> 80 ms from bursty retries) and recommendationservice (mild secondary effect).\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 30,
+  "seconds": 1012.6,
+  "input_tokens": 1436404,
+  "output_tokens": 32286,
+  "public_cost_usd": 0.0378,
+  "score": null,
+  "draft_scores": {}
+}

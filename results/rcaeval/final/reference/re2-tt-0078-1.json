@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re2-tt-0078",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"ts-order-service_diskio\",\"ts-order-service\",\"ts-order-service_latency\",\"ts-order-mongo\",\"ts-security-service_latency\",\"ts-seat-service_latency\",\"ts-inside-payment-service_latency\",\"ts-travel-service_latency\",\"ts-travel2-service_cpu\",\"ts-travel2-service\"],\"reasoning\":\"ts-order-service is the only container with a localized disk-I/O explosion: diskio jumps from ~50k baseline to 750k-2.1M starting ~10s after inject (1705988276) and returns to baseline after ~50s, while every other service's diskio (including ts-order-mongo) stays flat; a small memory/page-cache step and CPU rise occur simultaneously. Right afterwards order-service's own spans (all OrderRepository/Mongo operations and HTTP endpoints) show a persistent p90 step from 3-22ms to ~209-211ms for the rest of the window, and its callers inherit the tail (security-service p90 27->227ms, seat-service latency 0.09->0.13-0.18, inside-payment POST p90 62->218ms, travel-service POST p90 68->253ms), while its callee ts-station-service and sibling ts-order-other-service are unchanged - a clear downstream-propagation pattern pointing at ts-order-service's disk subsystem. ts-order-mongo is kept as a lower-ranked alternative dependency (its container metrics are normal), and ts-travel2-service's brief CPU/mem spike plus single Mongo socket reset at 1705988577 is a late, transient red herring.\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 25,
+  "seconds": 212.2,
+  "input_tokens": 1082141,
+  "output_tokens": 25424,
+  "public_cost_usd": 0.0327,
+  "score": null,
+  "draft_scores": {}
+}

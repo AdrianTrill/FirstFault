@@ -18,6 +18,7 @@ RESULTS = {
 FIRSTFAULT = "firstfault"
 LABELS = {
     "baro": "BARO, no language model",
+    "growth": "One rule, no language model",
     "standard": "ITBench's standard agent",
     "reference": "RCAEval's reference agent",
     FIRSTFAULT: "FirstFault 2",

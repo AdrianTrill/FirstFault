@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0076",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n \"ranks\": [\n  \"checkoutservice\",\n  \"frontend\",\n  \"productcatalogservice\",\n  \"currencyservice\",\n  \"paymentservice\"\n ],\n \"reasoning\": \"checkoutservice is the origin. Its container CPU jumps from ~0.36 cores (pre-fault) to ~18.6 cores mean and pegs at its 20-core quota (spec-cpu-quota=20000m) starting 00:19:04 UTC, ~5s after the 00:18:59 injection, and stays saturated for the rest of the window (51.5x; every other service stays within +/-29%, so no other pod has a resource anomaly). The latency it causes is local, not downstream: all six dependency calls emitted by checkoutservice collapse to the same tail (p95 4-6ms -> 82-87ms for ProductCatalog, Shipping, Email, Cart, Payment and Currency) and the post-fault span distribution is bimodal with a cluster at 75-95ms, the signature of CFS quota throttling (100ms period), not of a fixed network delay (p50 barely moves: 2.8->3.1ms). Meanwhile the callees own server-side latency is unchanged (paymentservice Charge p50 0.200->0.207ms, emailservice 0.291->0.288ms, productcatalogservice 0.014ms flat, currencyservice 0.124->0.130ms; istio p95 ratios 0.95-1.15x), which exonerates every downstream service. Impact then propagates upward: checkoutservice PlaceOrder server span p50 83->211ms (p95 193->394ms) and frontend PlaceOrder client span p50 89->256ms (p95 196->407ms), lifting the frontend root span p95 159->197ms. frontend is only a victim because all of its non-checkout calls stay flat (GetProduct 1.04x, Convert 1.11x, GetAds 1.08x, GetCart 1.05x, ListRecommendations 1.06x, GetQuote 1.05x). It is CPU stress, not a leak or a load/retry storm: checkoutservice memory only steps 14.2->18.8MB and plateaus (1.32x) with sockets 9->11 (no restart), request volume is identical pre/post (26.6 vs 26.1 PlaceOrder/min) and outbound spans per order are unchanged (12.0 vs 12.1), and there are zero error-metric/log-error events anywhere, so the failure is pure saturation-induced latency generated inside checkoutservice. Ranks 2-5 are the strongest symptom carriers, not causes: frontend (direct caller, 2.9x slower PlaceOrder), productcatalogservice (largest client-observed inflation from checkout, 20.6x p95, own latency flat), currencyservice (most-called dependency, 1115 calls, own latency flat) and paymentservice (on the order critical path, own p95/p99 up only 1.15x/1.34x).\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 29,
+  "seconds": 208.0,
+  "input_tokens": 999929,
+  "output_tokens": 21857,
+  "public_cost_usd": 0.0267,
+  "score": null,
+  "draft_scores": {}
+}

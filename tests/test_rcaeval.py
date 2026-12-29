@@ -9,7 +9,7 @@ import pytest
 
 from bookshop import SERVICES, fault_time, write_bookshop
 from fakes import FakeModel, say, use
-from firstfault.rcaeval import agent, reference, standard
+from firstfault.rcaeval import agent, growth, reference, standard
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.rcaeval.load import load_case
 from firstfault.rcaeval.results import among_first, place, standings, to_markdown
@@ -99,6 +99,16 @@ async def test_a_name_that_is_no_candidate_is_sent_back(cases: CaseFolder, tmp_p
 
     assert "'node-1' is not one of the candidates" in str(model.calls[1][0][-1].content)
     assert outcome == Outcome(answer=None, finished=False)
+
+
+async def test_the_simple_rule_ranks_services_by_how_much_their_resources_grew(
+    cases: CaseFolder, tmp_path: Path
+) -> None:
+    transcript = Transcript(tmp_path / "run.jsonl")
+
+    outcome = await growth.investigate(cases.incident(CASE), FakeModel(), transcript)
+
+    assert outcome == Outcome(answer='{"ranks": ["payment", "cartservice"]}', finished=True)
 
 
 @pytest.mark.parametrize(

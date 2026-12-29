@@ -9,7 +9,7 @@ from firstfault.commands import play
 from firstfault.harness import Harness, Investigate
 from firstfault.model import ModelClient
 from firstfault.rcaeval import agent as firstfault
-from firstfault.rcaeval import reference, standard
+from firstfault.rcaeval import growth, reference, standard
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.rcaeval.download import download_cases
 from firstfault.rcaeval.results import RESULTS, standings, to_markdown
@@ -25,6 +25,7 @@ class Player(StrEnum):
     STANDARD = "standard"
     REFERENCE = "reference"
     BARO = "baro"
+    GROWTH = "growth"
 
 
 PLAYERS: dict[Player, Investigate] = {
@@ -32,6 +33,7 @@ PLAYERS: dict[Player, Investigate] = {
     Player.STANDARD: standard.investigate,
     Player.REFERENCE: reference.investigate,
     Player.BARO: reference.rank_with_baro,
+    Player.GROWTH: growth.investigate,
 }
 
 Final = Annotated[

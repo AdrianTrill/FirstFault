@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0069",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-train-service\",\n    \"ts-basic-service\",\n    \"ts-ticketinfo-service\",\n    \"ts-seat-service\",\n    \"ts-travel2-service\"\n  ],\n  \"reasoning\": \"Root cause is ts-train-service, hit by a memory-pressure fault immediately after 15:45:17 UTC. METRICS: its container working set jumps from a rock-stable ~230 MB to 808 MB at 15:45:33 and then to 1073.7 MB - exactly its 1 GiB cgroup limit (ts-train-service_container-spec-memory-limit-bytes=1073741824) - and keeps sawtoothing to that limit for the rest of the window (post mean 774 MB vs 230 MB pre). Its major-page-fault rate (container-memory-failures-total) explodes from ~1.5k to ~123k/s (83x), system CPU time rises 33x (0.68 -> 22.4) and total CPU goes from 8.2% to 36.9% (max 40.6%), i.e. pinned at its 0.4-core quota (cpu-quota 40000/100000us), while block I/O goes from ~50 KB/s to ~25 MB/s. No other container shows a memory anomaly (the next earliest 5-sigma memory breach is ts-station-mongo at +39 s and is only +0.5 MB); ts-train-mongo stays flat (CPU ~1%, ~66 MB, normal WiredTiger checkpoints, no slow-query logs), so the DB is not the cause. TRACES: the first ts-train-service span >100 ms after the injection appears at 15:45:19.780 (758 ms) - only 2 such spans existed in the whole preceding 12 minutes. Its in-process self-time (span duration minus child duration) p99 rises from 65 ms to 566 ms (8.7x, max 1.53 s) while every other service's self-time is flat or lower, i.e. the other services are only waiting. The Mongo child spans inside ts-train-service stay at ~1-2 ms but often start 500-750 ms after the parent HTTP span begins (e.g. span d16a7eb416cae336: GET starts at t+633 ms and runs 758 ms, TrainTypeRepository.findById only begins at t+1387 ms), which proves the delay is a JVM-wide stall, not DB or network latency. Slow spans also finish in tight clusters (6 spans ending within 3 ms at 15:56:01), the signature of stop-the-world GC pauses caused by the memory pressure. CAUSAL CHAIN: ts-train-service (memory exhaustion -> GC/CPU-throttle stalls, p99 16.5 ms -> 635 ms, 38x) -> callers ts-basic-service (istio p99 x4.2), ts-seat-service (x3.3) and ts-travel2-service (x1.5) -> ts-ticketinfo-service (p99 x3.9) / ts-travel-service (p99 x1.6) -> ts-admin-travel-service (mean x3.0) and ts-preserve-service. All of these show inflated end-to-end latency with unchanged self-time and no errors in logs, consistent with victims of ts-train-service. The node hosting it (gke-...-tj63) also shows memory-active x68, inactive memory 339 MB -> 632 MB (peak 1.32 GB) and disk reads appearing where there were none, matching the container's growth. The remaining ranks are the downstream services that merely feel the effect, ordered by strength of impact: ts-basic-service, ts-ticketinfo-service, ts-seat-service, ts-travel2-service.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 42,
+  "seconds": 315.1,
+  "input_tokens": 3147206,
+  "output_tokens": 33626,
+  "public_cost_usd": 0.0536,
+  "score": null,
+  "draft_scores": {}
+}

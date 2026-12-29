@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re2-tt-0034",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"ts-train-service_cpu\",\"ts-train-service\",\"ts-train-service_latency\",\"ts-train-service_socket\",\"ts-travel2-service\",\"ts-travel-service\",\"ts-seat-service\",\"ts-admin-travel-service\",\"ts-basic-service\"],\"reasoning\":\"ts-train-service CPU jumps in a step at ~t+9s (4-5% -> 40% plateau, i.e. its CPU limit) and stays pinned for the rest of the window while its workload (~20 rps) and its Mongo backend (ts-train-mongo cpu/diskio flat) are unchanged, so the pressure is inside the train-service container: a CPU-stress fault. Its own latency rises 10x (0.0096s -> ~0.095s; GET p90 5.8ms -> 91.7ms) and sockets double (14 -> ~28) as requests queue; trace latency top ranks are all ts-train-service operations. No errors appear in traces/logs (fault is latency-only), and callers of ts-train-service (ts-travel2-service, ts-travel-service, ts-seat-service via travel*, ts-admin-travel-service, ts-basic-service) show matching p90 inflation, i.e. they are effects downstream of the train-service CPU saturation. Memory/diskio on train-service are flat, ruling out mem/disk faults; other high-ranked series (payment/admin-basic-info latency spikes, config-mongo/news-service mem drift, order/contacts latency noise) are transient or drift unrelated to the inject time.\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 75.2,
+  "input_tokens": 450589,
+  "output_tokens": 8068,
+  "public_cost_usd": 0.0147,
+  "score": null,
+  "draft_scores": {}
+}

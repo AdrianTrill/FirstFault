@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0006",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n \"ranks\": [\n  \"ts-route-service\",\n  \"ts-route-mongo\",\n  \"ts-travel-service\",\n  \"ts-travel2-service\",\n  \"ts-admin-travel-service\"\n ],\n \"reasoning\": \"Root cause: a CPU-stress fault inside ts-route-service at 1706076163 (06:02:43Z). It is the only service whose own resource usage changes: container CPU goes from ~2.6% of a core (pre-fault mean, max 5.9%) to a mean of 46.3% and pins at 50.0-50.1%, i.e. exactly 100% of its 0.5-core cgroup quota (container-spec-cpu-quota=50000us/100ms, 80% of post-fault samples >=45%), while its request rate is flat (Istio request total 11.2 -> 11.3 req/s; ~1040 spans/min before and after). Its server-span p90 latency rises 3.8ms -> 54.6ms (13.5x) with a bimodal 40-70ms tail (34% of requests >20ms vs 0.3% pre-fault) while the median barely moves (3.46ms -> 3.67ms) - the classic CFS-throttling signature, not a network-delay signature. The wait is inside route-service, not in its DB: span self-time p90 2.3ms -> 49.2ms (21x) whereas its Mongo child spans are flat (find ts.routes p90 1.25ms -> 1.45ms) and ts-route-mongo CPU is unchanged (0.62 -> 0.64), refuting the mongo hypothesis. No errors/5xx, no restarts, memory 276MB of a 734MB limit (not GC/memory pressure). Impact propagates exactly along the route-service dependency chain: ts-travel-service p90 92ms -> 209ms, ts-travel2-service 95ms -> 163ms, ts-admin-travel-service 317ms -> 512ms, ts-ui-dashboard 350ms -> 376ms; in travel-service 'trips/left' traces time inside route-service spans grows 7.3ms -> 58.8ms and explains nearly all of the end-to-end increase (50ms -> 93ms), while unrelated services (auth, basic, station, train, ticketinfo, config, price, order, consign, assurance) are unchanged (<1.05x). Travel/travel2/admin-travel are therefore victims, not the origin.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 38,
+  "seconds": 221.9,
+  "input_tokens": 1761300,
+  "output_tokens": 21285,
+  "public_cost_usd": 0.0313,
+  "score": null,
+  "draft_scores": {}
+}

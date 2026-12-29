@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0016",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\"ts-travel-service\", \"ts-seat-service\", \"ts-preserve-service\", \"ts-food-service\", \"ts-admin-travel-service\"],\n  \"reasoning\": \"Only ts-travel-service breaks at the injection time: from ~14s after 18:17:36 its container user CPU jumps from ~7% to ~39-40% and pins at its 0.4-core cgroup quota (spec-cpu-quota 40000) for the rest of the window, while system CPU, disk I/O and memory stay flat and request rate is unchanged (istio 9.9 -> 10.3 rps; CPU barely correlates with traffic, r=0.17) - a CPU burn inside the pod, not load. Trace self-time (duration minus child spans) rises ~2.8x only for ts-travel-service (p50 3.6ms -> 9.6ms, bootstrap CI excludes 0) while every other service's self-time falls, and all its callees are normal or faster (route 0.92x, ticketinfo 0.91x, train 0.89x, order 0.83x, travel-mongo unaffected), so no downstream dependency can explain it. All callers of ts-travel-service slow down (its istio p50 3.3x, p90 2.3x; server-side latency of travel-service 5.4x for seat-service, 4.7x for food-service, 2.4x for admin-travel-service, 1.6x for preserve-service), and ts-seat-service is slow only when called by ts-travel-service (2.15x) but faster when called by ts-travel2-service (0.84x) - caller back-pressure, not a seat-service defect. The other ranked services are direct callers/callees that only feel the effect: their own CPU and self-time decrease after the fault.\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 43,
+  "seconds": 347.2,
+  "input_tokens": 2017354,
+  "output_tokens": 26134,
+  "public_cost_usd": 0.0369,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re2-ob-0004",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"checkoutservice_cpu\",\"checkoutservice\",\"checkoutservice_mem\",\"checkoutservice_socket\",\"frontend\",\"shippingservice\",\"productcatalogservice\",\"cartservice\",\"paymentservice\",\"recommendationservice\"],\"reasoning\":\"checkoutservice_cpu is the only metric with a fault-shaped step at the inject time: it jumps from ~0.44 to a sustained ~20 (45x, saturating by +12 s and holding for the whole post-window), and no other service's CPU moves (frontend 6.4, productcatalog 3.4, currency 18, redis 0.25 all flat; the top-ranked redis_diskio is periodic RDB-flush noise present before and after). checkoutservice's memory also steps 11.7MB -> 16.2MB at the same instant and its socket count 9 -> 11. Traces localize the damage to checkoutservice's own process, not its callees: every outbound client span from checkoutservice inflates in the tail (GetProduct p90 3.3->24ms, GetQuote 4.4->26ms, ShipOrder 4.4->19ms, GetCart 5.3->20ms, Charge 7.4->27ms, EmptyCart 5.2->16.6ms, SendOrderConfirmation 4.4->11.8ms) and its OTel Export span p90 4.0->78ms (20x), while the server-side spans of productcatalogservice, emailservice and recommendationservice and all of frontend's other client spans are unchanged (ratio ~1.0) — i.e. the callees are healthy and the delay is CPU-scheduling/contention inside checkoutservice. frontend PlaceOrder p90 532->722ms and the shippingservice/productcatalog/cart/payment span anomalies are downstream effects of the checkoutservice CPU starvation; no errors or log-template changes anywhere, ruling out crash/error faults.\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 13,
+  "seconds": 64.9,
+  "input_tokens": 210173,
+  "output_tokens": 7560,
+  "public_cost_usd": 0.0107,
+  "score": null,
+  "draft_scores": {}
+}

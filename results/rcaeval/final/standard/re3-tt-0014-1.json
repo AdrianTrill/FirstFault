@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re3-tt-0014",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-auth-service\",\n    \"ts-ui-dashboard\",\n    \"ts-auth-mongo\",\n    \"ts-travel2-service\",\n    \"ts-travel-service\"\n  ],\n  \"reasoning\": \"ts-auth-service is where the failure starts. ~7s after the 18:29:53Z injection a new pod (ts-auth-service-54976f76bc-h7r6c) was created and the old pod (75dfb9459b-94tpt) shut down at 18:30:15; auth-service was then unreachable until 18:31:13 (28 HTTP 503s on /api/v1/users/login at the UI). The replacement pod came up at 18:31:18 running a different login code path ('LOGIN USER NEW:') and returned a NULL JWT for 353/353 logins, whereas the old pod had returned valid JWTs for 372/372; UI login responses shrank from 353-380 B to 134-146 B. From 18:31:19.68 every other service began logging 'Token is not properly constructed: JWT strings must contain exactly 2 period characters. Found: 0' (empty Authorization header), UI responses turned to ~60 HTTP 500/min and total workload collapsed from ~47 to ~3 req/s at 18:31:53. ts-auth-service is also the first real metric anomaly (CPU 4.7 -> 12.2 -> 80, memory 229 MB -> 587 MB, sockets 11 -> 23 starting 18:30:13: the JVM restart signature); no other pod restarted, ts-auth-mongo stayed healthy (steady WiredTiger checkpoints, new connections accepted 18:30:52/18:31:18) and only ts-auth-service shows novel functional log templates. ts-ui-dashboard and ts-auth-mongo are the closest alternative explanations (client holding the token / auth datastore), while ts-travel2-service and ts-travel-service are the loudest but purely downstream victims (first JWT errors 18:31:19.7 and 18:31:20.9; their basic/route/seat/station/ticketinfo/train/config/price chain simply stops receiving traffic).\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 42,
+  "seconds": 252.0,
+  "input_tokens": 2851911,
+  "output_tokens": 31648,
+  "public_cost_usd": 0.0504,
+  "score": null,
+  "draft_scores": {}
+}

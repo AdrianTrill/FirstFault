@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0020",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-travel-service\",\n    \"ts-travel-mongo\",\n    \"ts-seat-service\",\n    \"ts-admin-travel-service\",\n    \"ts-food-service\"\n  ],\n  \"reasoning\": \"ts-travel-service is the epicentre. The first anomaly appears 1.3s after injection (19:09:01.316): its MongoDB span 'find ts.trip' jumps from p90 1.4ms to 202.8ms (10.4% of 3,574 queries >50ms vs 0% before), with slow queries quantised at ~205/410/615/820ms - the signature of TCP RTO retransmissions, not server load. Crucially, every outbound HTTP call from travel-service (to ts-train-service, ts-route-service, ts-ticketinfo-service, ts-seat-service, ts-order-service) also degrades: client-minus-server overhead >100ms rises from 0.0% to 7.9% (p90 3-4.6x), while those same callees stay fast for every other caller. ts-travel-service is also the only container with java.net.UnknownHostException (54 events, first at 19:09:18, clustered 19:09/19:12/19:14) and the only one with childless outbound spans lasting 1-5s (27 after the fault vs 0 before) - DNS lookups timing out inside this pod. Its CPU/memory are flat and ts-travel-mongo's CPU (0.73->0.76), disk I/O and socket count (constant 7) are flat, so the database is a victim, not the cause; the control service ts-travel2-service, running the identical query against ts-travel2-mongo, is unchanged (p90 1.41ms -> 1.39ms). Downstream, travel-service's callers slow down and receive 500s: ts-seat-service (latency-90 0.073->0.298s, HttpServerErrorException 500s), ts-admin-travel-service (0.240->1.367s, error rate 0->1.1%), ts-food-service (0.076->0.299s) and ts-preserve-service (0.918->2.225s), with ts-ui-dashboard error rate rising 0->3.7%. This is a pod-local network/DNS fault on ts-travel-service.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 38,
+  "seconds": 508.0,
+  "input_tokens": 2127159,
+  "output_tokens": 32869,
+  "public_cost_usd": 0.0431,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0081",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"emailservice\",\n    \"checkoutservice\",\n    \"frontend\",\n    \"frontend-external\",\n    \"paymentservice\"\n  ],\n  \"reasoning\": \"Root cause is emailservice. 3 s after the 15:49:58 injection its container CPU jumps from ~0.33 cores to ~20 cores (first >5 cores at 15:50:14, pinned at 19.4-20.0 cores = 100% of its 20000m quota from 15:50:45, user-space CPU), while its request rate is unchanged (342 pre vs 343 post spans) and every other service's CPU stays at baseline (|z|<0.4, e.g. checkout 0.41, frontend 7.5 cores). Emailservice's own server spans degrade first and worst: p99 0.90 ms -> 82.8 ms (92x), 0/342 spans >10 ms before the fault vs 44/343 after (first slow span 15:50:08), and the wait is inside the pod - matched checkout->email client spans show 60-88 ms before the email handler even starts, i.e. CPU starvation/throttling. Propagation is strictly upstream: checkoutservice's EmailService/SendOrderConfirmation client span p50 4.2 -> 16.8 ms and p90 5.2 -> 84.2 ms, while in those same traces checkout's other dependencies are normal (payment 6.4 ms, shipping 3.4 ms, cart 4.5 ms, productcatalog 2.9 ms); frontend PlaceOrder p90 138 -> 202 ms and /cart/checkout p90 196 -> 255 ms; frontend-external 5xx rate rises from ~0 to 0.4-1.7 errors/s from 15:50:34. Ordering of first anomalies (fault+3 s email CPU/mem, +10 s email latency, +36 s frontend 5xx, +231 s checkout latency) confirms emailservice initiates the failure; no network drops/errors and no application error logs were seen, consistent with a CPU-stress fault confined to the emailservice container. checkoutservice, frontend and frontend-external are only downstream victims; paymentservice is listed as the next-most-plausible checkout dependency but shows no anomaly.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 38,
+  "seconds": 164.0,
+  "input_tokens": 1775533,
+  "output_tokens": 18965,
+  "public_cost_usd": 0.0303,
+  "score": null,
+  "draft_scores": {}
+}

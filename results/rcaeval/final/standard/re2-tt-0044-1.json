@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0044",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-route-service\",\n    \"ts-route-mongo\",\n    \"ts-travel-service\",\n    \"ts-travel2-service\",\n    \"ts-basic-service\"\n  ],\n  \"reasoning\": \"ts-route-service is the first and only service with a container-level resource anomaly at the injection time: its CPU jumps from ~4.3 to ~49.2 (saturating its 50m container quota; system CPU 0.46 -> 35.7, sockets 13 -> 29, mapped memory 32KB -> 3.7MB) from 09:49:49, and the first abnormally slow route-service span starts at 09:49:40.5 (T+1.5s). Its request rate is flat (34.9 -> 32.4 rps), so the CPU is burned internally, not caused by extra load. Its own latency rises at the same instant: istio latency-50 3.2ms -> 53ms; trace p50/p90/p99 2.8/3.4/9.0ms -> 4.2/89.8/102.9ms, with 30.5% of requests >20ms after the fault vs 0.01% before, and the excess is self-time inside the route-service span (p90 self-time 1.9ms -> 74.8ms), clustering just under 100ms - the classic CFS throttling signature of a CPU-starved container. Every caller sees the same jump specifically on the route-service edge (travel-service p90 3.4ms -> 88.5ms, travel2-service 3.4ms -> 91.4ms, basic-service 3.4ms -> 73.2ms), while basic-service's other dependencies are unchanged (station-service p90 2.7 -> 2.5ms, train-service 3.6 -> 3.7ms, price-service 4.4 -> 4.1ms). The only dependency of route-service, ts-route-mongo, is completely flat (CPU 0.97 -> 0.99, sockets 8 -> 8, memory unchanged) and the mongo 'find ts.routes' span stays fast (p90 1.1 -> 2.8ms), so the database is not the cause. The impact then propagates upward (ticketinfo p90 43.9 -> 111.5ms, seat p90 39.2 -> 70.2ms, admin-travel p50 64ms -> 497ms, ui-dashboard latency-50 255 -> 410ms) with no errors or restarts logged, i.e. route-service is the origin and the others only feel its effects.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 40,
+  "seconds": 252.8,
+  "input_tokens": 2098306,
+  "output_tokens": 25171,
+  "public_cost_usd": 0.0377,
+  "score": null,
+  "draft_scores": {}
+}

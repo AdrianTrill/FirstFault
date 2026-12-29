@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0014",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n\"ranks\": [\"ts-order-service\", \"ts-security-service\", \"ts-preserve-service\", \"ts-inside-payment-service\", \"ts-order-mongo\"],\n\"reasoning\": \"ts-order-service is the origin. At the injection time (1708751883) its latency degrades within +1s (per-second p50 2.2ms -> 94.6ms at 1708751884), and its container CPU climbs from a 2.24 baseline to a 39.7 plateau, i.e. 99.3% of its 40-core cgroup quota (spec-cpu-quota=40000m), while its request rate is unchanged and post-fault CPU-vs-traffic correlation is ~0.00 - a runaway internal CPU burn, not load. Trace self-time (span duration minus children) isolates the delay inside ts-order-service: p90 3.7ms -> 95.8ms (25.7x), by far the largest of all 27 traced services (every other service's self-time p90 ratio <=1.8x). Its latency histogram gains a sharp new cluster at exactly 90-110ms (1222 spans, zero pre-fault spans in the 80-300ms range), the signature of CFS throttling at the 100ms period. Dependencies are innocent: ts-order-mongo is flat (CPU 0.871->0.853, diskio 559875->560872, mem +1.2%) and ts-order-service's only downstream service ts-station-service is unchanged (p50 868->853us, p90 1651->1724us). The other anomalies are downstream victims: ts-security-service, ts-seat-service, ts-travel-service, ts-inside-payment-service and ts-preserve-service all call ts-order-service (trace call graph: security->order 76, seat->order 1137, travel->order 550, inside-payment->order 51, preserve->order 39 spans) and each shows unchanged local Mongo operation times (e.g. security 'find ts.security_config' 1.0x, inside-payment 'getMore ts.payment' 1.0x) but 3-10x slower outbound GET/POST calls, so their self-time stays flat while total latency rises. No error metrics or error logs increased (all istio *_error are 0 post-fault) and children-per-span is unchanged (1.07->1.09), ruling out a retry storm; the extra Mongo connection at +89s and socket growth 11->25 are consequences of the slowdown, not its cause. Causal chain: ts-order-service internal CPU burn saturating its quota -> CFS throttling and 95-300ms order requests -> ts-security-service / ts-preserve-service / ts-inside-payment-service / ts-seat-service / ts-travel-service calls to order-service slow -> user-facing preserve, payment and query flows degrade.\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 33,
+  "seconds": 340.0,
+  "input_tokens": 1333815,
+  "output_tokens": 26296,
+  "public_cost_usd": 0.0318,
+  "score": null,
+  "draft_scores": {}
+}

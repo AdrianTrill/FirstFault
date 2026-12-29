@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0030",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-auth-service\",\n    \"ts-auth-mongo\",\n    \"ts-ui-dashboard\",\n    \"ts-ticketinfo-service\",\n    \"ts-price-service\"\n  ],\n  \"reasoning\": \"Fault onset at 04:10:03 UTC (1705983003) is visible only through ts-auth-service. Its MongoDB call 'find ts-auth-mongo.user' changes abruptly: p90 1.5 ms -> 97 ms and 0/1982 calls in the 180-230 ms band before the fault versus 174/1967 (8.8%) after it, tightly clustered at 202-212 ms with multiples at ~410/615/820 ms and one 1.66 s call (first at fault+3.4 s). That ~205 ms quantization is the Linux TCP RTO_MIN, i.e. packet loss on a socket of the auth pod; the parent span UserRepository.findByUsername and POST /api/v1/users/login follow (median 222->302 ms, logins >1 s 0.9%->3.5%). The impairment is not confined to the DB path: matching ts-ui-dashboard nginx access logs to ts-auth-service login spans shows 34/947 (3.6%) login responses reaching the frontend 205-215 ms AFTER the auth-service span had already completed (0/974 before the fault, max 5 ms), while every other frontend endpoint (travel, travel2, order, admin-travel, preserve, consign) stayed at 0% >100 ms post-fault. A fault on ts-auth-mongo could not delay auth-service->frontend HTTP responses, so the lossy endpoint is the ts-auth-service pod itself (ts-auth-mongo is only the peer whose queries inherit the retransmissions, hence rank 2; ts-ui-dashboard is the only downstream victim that shows it). CPU (~14%), memory (~230 MB, no restart) and disk of ts-auth-service are flat and node metrics are normal, ruling out CPU/memory/disk stress or a crash, and no other service's DB calls (price, order, station, train, route, config) changed - the price-service socket drop and the ts-price-mongo 500 at 04:09:35 are a pre-fault distractor, as is the transient basic/ticketinfo latency blip at 04:09:30, which is why those appear only at the tail of the ranking.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 43,
+  "seconds": 498.0,
+  "input_tokens": 3158934,
+  "output_tokens": 43888,
+  "public_cost_usd": 0.0602,
+  "score": null,
+  "draft_scores": {}
+}

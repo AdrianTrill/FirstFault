@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0085",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"recommendationservice\",\n    \"frontend\",\n    \"productcatalogservice\",\n    \"frontend-external\",\n    \"checkoutservice\"\n  ],\n  \"reasoning\": \"The degradation starts in recommendationservice at the exact fault second (1705345765). Its container CPU jumps from ~2.4 cores to ~20 cores, i.e. exactly its 20-core spec-cpu-quota, and stays pinned there for ~73% of the post-fault samples, while RSS/working-set grow ~6 MB and file-backed cache/mapped-file go from 0 to ~2.3 MB, the footprint of an extra CPU-burning process started inside that container. No other container changes CPU or memory. This CPU starvation shows up as CFS throttling: recommendationservice istio latency p50 goes 7.3 ms -> 64.6 ms and p90 9.6 ms -> 93.0 ms, 2,245 of its ListRecommendations server spans are stalled ~86 ms, and 2,173 of those stalled spans end inside a single 10 ms band of the 100 ms period, the quota-refill signature of CPU throttling. The delay is generated inside recommendationservice, not downstream: its only dependency productcatalogservice is perfectly healthy (server spans ListProducts p50 11 us -> 11 us, GetProduct 9 us -> 9 us, p90 unchanged), and frontend calls to productcatalog, adservice, cartservice, currencyservice, shippingservice and checkoutservice are all flat (e.g. GetProduct 2.08 -> 2.19 ms, GetAds 2.86 -> 2.85 ms, PlaceOrder 305 -> 291 ms). Matching frontend client spans to recommendation server spans shows the extra ~85 ms lands before or during the recommendation handler while the response path stays ~1.5 ms, ruling out a network delay to the caller, and the rec->productcatalog client spans are only slow for the throttled subset, ruling out a network fault between the two. Impact propagates upward: frontend ListRecommendations client latency rises ~12x (7.5 ms -> 88.7 ms p50), product page latency goes ~160 ms -> ~220 ms and /cart ~200 ms -> ~243 ms (the two pages that call recommendationservice) while / and /cart/checkout are unchanged, and frontend istio p50 rises 0.183 s -> 0.237 s. Throughput (6,447 vs 6,457 ListRecommendations) and error rates are unchanged, so this is pure CPU-induced latency, not a crash or traffic surge. Causal chain: recommendationservice CPU saturation/throttling -> ListRecommendations stalls ~85-90 ms -> frontend product/cart page latency -> frontend-external user-visible slowdown. frontend and productcatalogservice only reflect or amplify the symptom, which is why they are ranked after recommendationservice.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 32,
+  "seconds": 233.9,
+  "input_tokens": 1333625,
+  "output_tokens": 28519,
+  "public_cost_usd": 0.0339,
+  "score": null,
+  "draft_scores": {}
+}

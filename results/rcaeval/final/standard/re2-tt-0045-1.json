@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0045",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-order-service\",\n    \"ts-seat-service\",\n    \"ts-travel-service\",\n    \"ts-security-service\",\n    \"ts-preserve-service\"\n  ],\n  \"reasoning\": \"ts-order-service is the root cause. At the 23:18:29Z injection its container CPU rises from a pre-fault median of 2.60 cores (mean 2.83, max 5.74) to its 40-core cgroup quota (post-fault median 39.99 cores) within about one minute, a 15.4x median jump; no other service shows a comparable CPU change (next-largest median increase is ~1.1x). At 23:18:32, three seconds after injection, the order-service container's mapped-file memory jumps from 32 KB to 4.64 MB and cache from 12.8 MB to 15.0 MB, consistent with a stress workload starting inside that pod. Order-service's own server-span p90 self-time rises about 15x (3.6 ms to 53.9 ms) and POST /api/v1/orderservice/order/tickets median latency rises 7.8x (4.4 ms to 34.2 ms), while its MongoDB driver child span 'find ts.orders' stays nearly flat (p90 2.56 ms to 2.86 ms, 1.12x) and ts-order-mongo CPU/memory remains unchanged; the bottleneck is therefore inside ts-order-service, not its database. The longer waits propagate to callers while their own self-time stays flat: ts-seat-service has 1,266 direct order calls after the fault and its p90 server duration rises 64 ms to 97 ms (1.50x, median 1.77x); ts-travel-service p90 rises 760 ms to 982 ms and the user-facing POST /travelservice/trips/left endpoint rises 771 ms to 988 ms p90 (672 ms to 906 ms median); ts-security-service p90 rises 55 ms to 110 ms (2.0x); and ts-preserve-service's user-facing POST /preserveservice/preserve rises 652 ms to 853 ms p90 (485 ms to 759 ms median). This is the chain ts-order-service CPU saturation -> seat/travel/security/preserve waiting -> higher UI latency. All observed UI responses remained HTTP 200, so this is a latency fault rather than an error fault. Ranks 2-5 are the strongest propagation victims (closest high-volume caller, next-hop travel path, direct booking-path caller, and booking aggregator), not independent root causes.\"\n}\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 49,
+  "seconds": 482.0,
+  "input_tokens": 3617796,
+  "output_tokens": 43718,
+  "public_cost_usd": 0.0624,
+  "score": null,
+  "draft_scores": {}
+}

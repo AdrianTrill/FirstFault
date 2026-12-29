@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re2-ob-0058",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"checkoutservice_latency\",\"checkoutservice\",\"emailservice_latency\",\"paymentservice_latency\",\"shippingservice_latency\",\"frontend\",\"checkoutservice_cpu\",\"cartservice_latency\",\"currencyservice_latency\",\"redis_diskio\"],\"reasoning\":\"At the inject time checkoutservice's own latency jumps from ~0.22 s to ~4.4 s and every outbound RPC span from checkoutservice acquires a uniform ~200 ms (GetProduct, GetCart, EmptyCart, GetQuote, ShipOrder, Charge, SendOrderConfirmation, Convert and even the OTel Export), so PlaceOrder p50 goes 97 ms -> 2250 ms while frontend's client view of PlaceOrder is ~203 ms larger still. All downstream server-side spans (currency Convert 0.14 ms, payment Charge 0.2 ms, email SendOrderConfirmation 0.25 ms) and frontend's direct calls (e.g. ShippingService/GetQuote 2.86 -> 2.89 ms) are unchanged, and checkoutservice CPU/mem/socket/workload stay flat, so emailservice/paymentservice/shippingservice latency rises (the top metric-anomaly scores) are client-side dilution effects of the same checkoutservice egress delay, not their own faults. redis_diskio's top score is a periodic 300 s burst present before and after inject (noise). Root cause: a ~200 ms network-latency fault on checkoutservice, best shown by checkoutservice_latency.\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 13,
+  "seconds": 60.1,
+  "input_tokens": 264258,
+  "output_tokens": 12109,
+  "public_cost_usd": 0.0146,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-tt-0028",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-auth-service\",\n    \"ts-auth-mongo\",\n    \"ts-ui-dashboard\",\n    \"ts-order-service\",\n    \"ts-order-other-service\"\n  ],\n  \"reasoning\": \"Fault onset is localized to ts-auth-service. Starting ~17 s after 18:10:53 UTC, its container memory jumps from ~245 MB to its 734 MB cgroup limit; RSS stays ~230 MB while page cache grows ~4 MB to ~487 MB, its block-I/O metric rises from ~4.4e4 to ~1.17e10 (>2.6e5x), and CPU rises from ~14.9 to ~37 (2.5x). The hosting node's disk-write/read metrics rise ~17x/from zero and correlate 0.93-0.96 with the auth block-I/O series. Traces localize the slowdown to auth's own login work: login p50 rises 223 ms -> 921 ms and p90 583 ms -> 1,637 ms, while the auth-to-Mongo query stays ~2.4-2.6 ms and residual login time outside Mongo rises 220 ms -> 909 ms. ts-auth-mongo CPU, memory and block I/O remain flat, strongly exonerating it; it is ranked second only because it is the sole upstream dependency capable of producing auth's symptoms. The only strong downstream signal is ts-ui-dashboard (p50 0.256 s -> 0.371 s; p90 0.496 s -> 1.399 s; 0.94 correlation with auth latency), which lags auth and is therefore an effect, not the origin. Order-service and order-other-service show only weak, uncorrelated latency drift and no resource anomaly; available error counters are zero and request volume is slightly lower, ruling out load-driven saturation. Ranks 2-5 are low-confidence alternatives/propagation points; ts-auth-service is the clear origin.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 57,
+  "seconds": 661.4,
+  "input_tokens": 4721661,
+  "output_tokens": 42592,
+  "public_cost_usd": 0.0668,
+  "score": null,
+  "draft_scores": {}
+}

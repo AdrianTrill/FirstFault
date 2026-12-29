@@ -1,0 +1,19 @@
+{
+  "agent": "reference",
+  "incident": "re2-ob-0026",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\"ranks\":[\"recommendationservice_diskio\",\"recommendationservice_mem\",\"recommendationservice_cpu\",\"recommendationservice_latency\",\"recommendationservice\",\"frontend_latency\",\"frontend\",\"productcatalogservice\",\"cartservice\",\"redis\"],\"reasoning\":\"At the exact inject time recommendationservice_diskio steps from exactly 0.0 (all 30 pre-injection samples) to ~9.4 GB/s and stays there — a binary, pod-unique signature (cartservice/checkoutservice diskio stay 0.0, adservice/redis flat). It is a disk I/O stress fault, and its consequences explain the other three step changes on the same pod: memory rises 47MB→471MB (10x, pinned near the ~450MiB cgroup ceiling and oscillating down to ~317MB, i.e. page-cache growth plus reclaim), cpu saturates 2.8→18.4 (write-syscall burn), and app latency inflates 9.6ms→181ms. Trace topology proves the fault is local to recommendationservice rather than the callee: recommendationservice's client span to ListProducts p90 rises 4.04→96.55ms while productcatalogservice's server-side ListProducts span stays flat at 0.01/0.02ms (and productcatalogservice cpu/mem/latency are unchanged). frontend is only a downstream victim (frontend→recommendationservice p90 9.55→145.97ms). trace_errors is empty, and there are zero error/OOM log matches, so this is resource starvation, not an error fault. redis_diskio's top metric score is a false positive — its spikes recur periodically before the injection too.\"}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 67.3,
+  "input_tokens": 148185,
+  "output_tokens": 8495,
+  "public_cost_usd": 0.0106,
+  "score": null,
+  "draft_scores": {}
+}

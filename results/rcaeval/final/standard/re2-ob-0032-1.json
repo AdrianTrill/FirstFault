@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0032",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"emailservice\",\n    \"checkoutservice\",\n    \"frontend\",\n    \"paymentservice\",\n    \"cartservice\"\n  ],\n  \"reasoning\": \"emailservice is the origin: 15s after the 07:11:45 injection its container memory jumps from 43MB to exactly its 256MB cgroup limit and stays pinned, cgroup memory-failcnt explodes from ~0 to ~33k while CPU bursts to several cores, and every other service's CPU/memory stays flat (|z|<1.2). emailservice server-side SendOrderConfirmation p95 rises 0.5ms->28ms, and the checkout-side client span for the same call rises 4.9ms->1.52s with up to 1.5s spent before the email handler even starts, showing the emailservice pod itself is starved. This propagates one hop to checkoutservice (PlaceOrder p95 218ms->1.63s, email share of PlaceOrder 3.4%->39.5%) and then to frontend (CheckoutService/PlaceOrder p95 221ms->1.63s); checkout logs independently show the payment->email-confirmation step going from 11ms median/15ms p95 to 122ms/1532ms, first slow at 07:11:53. Onset ordering (emailservice +11s, checkoutservice +23s, frontend later) and the absence of any errors (all statusCode 0, error counters 0) confirm a latency fault originating in emailservice, with checkoutservice/frontend only bearing its downstream effects.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 22,
+  "seconds": 840.6,
+  "input_tokens": 766681,
+  "output_tokens": 16951,
+  "public_cost_usd": 0.0221,
+  "score": null,
+  "draft_scores": {}
+}

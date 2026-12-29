@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re3-tt-0012",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n  \"ranks\": [\n    \"ts-auth-service\",\n    \"ts-auth-mongo\",\n    \"ts-ui-dashboard\",\n    \"ts-admin-travel-service\",\n    \"ts-order-other-service\"\n  ],\n  \"reasoning\": \"ts-auth-service is the origin of the failure, not a victim. It is the only service whose pods change at the fault time: a new ReplicaSet pod ts-auth-service-89d77f76b-h6fpt first logs at 17:54:42 (8 s after the 17:54:34 injection) and the old pod ts-auth-service-75dfb9459b-5dwch shuts down at 17:54:57; every other service keeps the same pod. Immediately after, logins through ts-ui-dashboard return 503 from 17:54:57 to 17:55:54, and from 17:56:01 onward every login returns HTTP 200 with only 75 bytes instead of the previous 353-380-byte JWT response (653/662 post-fault logins are 75 B). Log evidence matches this 1:1: the new pod logs \\\"LOGIN USER NEW:<user>\\\" 653 times and never logs a JWT token, whereas all 366 pre-fault logins logged a token and a USER ID. Because no client can obtain a valid token, JWT-protected calls start failing with 403 (ts-admin-travel-service error rate 0 -> 0.6 between 17:55:03 and 17:56:24, 26 istio errors; a 500 on orderOtherService refresh) and authenticated business traffic collapses: istio request rate falls to 7-16% of baseline for every other service (several to 0) while ts-auth-service request rate rises 1.9x (login retries) and its CPU goes from 4.5 to 12.4 (peak 79.3) and memory from 222 MB to 594 MB. ts-auth-mongo is healthy (CPU flat 0.38 -> 0.39, user lookups 2.1 ms -> 2.8 ms) and login latency is unchanged (~200 ms), so this is a functional regression introduced with the auth-service rollout, not a downstream slowdown or a datastore problem.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 37,
+  "seconds": 213.6,
+  "input_tokens": 2145731,
+  "output_tokens": 23727,
+  "public_cost_usd": 0.0369,
+  "score": null,
+  "draft_scores": {}
+}

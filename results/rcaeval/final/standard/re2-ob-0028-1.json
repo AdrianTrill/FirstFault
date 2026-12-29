@@ -1,0 +1,19 @@
+{
+  "agent": "standard",
+  "incident": "re2-ob-0028",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "{\n \"ranks\": [\n  \"recommendationservice\",\n  \"frontend\",\n  \"productcatalogservice\",\n  \"frontend-external\",\n  \"cartservice\"\n ],\n \"reasoning\": \"Fault injected 01:13:16Z (1705540396). recommendationservice is the origin, not a victim. Only its container metrics break at the injection: CPU median 2.82 -> peak 19.60 (~7x, +17s to +170s), memory 47.4MB -> 59.8MB (+26%), sockets 4 -> 11, and a disk-IO burst from 0 to 3.05e5; every other service stayed flat (CPU ratio <=1.29, sockets unchanged). Load was unchanged (reco ~9.1 log recvs/s and 5 product_ids per request before and during), so the CPU surge is intrinsic, not traffic-driven. Its own server spans degrade first and hardest: p90 4.24ms -> 99.4ms (23x), p99 6.48ms -> 198.8ms (31x), max 1.2s, and Istio latency-90 9.6ms -> 232ms; 434 slow frontend->reco client spans vs <=12 for any other dependency. The delay is inside the reco process, not downstream: the gap between the frontend sending the request and the reco server span starting jumps p90 2.9ms -> 87ms while the response-path gap stays ~3ms (request queueing/scheduling starvation), and reco's client call to productcatalogservice inflates to p99 97.5ms although productcatalog server spans stay at 0.02ms p90/0.06ms p99 (CPU-starved thread, innocent callee). Frontend is the main victim/second-ranked: its ListRecommendations client span p90 rises 8.3ms -> 140ms (16.9x), root span p50 44.3ms -> 83.0ms and p90 130.5ms -> 223.3ms, while all its other dependencies are untouched in the same window (Ad/GetAds 3.17->3.25ms, Cart/GetCart 4.21->4.27ms, Currency/Convert 5.13->5.39ms, ProductCatalog/GetProduct 3.09->3.16ms, Shipping/GetQuote 2.92->2.98ms), which rules out a frontend-wide fault. productcatalogservice ranks third only because reco's client-side view of it looks slow while its server-side spans and CPU are unchanged; frontend-external (user-facing entry point) and cartservice (p99 client latency 22.5->62.8ms, caused by frontend stalls co-occurring with slow reco spans in the same traces) are downstream bystanders. Causal chain: recommendationservice CPU saturation -> reco request queueing and handler slowdown -> frontend ListRecommendations latency p90 8->140ms -> frontend root latency p50 44->83ms -> user-facing frontend-external latency. No errors were logged anywhere, consistent with a pure saturation/latency fault; degradation is confined to +13s..+178s after injection and then recovers.\"\n}",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 27,
+  "seconds": 278.1,
+  "input_tokens": 1192353,
+  "output_tokens": 21759,
+  "public_cost_usd": 0.0291,
+  "score": null,
+  "draft_scores": {}
+}
