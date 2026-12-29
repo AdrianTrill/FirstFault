@@ -5,7 +5,6 @@ from statistics import mean
 from typing import Any
 
 from pydantic import BaseModel
-from scipy.stats import bootstrap
 
 RESAMPLES = 10_000
 SEED = 42
@@ -31,6 +30,9 @@ def confidence_interval(values: Mapping[str, float]) -> Interval:
     sample = list(values.values())
     if len(set(sample)) == 1:
         return Interval(mean=sample[0], low=sample[0], high=sample[0])
+    # Loading SciPy takes a second, and most commands don't need it.
+    from scipy.stats import bootstrap
+
     result: Any = bootstrap(
         (sample,),
         lambda resample: float(mean(resample)),

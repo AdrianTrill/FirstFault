@@ -44,6 +44,7 @@ NEW_PODS = """
 RESTARTED = """
     SELECT DISTINCT name FROM changes
     WHERE field LIKE '%restartedAt' AND abs(epoch(time) - epoch($edited::TIMESTAMP)) <= 60
+    ORDER BY name
 """
 SAME_EDIT = """
     SELECT DISTINCT kind, namespace, name FROM changes
@@ -60,7 +61,7 @@ class Flaw(BaseModel, frozen=True):
     kind: Literal["never loaded", "not recorded", "no effect", "incomplete"]
     explanation: str
     # What did break the application, if the data shows it.
-    instead: frozenset[str] = frozenset()
+    instead: tuple[str, ...] = ()
 
 
 def find_flaws(incidents: Iterable[str], data: DataFolder) -> dict[str, Flaw]:
@@ -127,7 +128,7 @@ def _never_loaded(
                         kind="never loaded",
                         explanation=f"{workload} copies {name} only when it starts, and it didn't "
                         f"restart after the edit at {edited:%H:%M:%S}",
-                        instead=frozenset(restarted for (restarted,) in rows),
+                        instead=tuple(restarted for (restarted,) in rows),
                     )
 
 

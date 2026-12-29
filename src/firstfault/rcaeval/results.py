@@ -5,7 +5,6 @@ from statistics import mean
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
-from scipy.stats import binomtest
 
 from firstfault.rcaeval.cases import CaseFolder
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
@@ -105,6 +104,9 @@ def _rate(scores: Mapping[str, float]) -> Interval:
     """Give yes-or-no results an exact interval. A bootstrap sees no doubt in a perfect score."""
     if not set(scores.values()) <= {0, 1}:
         return confidence_interval(scores)
+    # Loading SciPy takes a second, and most commands don't need it.
+    from scipy.stats import binomtest
+
     right, cases = int(sum(scores.values())), len(scores)
     exact: Any = binomtest(right, cases).proportion_ci()
     return Interval(mean=right / cases, low=float(exact.low), high=float(exact.high))

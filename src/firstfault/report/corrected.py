@@ -17,7 +17,7 @@ POD_SUFFIX = re.compile(r"-[a-z0-9]{6,10}-[a-z0-9]{5}$")
 def correct(runs: Sequence[RunRecord], flaws: Mapping[str, Flaw]) -> list[RunRecord]:
     """Score the runs again, with what broke the application where the data shows it."""
     return [
-        run.model_copy(update={"score": Score(value=_score(run, flaws[run.incident].instead))})
+        run.model_copy(update={"score": Score(value=_score(run, set(flaws[run.incident].instead)))})
         if run.incident in flaws and flaws[run.incident].instead
         else run
         for run in runs

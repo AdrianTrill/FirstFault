@@ -72,7 +72,7 @@ def test_an_edit_that_its_reader_never_loads_did_not_break_anything(
 
     assert flaw
     assert flaw.kind == "never loaded"
-    assert flaw.instead == {"payment"}
+    assert flaw.instead == ("payment",)
     assert flaw.explanation.startswith(NEVER_LOADED)
 
     cluster.execute("INSERT INTO metrics VALUES ('server-6b8d7c5f4d-abcde', ?)", [LATER])
@@ -143,7 +143,7 @@ def answered(incident: str, score: float, agent: str, *names: str) -> RunRecord:
 
 
 def test_a_corrected_answer_rewards_whoever_named_what_broke() -> None:
-    flaw = Flaw(kind="never loaded", explanation=NEVER_LOADED, instead=frozenset({"payment"}))
+    flaw = Flaw(kind="never loaded", explanation=NEVER_LOADED, instead=("payment",))
     twin = Flaw(kind="incomplete", explanation="")
     runs = [
         answered("A", 0.0, "baseline", "Deployment/payment"),
@@ -158,7 +158,7 @@ def test_a_corrected_answer_rewards_whoever_named_what_broke() -> None:
 
 
 def test_the_report_compares_the_agents_with_and_without_flawed_answers() -> None:
-    flaw = Flaw(kind="never loaded", explanation=NEVER_LOADED, instead=frozenset({"payment"}))
+    flaw = Flaw(kind="never loaded", explanation=NEVER_LOADED, instead=("payment",))
     runs = [
         *(answered(name, 0.0, "baseline", "Deployment/payment") for name in "AB"),
         *(answered(name, 1.0, "firstfault", "ConfigMap/flags") for name in "AB"),

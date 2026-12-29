@@ -18,7 +18,7 @@ With [uv](https://docs.astral.sh/uv/) installed, this needs no cluster and no AP
 uvx --from git+https://github.com/AdrianTrill/FirstFault firstfault demo
 ```
 
-It makes up the outage of a small shop, investigates it, and opens [this page](https://adriantrill.github.io/FirstFault/example.html) in your browser. Only the model's answers are a recording, taken from a real run. The 37,736 rows of data are made up on the spot, and every query and every check really runs.
+It makes up the outage of a small shop, investigates it, and opens [this page](https://adriantrill.github.io/FirstFault/example.html) in your browser. Only the model's answers are a recording, taken from a real run. The 37,736 rows of data are made up on the spot, and every query and every check really runs. The first start downloads about 130 MB.
 
 [<img src="web/src/assets/page.png" width="840" alt="The page of an investigation. It names payment as the root cause, shows that its BANK_URL was changed from port 8080 to 8081, and draws how the failure reached checkout and web. Three other suspects are marked as symptom or unrelated.">](https://adriantrill.github.io/FirstFault/example.html)
 
@@ -176,7 +176,7 @@ Code compares every expected answer with the recorded data, without looking at a
 | What is wrong | Scenarios |
 | --- | --- |
 | **The cause never took effect.** Somebody switches on a feature flag, such as "every payment fails". But the flag server copies its settings only when it starts, and it wasn't restarted. The outage came from restarting the service that uses the flag. | 2, 4 to 9, 11 to 15 |
-| **The cause was never recorded.** The recording ends first. | 3, 26, 27 |
+| **The cause was never recorded.** Nothing in the data shows the edit or the experiment that is supposed to be behind it. | 3, 26, 27 |
 | **The cause does nothing.** A network policy called `frontend-block-all-ports` has one empty rule, which in Kubernetes [allows all traffic](https://kubernetes.io/docs/concepts/services-networking/network-policies/#allow-all-ingress-traffic). | 31 |
 | **Half of the answer is missing.** `cart` got the same broken setting as `ad`, eight seconds later. All agents named both in every run, and got 50%. | 33 |
 
@@ -216,7 +216,7 @@ A model decides whether a named entity is one of the expected ones. As a check, 
 
 ### Where it fails
 
-- **Nothing to find (9 runs of every agent).** In Scenario-3, Scenario-26 and Scenario-27, the expected cause isn't in the recorded data. The experiment appears nowhere, or the recording ends before the flag is switched on.
+- **Nothing to find (9 runs of every agent).** In Scenario-3, Scenario-26 and Scenario-27, the expected cause isn't in the recorded data.
 - **The expected answer is wrong (5 runs of FirstFault, 2 of the version with one conversation).** These are Scenario-12 and Scenario-31, see [above](#what-is-wrong-with-some-of-the-answers).
 - **Dismissed by its own test (4 runs of FirstFault).** Three are Scenario-80, a network fault between two services.
 - **The victim instead of the cause (1 run each).** In Scenario-38, both named the Kafka deployment that had far too many replicas, not the autoscaler that had added them.
