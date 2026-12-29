@@ -1,0 +1,322 @@
+"""The match against HolmesGPT, with a made-up case and stand-ins for kubectl, tools and model."""
+
+import json
+import sys
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Thread
+from typing import Any
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+import yaml
+from pydantic import SecretStr
+
+from fakes import FakeModel, say, use
+from firstfault.holmes import cases, judge, tools
+from firstfault.holmes.cases import Case, load_case, load_selection
+from firstfault.holmes.cluster import MARK, Cluster, SetupError
+from firstfault.holmes.judge import JudgedRun, JudgedStore, JudgeError, judge_runs
+from firstfault.holmes.match import Match
+from firstfault.holmes.meter import Meter
+from firstfault.holmes.results import FIRSTFAULT, HOLMESGPT, compare, to_markdown
+from firstfault.holmes.tools import Start
+from firstfault.runs import Outcome
+from firstfault.scoring.score import Score
+from firstfault.settings import ModelSettings
+
+KEY = "made-up-key"
+# Keeps a file for every namespace, and writes down what it was asked to do.
+KUBECTL = """#!{python}
+import json, sys
+from pathlib import Path
+here = Path(__file__).parent
+with (here / "calls.txt").open("a") as calls:
+    calls.write(" ".join(sys.argv[1:]) + "\\n")
+spaces = here / "namespaces"
+if sys.argv[1:3] == ["get", "namespaces"]:
+    print(json.dumps({{"items": [{{"metadata": {{"name": p.name}}}} for p in spaces.iterdir()]}}))
+elif sys.argv[1:3] == ["create", "namespace"]:
+    (spaces / sys.argv[3]).touch()
+elif sys.argv[1:3] == ["delete", "namespace"]:
+    (spaces / sys.argv[3]).unlink()
+"""
+
+
+class ModelServer(BaseHTTPRequestHandler):
+    """Answers every question, unless it holds the word that makes the server fail."""
+
+    asked: list[tuple[str, dict[str, Any]]]
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.asked.append((self.headers["Authorization"], body))
+        details = {"reasoning_tokens": 5}
+        usage = {
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "completion_tokens_details": details,
+        }
+        text = json.dumps({"usage": usage}).encode()
+        self.send_response(503 if "outage" in json.dumps(body) else 200)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+    def log_message(self, *_: object) -> None: ...
+
+
+class Script:
+    """Stands in for a tool: a small program that asks the model once and writes its answer."""
+
+    package = "none"
+
+    def __init__(self, name: str, program: str) -> None:
+        self.name = name
+        self.program = program
+
+    def start(self, question: str, url: str, model: str, home: Path) -> Start:
+        return Start([sys.executable, "-c", self.program, question], {"MODEL": f"{url} {model}"})
+
+    def answer(self, home: Path) -> str | None:
+        path = home / "answer.txt"
+        return path.read_text() if path.exists() else None
+
+
+ASK = """
+import json, os, sys, urllib.request
+url, model = os.environ["MODEL"].split()
+body = json.dumps({"model": model, "question": sys.argv[1], "temperature": 0}).encode()
+urllib.request.urlopen(urllib.request.Request(url + "/chat/completions", body)).read()
+"""
+SOLVES = ASK + 'open("answer.txt", "w").write(os.environ["HOME"] + " " + os.getcwd())'
+
+
+@pytest.fixture
+def model_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModelSettings]:
+    monkeypatch.setattr(ModelServer, "asked", [], raising=False)
+    with HTTPServer(("127.0.0.1", 0), ModelServer) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/v1/"
+        yield ModelSettings(base_url=url, api_key=SecretStr(KEY), name="fake")
+        server.shutdown()
+
+
+@pytest.fixture
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder with a kubectl that comes before any real one."""
+    folder = tmp_path / "machine"
+    (folder / "namespaces").mkdir(parents=True)
+    (folder / "namespaces" / MARK).touch()
+    (folder / "kubectl").write_text(KUBECTL.format(python=sys.executable))
+    (folder / "kubectl").chmod(0o755)
+    monkeypatch.setenv("PATH", str(folder), prepend=":")
+    return folder
+
+
+@pytest.fixture
+def case(tmp_path: Path) -> Case:
+    folder = tmp_path / cases.FIXTURES / "01_shop"
+    folder.mkdir(parents=True)
+    (folder / "shop.txt").write_text("bank")
+    document = {
+        "user_prompt": "Why can nobody pay?",
+        "expected_output": "The bank is closed",
+        "before_test": "kubectl create namespace $(cat shop.txt)\nkubectl create namespace extra",
+        "after_test": "kubectl delete namespace bank",
+    }
+    (folder / "test_case.yaml").write_text(yaml.safe_dump(document))
+    return load_case("01_shop", tmp_path)
+
+
+def test_every_case_is_used_or_left_out_for_one_reason() -> None:
+    selection = load_selection()
+
+    names = [*selection.chosen, *selection.trial, *sum(selection.left_out.values(), ())]
+    assert len(names) == len(set(names))
+    assert len(selection.chosen) == 48
+    assert selection.graded_for_wording < set(selection.chosen)
+
+
+@pytest.mark.usefixtures("machine")
+def test_a_cluster_without_the_mark_is_never_touched(machine: Path) -> None:
+    (machine / "namespaces" / MARK).rename(machine / "namespaces" / "production")
+
+    with pytest.raises(SetupError, match="kubectl create namespace throwaway"):
+        Cluster()
+
+    assert (machine / "calls.txt").read_text() == "get namespaces --output=json\n"
+
+
+def test_a_case_leaves_nothing_behind(machine: Path, case: Case) -> None:
+    cluster = Cluster()
+    cluster.break_it(case)
+    broken = {path.name for path in (machine / "namespaces").iterdir()}
+    cluster.clean(case)
+
+    assert broken == {MARK, "bank", "extra"}
+    assert [path.name for path in (machine / "namespaces").iterdir()] == [MARK]
+    assert "delete events --all --all-namespaces" in (machine / "calls.txt").read_text()
+
+
+def test_a_script_that_hangs_is_a_setup_failure(
+    machine: Path, case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("firstfault.holmes.cluster.SCRIPT_SECONDS", 1)
+    hanging = case.model_copy(update={"setup": "sleep 60", "cleanup": "sleep 60"})
+    cluster = Cluster()
+
+    with pytest.raises(SetupError, match="it took over 1 seconds"):
+        cluster.break_it(hanging)
+    (machine / "namespaces" / "bank").touch()
+    cluster.clean(hanging)
+
+    assert [path.name for path in (machine / "namespaces").iterdir()] == [MARK]
+
+
+def test_both_tools_get_the_same_settings_and_never_the_key(model_server: ModelSettings) -> None:
+    with Meter(model_server) as meter:
+        body = json.dumps({"model": "fake", "temperature": 0.0}).encode()
+        urlopen(Request(f"{meter.url('run-1')}/chat/completions", body)).read()
+        with pytest.raises(HTTPError, match="503"):
+            urlopen(Request(f"{meter.url('run-2')}/chat/completions", b'{"model": "outage"}'))
+
+    [(key, asked), _] = ModelServer.asked
+    assert key == f"Bearer {KEY}"
+    assert (asked["temperature"], asked["reasoning_effort"]) == (1.0, "high")
+    [call] = meter.calls["run-1"]
+    assert (call.input, call.answer, call.reasoning) == (100, 15, 5)
+    assert (meter.failures["run-1"], meter.failures["run-2"]) == (0, 1)
+
+
+@pytest.mark.usefixtures("machine")
+def test_both_tools_play_on_the_same_broken_cluster(
+    case: Case, model_server: ModelSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SOME_SECRET", "private")
+    leaks = 'import os; open("answer.txt", "w").write(str("SOME_SECRET" in os.environ))'
+    results = JudgedStore(tmp_path / "results", repeats=2)
+    with Meter(model_server) as meter:
+        players = (Script(FIRSTFAULT, SOLVES), Script(HOLMESGPT, leaks))
+        Match(Cluster(), meter, players, results).play(case)
+
+    ours = [run for run in results.load() if run.agent == FIRSTFAULT]
+    theirs = [run for run in results.load() if run.agent == HOLMESGPT]
+    homes = {str(run.outcome.answer).split()[0] for run in ours}
+    assert len(ours) == len(theirs) == len(homes) == 2
+    assert str(Path.home()) not in homes
+    assert {run.outcome.answer for run in theirs} == {"False"}
+    assert (ours[0].turns, ours[0].input_tokens, ours[0].output_tokens) == (1, 100, 20)
+
+
+@pytest.mark.usefixtures("machine")
+def test_only_the_setup_is_excused(case: Case, model_server: ModelSettings, tmp_path: Path) -> None:
+    results = JudgedStore(tmp_path / "results", repeats=1)
+    during_outage = case.model_copy(update={"name": "02_outage", "question": "outage"})
+    impossible = case.model_copy(update={"name": "03_impossible", "setup": "exit 1"})
+    crashes, asks = Script(FIRSTFAULT, "raise SystemExit(1)"), Script(HOLMESGPT, SOLVES)
+    with Meter(model_server) as meter:
+        match = Match(Cluster(), meter, (crashes, asks), results)
+        for each in (during_outage, impossible):
+            match.play(each)
+
+    # A tool that crashes has failed. A tool that the model's server let down plays again.
+    [run] = results.load()
+    assert (run.agent, run.incident, run.outcome.answer) == (FIRSTFAULT, "02_outage", None)
+    log = (results.root / "setup-failures.jsonl").read_text()
+    assert "ModelServerError" in log
+    assert "SetupError" in log
+
+
+def test_holmesgpt_starts_with_the_settings_of_its_own_tests(tmp_path: Path) -> None:
+    holmes = tools.HolmesGPT(context_window=1000)
+
+    start = holmes.start("Why?", "http://meter/v1", "fake", tmp_path)
+    (tmp_path / "answer.json").write_text('{"result": "The bank is closed."}')
+
+    config = yaml.safe_load((tmp_path / ".holmes" / "config.yaml").read_text())
+    assert start.command[1:4] == ["ask", "Why?", "--no-interactive"]
+    assert start.environment["OPENAI_API_BASE"] == "http://meter/v1"
+    assert config["toolsets"]["bash"]["config"]["builtin_allowlist"] == "extended"
+    assert holmes.answer(tmp_path) == "The bank is closed."
+
+
+def test_firstfaults_answer_is_its_report(tmp_path: Path) -> None:
+    folder = tmp_path / ".firstfault" / "kind-kind" / "2025-01-01-100000"
+    folder.mkdir(parents=True)
+
+    assert tools.FirstFault().answer(tmp_path) is None
+    (folder / "report.txt").write_text("ROOT CAUSE")
+    assert tools.FirstFault().answer(tmp_path) == "ROOT CAUSE"
+
+
+def played(tool: str, case: str, answer: str | None, score: float | None = None) -> JudgedRun:
+    return JudgedRun(
+        agent=tool,
+        incident=case,
+        repeat=1,
+        model="fake",
+        outcome=Outcome(answer=answer, finished=answer is not None),
+        turns=5,
+        seconds=60,
+        input_tokens=1000,
+        output_tokens=100,
+        public_cost_usd=0.01,
+        score=None if score is None else Score(value=score),
+    )
+
+
+@pytest.mark.anyio
+async def test_the_majority_of_three_votes_decides(
+    case: Case, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(judge, "load_case", lambda _: case)
+    results = JudgedStore(tmp_path / "results")
+    results.save(played(FIRSTFAULT, "01_shop", "The bank has {{expected}} closed."))
+    results.save(played(HOLMESGPT, "01_shop", None))
+    yes = use("select_choice", reasons="It is there.", choice="A")
+    no = use("select_choice", reasons="It is missing.", choice="B")
+    model = FakeModel(yes, say("Let me think."), no, yes)
+
+    await judge_runs(results, model)
+
+    ours, theirs = results.load()
+    assert ours.score is not None
+    assert theirs.score is not None
+    assert (ours.score.value, theirs.score.value) == (1.0, 0.0)
+    assert [vote.choice for vote in ours.votes] == ["A", "B", "A"]
+    prompt = str(model.calls[0][0][0].content)
+    assert "- The bank is closed\n" in prompt
+    assert "The bank has {{expected}} closed." in prompt
+
+
+@pytest.mark.anyio
+async def test_a_judge_without_a_verdict_leaves_the_answer_unscored(case: Case) -> None:
+    with pytest.raises(JudgeError):
+        await judge.ask(case, "The bank is closed.", FakeModel())
+
+
+def test_the_report_pairs_both_tools_by_case() -> None:
+    selection = load_selection()
+    [wording, *_] = sorted(selection.graded_for_wording)
+    cause = next(name for name in selection.chosen if name not in selection.graded_for_wording)
+    runs = [
+        played(FIRSTFAULT, cause, "Yes", 1.0),
+        played(HOLMESGPT, cause, "No", 0.0),
+        played(FIRSTFAULT, wording, "No", 0.0),
+        played(HOLMESGPT, wording, "Yes", 1.0),
+    ]
+
+    everything, only_cause, with_wording = compare(runs, selection)
+
+    assert (everything.cases, everything.lead.mean) == (2, 0)
+    assert (only_cause.firstfault, only_cause.holmesgpt) == (1, 0)
+    assert (with_wording.firstfault, with_wording.holmesgpt) == (0, 1)
+    assert f"| {cause} | 100% | 0% |" in to_markdown(runs, selection)
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"

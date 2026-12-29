@@ -1,0 +1,120 @@
+"""Lets both tools investigate the same broken cluster at the same time."""
+
+import os
+import subprocess
+import time
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from firstfault.holmes.cases import Case
+from firstfault.holmes.cluster import Cluster, SetupError
+from firstfault.holmes.meter import Meter
+from firstfault.holmes.tools import Tool
+from firstfault.model import public_cost
+from firstfault.runs import Outcome, RunRecord, RunStore
+
+# Far more than either tool ever needs. Without it, a tool that hangs would stop the match.
+LONGEST_RUN = 1200
+KEPT = ("PATH", "KUBECONFIG", "LANG")
+
+
+class ModelServerError(RuntimeError):
+    """The model's server failed during a run that gave no answer, so the run is repeated."""
+
+
+@dataclass(frozen=True)
+class Match:
+    cluster: Cluster
+    meter: Meter
+    tools: Sequence[Tool]
+    results: RunStore
+
+    def play(self, case: Case) -> None:
+        """Play the missing runs of one case. A setup failure is logged, and never scored."""
+        missing = [
+            (tool, repeat)
+            for tool in self.tools
+            for _, repeat in self.results.missing(tool.name, [case.name])
+        ]
+        if not missing:
+            return
+        try:
+            self.cluster.break_it(case)
+            with ThreadPoolExecutor(len(missing)) as pool:
+                for tool, repeat in missing:
+                    pool.submit(self._attempt, tool, case, repeat)
+        except SetupError as error:
+            print(error, flush=True)
+            self.results.log_setup_failure("cluster", case.name, 0, error)
+        finally:
+            self.cluster.clean(case)
+
+    def _attempt(self, tool: Tool, case: Case, repeat: int) -> None:
+        try:
+            record = self._run(tool, case, repeat)
+        except ModelServerError as error:
+            self.results.log_setup_failure(tool.name, case.name, repeat, error)
+            return
+        self.results.save(record)
+        ending = "answered" if record.outcome.finished else "no answer"
+        print(
+            f"{tool.name} {case.name} #{repeat}: {ending}, {record.turns} calls, "
+            f"{record.seconds:.0f} s",
+            flush=True,
+        )
+
+    def _run(self, tool: Tool, case: Case, repeat: int) -> RunRecord:
+        run = f"{tool.name}-{case.name}-{repeat}"
+        self.meter.forget(run)
+        model = self.meter.model.name
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            start = tool.start(case.question, self.meter.url(run), model, home)
+            clock = time.monotonic()
+            said = _call(start.command, _environment(home) | start.environment, home)
+            seconds = time.monotonic() - clock
+            answer = tool.answer(home)
+        if answer is None and self.meter.failures[run]:
+            raise ModelServerError
+        if answer is None:
+            print(f"{run} said: {said[-1000:]}", flush=True)
+        calls = self.meter.calls[run]
+        return RunRecord(
+            agent=tool.name,
+            incident=case.name,
+            repeat=repeat,
+            model=model,
+            outcome=Outcome(answer=answer, finished=answer is not None),
+            turns=len(calls),
+            seconds=round(seconds, 1),
+            input_tokens=sum(call.input for call in calls),
+            output_tokens=sum(call.output for call in calls),
+            public_cost_usd=round(public_cost(calls), 4),
+        )
+
+
+def _environment(home: Path) -> dict[str, str]:
+    kubeconfig = str(Path.home() / ".kube" / "config")
+    kept = {name: os.environ[name] for name in KEPT if name in os.environ}
+    return {"KUBECONFIG": kubeconfig} | kept | {"HOME": str(home)}
+
+
+def _call(command: list[str], environment: dict[str, str], home: Path) -> str:
+    try:
+        done = subprocess.run(
+            command,
+            cwd=home,
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            timeout=LONGEST_RUN,
+        )
+    except subprocess.TimeoutExpired:
+        return "it took too long"
+    return done.stdout

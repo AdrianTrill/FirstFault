@@ -1,0 +1,70 @@
+"""The commands of the match against HolmesGPT: firstfault holmes download, play, score, report."""
+
+import asyncio
+from typing import Annotated
+
+import typer
+
+from firstfault.data.download import is_frozen
+from firstfault.holmes.cases import FOLDER, download_cases, load_case, load_selection
+from firstfault.holmes.cluster import Cluster, SetupError
+from firstfault.holmes.judge import JudgedStore, judge_runs
+from firstfault.holmes.match import Match
+from firstfault.holmes.meter import Meter
+from firstfault.holmes.results import to_markdown
+from firstfault.holmes.tools import FirstFault, HolmesGPT, install
+from firstfault.model import ModelClient
+from firstfault.settings import REPOSITORY, ModelSettings
+
+app = typer.Typer(
+    no_args_is_help=True, help="A match against HolmesGPT, on HolmesGPT's own test cases."
+)
+RESULTS = JudgedStore(REPOSITORY / "results" / "holmesgpt")
+TRIAL = JudgedStore(FOLDER / "trial", repeats=1)
+
+Trial = Annotated[bool, typer.Option("--trial", help="Use the three cases that don't count.")]
+
+
+@app.command()
+def download() -> None:
+    """Get HolmesGPT's test cases, and both tools in the versions that are compared."""
+    download_cases()
+    for tool in (FirstFault(), HolmesGPT(0)):
+        install(tool)
+
+
+@app.command()
+def play(
+    trial: Trial = False,
+    only: Annotated[list[str] | None, typer.Option(help="Just this case. Repeatable.")] = None,
+) -> None:
+    """Break the current cluster in 48 ways, and let both tools find the cause three times each."""
+    if not trial and not is_frozen(REPOSITORY):
+        raise typer.BadParameter("Only frozen code may play the cases that count")
+    selection, settings = load_selection(), ModelSettings()
+    try:
+        cluster = Cluster()
+    except SetupError as error:
+        typer.echo(error, err=True)
+        raise typer.Exit(1) from error
+    with Meter(settings) as meter:
+        tools = (FirstFault(), HolmesGPT(settings.context_window))
+        match = Match(cluster, meter, tools, TRIAL if trial else RESULTS)
+        for name in only or (selection.trial if trial else selection.chosen):
+            match.play(load_case(name))
+
+
+@app.command()
+def score(trial: Trial = False) -> None:
+    """Judge the answers that have no verdict yet."""
+    judge = ModelClient(ModelSettings(), effort="high")
+    asyncio.run(judge_runs(TRIAL if trial else RESULTS, judge))
+
+
+@app.command()
+def report(trial: Trial = False) -> None:
+    """Show how often each tool passed, and save it next to the runs."""
+    results = TRIAL if trial else RESULTS
+    text = to_markdown(results.load(), load_selection())
+    (results.root / "summary.md").write_text(text, "utf-8")
+    typer.echo(text)

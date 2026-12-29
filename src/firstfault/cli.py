@@ -14,6 +14,7 @@ from firstfault.commands import play
 from firstfault.data.download import DataFolder, LockedIncidentError, download_incidents
 from firstfault.data.split import load_split
 from firstfault.harness import Harness, Investigate
+from firstfault.holmes.cli import app as holmes
 from firstfault.live import cli as live
 from firstfault.model import ModelClient
 from firstfault.rcaeval.cli import app as rcaeval
@@ -40,6 +41,7 @@ The other agents' runs are from the final test."""
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 app.add_typer(rcaeval, name="rcaeval")
+app.add_typer(holmes, name="holmes")
 app.command()(live.demo)
 app.command()(live.investigate)
 app.command()(live.record)
