@@ -6,7 +6,7 @@ export function ReplayPlayer({ replay }: { replay: Replay }) {
   return (
     <section
       id="replay"
-      className="bg-slate-950 px-4 py-20 text-slate-300 [color-scheme:dark] sm:px-6 lg:py-28"
+      className="overflow-x-clip bg-slate-950 px-4 py-20 text-slate-300 [color-scheme:dark] sm:px-6 lg:py-28"
     >
       <div className="mx-auto max-w-7xl">
         <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-6">

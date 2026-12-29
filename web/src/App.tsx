@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { Flaw } from './components/Flaw.tsx'
 import { Hero } from './components/Hero.tsx'
 import { TryIt } from './components/TryIt.tsx'
 import { Method } from './components/Method.tsx'
@@ -40,6 +41,7 @@ export default function App() {
       <main>
         <ReplayPlayer replay={replay} />
         <ResultsSection results={results} />
+        <Flaw results={results} />
         <SecondBenchmark players={players} />
         <TryIt />
         <Method />

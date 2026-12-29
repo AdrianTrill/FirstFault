@@ -10,7 +10,7 @@ const FAIRNESS = [
 
 export function Method() {
   return (
-    <section id="method" className="px-4 pt-20 pb-10 sm:px-6 lg:pt-28">
+    <section id="method" className="bg-slate-50 px-4 pt-20 pb-10 sm:px-6 lg:pt-28">
       <div className="mx-auto max-w-7xl">
         <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
           How the test stays fair

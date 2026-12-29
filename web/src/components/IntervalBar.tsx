@@ -13,7 +13,7 @@ export function IntervalBar({ label, value, strong }: Props) {
   const [bar, seen] = useSeen<HTMLDivElement>()
   return (
     <div>
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className={strong ? 'font-semibold text-slate-900' : ''}>{label}</span>
         <span className="text-sm whitespace-nowrap text-slate-500 tabular-nums">
           <b className="text-lg text-slate-900">{percent(value.mean)}</b> ({percent(value.low)} to{' '}

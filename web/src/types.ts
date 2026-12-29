@@ -122,6 +122,21 @@ export interface Results {
   confirmed_names: number
   incidents: IncidentScores[]
   version_2: number
+  /** Incidents whose expected answer doesn't fit the data. */
+  flaws: Record<string, { kind: string; explanation: string }>
+  as_scored: Comparison
+  /** With what the data shows as the answer where a flag never took effect. */
+  corrected: Comparison
+  /** Only the incidents without a flaw. */
+  sound: Comparison
+}
+
+/** The standard agent and FirstFault on some of the incidents. */
+export interface Comparison {
+  incidents: number
+  baseline: number
+  firstfault: number
+  lead: Interval
 }
 
 /** An agent's result on the second benchmark. */

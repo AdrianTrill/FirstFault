@@ -13,11 +13,12 @@ export function Command({ children: command }: { children: string }) {
   return (
     <div className="flex items-center gap-2 rounded-xl bg-slate-900 py-2 pr-2 pl-4 text-slate-100">
       <code translate="no" className="min-w-0 flex-1 py-2 font-mono text-sm wrap-anywhere">
-        {command.split('/').map((part, index) => (
+        {/* A line may end after a space or a slash, but not inside "--open". */}
+        {command.split(/(?<=[ /])/).map((part, index) => (
           <Fragment key={index}>
-            {index > 0 && '/'}
             <wbr />
-            {part}
+            <span className="sm:whitespace-nowrap">{part.trimEnd()}</span>
+            {part.endsWith(' ') && ' '}
           </Fragment>
         ))}
       </code>

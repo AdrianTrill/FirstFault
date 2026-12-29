@@ -1,4 +1,4 @@
-import type { IncidentScores } from '../types.ts'
+import type { IncidentScores, Results } from '../types.ts'
 import { useSeen } from '../useSeen.ts'
 import { ScoreCell } from './ScoreCell.tsx'
 
@@ -8,8 +8,13 @@ const AGENTS = [
   { key: 'firstfault', label: 'FirstFault' },
 ] as const
 
+interface Props {
+  incidents: IncidentScores[]
+  flaws: Results['flaws']
+}
+
 /** One column per incident. The ones that the standard agent solves best come first. */
-export function IncidentTable({ incidents }: { incidents: IncidentScores[] }) {
+export function IncidentTable({ incidents, flaws }: Props) {
   const [table, seen] = useSeen<HTMLTableElement>()
   const sorted = incidents.toSorted(
     (a, b) =>
@@ -33,6 +38,7 @@ export function IncidentTable({ incidents }: { incidents: IncidentScores[] }) {
             {sorted.map(({ incident }) => (
               <th key={incident} scope="col" className="pb-1 font-normal">
                 {incident.replace('Scenario-', '')}
+                {flaws[incident] && <span className="text-rose-700">*</span>}
               </th>
             ))}
           </tr>

@@ -5,7 +5,7 @@ import { Waterfall } from './Waterfall.tsx'
 
 function Points({ value }: { value: Interval }) {
   return (
-    <td className="px-1 py-1.5 whitespace-nowrap tabular-nums">
+    <td className="px-1 py-1.5 tabular-nums sm:whitespace-nowrap">
       <b className="text-slate-900">{signed(value.mean)}</b>{' '}
       <span className="text-xs text-slate-500">
         ({signed(value.low)} to {signed(value.high)})
@@ -89,14 +89,18 @@ export function ResultsSection({ results }: { results: Results }) {
             <p>
               The rule says that when a setting is edited and services restart within the same
               minute, the edited object is the root cause, not the services. It was written after
-              seeing the answers to the 12 development incidents.
+              seeing the answers to the 12 development incidents. In{' '}
+              <a className="underline underline-offset-4" href="#flaw">
+                some incidents, that answer is wrong
+              </a>
+              .
             </p>
             <p>
               It helps even where nothing was edited. In ten incidents, a chaos experiment caused
               the failure. The standard agent was wrong in 15 of 30 runs, but in 14 of these its own
               explanation blames the experiment. It just names the damaged service as the root
-              cause. With the rule, it was wrong in 7. So the benchmark partly tests naming, not
-              only investigating.
+              cause. With the rule, it was wrong in 7. There, the rule teaches it to name what was
+              done, not what suffered.
             </p>
             <p>
               The plan compared the first and the last agent. The two in between were added
@@ -112,11 +116,18 @@ export function ResultsSection({ results }: { results: Results }) {
         </div>
 
         <h3 className="mt-16 text-lg font-semibold text-slate-900">Every incident of the test</h3>
-        <p className="mt-1 mb-5 text-pretty">
+        <p className="mt-1 mb-2 text-pretty">
           Sorted by the standard agent’s score. The rule fills most of the gaps, and FirstFault’s
           tools fill some more. Nobody finds the last three, because their cause wasn’t recorded.
         </p>
-        <IncidentTable incidents={results.incidents} />
+        <p className="mb-3 text-sm">
+          <span className="text-rose-700">*</span> The expected answer{' '}
+          <a className="underline underline-offset-4" href="#flaw">
+            doesn’t fit the data
+          </a>
+          .
+        </p>
+        <IncidentTable incidents={results.incidents} flaws={results.flaws} />
       </div>
     </section>
   )

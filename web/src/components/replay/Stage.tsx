@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Replay } from '../../types.ts'
-import { Icon } from '../Icon.tsx'
+import { BigPlay } from '../BigPlay.tsx'
 import { Conclusion } from './Conclusion.tsx'
 import { Facts } from './Facts.tsx'
 import type { Guess } from './guess.ts'
@@ -56,19 +56,11 @@ export function Stage({ replay, isGuided = false }: Props) {
             inert={touched}
             className={`absolute -inset-4 grid place-items-center bg-radial from-slate-950/90 to-slate-950/20 to-75% transition-opacity duration-500 ${touched ? 'opacity-0' : ''}`}
           >
-            <button
-              type="button"
+            <BigPlay
+              label="Play the investigation"
+              detail={`${seconds} seconds`}
               onClick={startOver}
-              className="flex items-center gap-4 rounded-full bg-white py-3 pr-7 pl-3 text-left font-semibold text-slate-950 shadow-2xl transition-[background-color,scale] duration-200 hover:scale-103 hover:bg-indigo-100 active:scale-97"
-            >
-              <span className="grid size-12 place-items-center rounded-full bg-indigo-600 text-white">
-                <Icon name="play" className="size-6" />
-              </span>
-              <span>
-                Play the investigation
-                <span className="block text-sm font-normal text-slate-600">{seconds} seconds</span>
-              </span>
-            </button>
+            />
           </div>
         )}
       </div>

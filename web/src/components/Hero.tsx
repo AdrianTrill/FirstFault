@@ -57,14 +57,8 @@ export function Hero({ results }: { results: Results }) {
                 <Icon name="play" className="size-5 text-indigo-600" />
                 Start the replay
               </a>
-              <a
-                href="#film"
-                className="inline-flex min-h-12 items-center rounded-full border border-white/20 px-6 text-white transition-[background-color,border-color,scale] duration-150 hover:border-white/40 hover:bg-white/10 active:scale-97"
-              >
-                Watch the film
-              </a>
+              <Film className="inline-flex min-h-12 items-center rounded-full border border-white/20 px-6 text-white transition-[background-color,border-color,scale] duration-150 hover:border-white/40 hover:bg-white/10 active:scale-97" />
             </div>
-            <Film />
           </div>
           <Outage className="mx-auto mt-10 w-full max-w-sm lg:mt-0 lg:max-w-none" />
         </div>
@@ -85,7 +79,12 @@ export function Hero({ results }: { results: Results }) {
           <a className="text-white underline underline-offset-4" href="#results">
             one rule in the instructions
           </a>
-          . With that rule, the standard agent scores {scoreOf('baseline-with-rule')}.
+          , and in some incidents,{' '}
+          <a className="text-white underline underline-offset-4" href="#flaw">
+            the benchmark itself is wrong
+          </a>
+          . On the {results.sound.incidents} incidents with a sound answer, it’s{' '}
+          {percent(results.sound.baseline)} against {percent(results.sound.firstfault)}.
         </p>
       </div>
     </header>

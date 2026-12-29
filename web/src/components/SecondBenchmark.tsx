@@ -22,7 +22,7 @@ export function SecondBenchmark({ players }: { players: Player[] }) {
   const cases = players[0]?.cases ?? 0
   const rule = players.find(({ agent }) => agent === 'growth')
   return (
-    <section id="second-benchmark" className="px-4 py-20 sm:px-6 lg:py-28">
+    <section id="second-benchmark" className="bg-slate-50 px-4 py-20 sm:px-6 lg:py-28">
       <div className="mx-auto max-w-7xl">
         <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
           A second benchmark: a tie
@@ -43,7 +43,7 @@ export function SecondBenchmark({ players }: { players: Player[] }) {
               />
             ))}
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>

@@ -14,7 +14,7 @@ const BUTTON =
 
 export function TryIt() {
   return (
-    <section id="try" className="bg-slate-50 px-4 py-20 sm:px-6 lg:py-28">
+    <section id="try" className="px-4 py-20 sm:px-6 lg:py-28">
       <div className="mx-auto max-w-7xl space-y-20 lg:space-y-28">
         <div className="grid items-center gap-x-16 gap-y-10 lg:grid-cols-[1fr_1.3fr]">
           <div className="min-w-0 space-y-5 text-pretty">
