@@ -6,6 +6,7 @@ asks what is wrong, or why. cases.json gives a reason for every other case.
 
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import BaseModel
@@ -34,6 +35,8 @@ class Case(BaseModel, frozen=True):
     expected: tuple[str, ...]
     setup: str
     cleanup: str
+    # HolmesGPT's tools, where this case wants other ones than the rest.
+    toolsets: dict[str, Any] = {}
 
 
 def load_selection() -> Selection:
@@ -44,6 +47,8 @@ def load_case(name: str, root: Path = FOLDER) -> Case:
     folder = root / FIXTURES / name
     raw = yaml.safe_load((folder / "test_case.yaml").read_text("utf-8"))
     expected = raw["expected_output"]
+    special = folder / "toolsets.yaml"
+    toolsets = yaml.safe_load(special.read_text("utf-8")) if special.exists() else {}
     return Case(
         name=name,
         folder=folder,
@@ -51,6 +56,7 @@ def load_case(name: str, root: Path = FOLDER) -> Case:
         expected=(expected,) if isinstance(expected, str) else expected,
         setup=raw["before_test"],
         cleanup=raw["after_test"],
+        toolsets=toolsets.get("toolsets", {}),
     )
 
 

@@ -1,6 +1,7 @@
 """Lets both tools investigate the same broken cluster at the same time."""
 
 import os
+import shutil
 import subprocess
 import time
 from collections.abc import Sequence
@@ -31,6 +32,8 @@ class Match:
     meter: Meter
     tools: Sequence[Tool]
     results: RunStore
+    # What the cluster showed and what every tool did, to find out later why an answer was wrong.
+    records: Path
 
     def play(self, case: Case) -> None:
         """Play the missing runs of one case. A setup failure is logged, and never scored."""
@@ -43,9 +46,12 @@ class Match:
             return
         try:
             self.cluster.break_it(case)
+            self.records.mkdir(parents=True, exist_ok=True)
+            (self.records / f"{case.name}.txt").write_text(self.cluster.describe(), "utf-8")
             with ThreadPoolExecutor(len(missing)) as pool:
-                for tool, repeat in missing:
-                    pool.submit(self._attempt, tool, case, repeat)
+                attempts = [pool.submit(self._attempt, tool, case, n) for tool, n in missing]
+            for attempt in attempts:
+                attempt.result()
         except SetupError as error:
             print(error, flush=True)
             self.results.log_setup_failure("cluster", case.name, 0, error)
@@ -70,13 +76,15 @@ class Match:
         run = f"{tool.name}-{case.name}-{repeat}"
         self.meter.forget(run)
         model = self.meter.model.name
-        with TemporaryDirectory() as folder:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             home = Path(folder)
-            start = tool.start(case.question, self.meter.url(run), model, home)
+            start = tool.start(case, self.meter.url(run), model, home)
             clock = time.monotonic()
             said = _call(start.command, _environment(home) | start.environment, home)
             seconds = time.monotonic() - clock
             answer = tool.answer(home)
+            for trace in home.glob(tool.trace):
+                shutil.copy(trace, self.records / f"{run}{trace.suffix}")
         if answer is None and self.meter.failures[run]:
             raise ModelServerError
         if answer is None:

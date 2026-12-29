@@ -38,7 +38,7 @@ def play(
     trial: Trial = False,
     only: Annotated[list[str] | None, typer.Option(help="Just this case. Repeatable.")] = None,
 ) -> None:
-    """Break the current cluster in 48 ways, and let both tools find the cause three times each."""
+    """Break the current cluster in 47 ways, and let both tools find the cause three times each."""
     if not trial and not is_frozen(REPOSITORY):
         raise typer.BadParameter("Only frozen code may play the cases that count")
     selection, settings = load_selection(), ModelSettings()
@@ -49,7 +49,7 @@ def play(
         raise typer.Exit(1) from error
     with Meter(settings) as meter:
         tools = (FirstFault(), HolmesGPT(settings.context_window))
-        match = Match(cluster, meter, tools, TRIAL if trial else RESULTS)
+        match = Match(cluster, meter, tools, TRIAL if trial else RESULTS, FOLDER / "records")
         for name in only or (selection.trial if trial else selection.chosen):
             match.play(load_case(name))
 

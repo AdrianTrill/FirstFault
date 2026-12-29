@@ -38,6 +38,8 @@ with (here / "calls.txt").open("a") as calls:
 spaces = here / "namespaces"
 if sys.argv[1:3] == ["get", "namespaces"]:
     print(json.dumps({{"items": [{{"metadata": {{"name": p.name}}}} for p in spaces.iterdir()]}}))
+elif sys.argv[1] == "get":
+    print("the", sys.argv[2])
 elif sys.argv[1:3] == ["create", "namespace"]:
     (spaces / sys.argv[3]).touch()
 elif sys.argv[1:3] == ["delete", "namespace"]:
@@ -72,13 +74,15 @@ class Script:
     """Stands in for a tool: a small program that asks the model once and writes its answer."""
 
     package = "none"
+    trace = "answer.txt"
 
     def __init__(self, name: str, program: str) -> None:
         self.name = name
         self.program = program
 
-    def start(self, question: str, url: str, model: str, home: Path) -> Start:
-        return Start([sys.executable, "-c", self.program, question], {"MODEL": f"{url} {model}"})
+    def start(self, case: Case, url: str, model: str, home: Path) -> Start:
+        program = [sys.executable, "-c", self.program, case.question]
+        return Start(program, {"MODEL": f"{url} {model}"})
 
     def answer(self, home: Path) -> str | None:
         path = home / "answer.txt"
@@ -128,6 +132,7 @@ def case(tmp_path: Path) -> Case:
         "after_test": "kubectl delete namespace bank",
     }
     (folder / "test_case.yaml").write_text(yaml.safe_dump(document))
+    (folder / "toolsets.yaml").write_text("toolsets: {skills: {enabled: false}}")
     return load_case("01_shop", tmp_path)
 
 
@@ -136,7 +141,7 @@ def test_every_case_is_used_or_left_out_for_one_reason() -> None:
 
     names = [*selection.chosen, *selection.trial, *sum(selection.left_out.values(), ())]
     assert len(names) == len(set(names))
-    assert len(selection.chosen) == 48
+    assert len(selection.chosen) == 47
     assert selection.graded_for_wording < set(selection.chosen)
 
 
@@ -200,7 +205,7 @@ def test_both_tools_play_on_the_same_broken_cluster(
     results = JudgedStore(tmp_path / "results", repeats=2)
     with Meter(model_server) as meter:
         players = (Script(FIRSTFAULT, SOLVES), Script(HOLMESGPT, leaks))
-        Match(Cluster(), meter, players, results).play(case)
+        Match(Cluster(), meter, players, results, tmp_path / "records").play(case)
 
     ours = [run for run in results.load() if run.agent == FIRSTFAULT]
     theirs = [run for run in results.load() if run.agent == HOLMESGPT]
@@ -209,6 +214,8 @@ def test_both_tools_play_on_the_same_broken_cluster(
     assert str(Path.home()) not in homes
     assert {run.outcome.answer for run in theirs} == {"False"}
     assert (ours[0].turns, ours[0].input_tokens, ours[0].output_tokens) == (1, 100, 20)
+    assert (tmp_path / "records" / "01_shop.txt").read_text().startswith("the pods")
+    assert (tmp_path / "records" / "holmesgpt-01_shop-2.txt").read_text() == "False"
 
 
 @pytest.mark.usefixtures("machine")
@@ -218,7 +225,7 @@ def test_only_the_setup_is_excused(case: Case, model_server: ModelSettings, tmp_
     impossible = case.model_copy(update={"name": "03_impossible", "setup": "exit 1"})
     crashes, asks = Script(FIRSTFAULT, "raise SystemExit(1)"), Script(HOLMESGPT, SOLVES)
     with Meter(model_server) as meter:
-        match = Match(Cluster(), meter, (crashes, asks), results)
+        match = Match(Cluster(), meter, (crashes, asks), results, tmp_path / "records")
         for each in (during_outage, impossible):
             match.play(each)
 
@@ -230,16 +237,17 @@ def test_only_the_setup_is_excused(case: Case, model_server: ModelSettings, tmp_
     assert "SetupError" in log
 
 
-def test_holmesgpt_starts_with_the_settings_of_its_own_tests(tmp_path: Path) -> None:
+def test_holmesgpt_starts_with_the_settings_of_its_own_tests(case: Case, tmp_path: Path) -> None:
     holmes = tools.HolmesGPT(context_window=1000)
 
-    start = holmes.start("Why?", "http://meter/v1", "fake", tmp_path)
+    start = holmes.start(case, "http://meter/v1", "fake", tmp_path)
     (tmp_path / "answer.json").write_text('{"result": "The bank is closed."}')
 
     config = yaml.safe_load((tmp_path / ".holmes" / "config.yaml").read_text())
-    assert start.command[1:4] == ["ask", "Why?", "--no-interactive"]
+    assert start.command[1:4] == ["ask", "Why can nobody pay?", "--no-interactive"]
     assert start.environment["OPENAI_API_BASE"] == "http://meter/v1"
     assert config["toolsets"]["bash"]["config"]["builtin_allowlist"] == "extended"
+    assert config["toolsets"]["skills"] == {"enabled": False}
     assert holmes.answer(tmp_path) == "The bank is closed."
 
 

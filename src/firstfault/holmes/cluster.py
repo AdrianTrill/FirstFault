@@ -33,12 +33,17 @@ class Cluster:
         if done.returncode:
             raise SetupError(f"{case.name} could not be set up: {done.stdout[-500:]}")
 
+    def describe(self) -> str:
+        """What the cluster shows. A setup script can succeed without the fault being there."""
+        looks = (("pods", "--output=wide"), ("events", "--sort-by=.lastTimestamp"))
+        return "\n".join(_kubectl("get", *look, "--all-namespaces").stdout for look in looks)
+
     def clean(self, case: Case) -> None:
         """Leave nothing behind that the next investigation could stumble over."""
         _bash(case.cleanup, case)
         for name in self._namespaces() - self.own_namespaces:
             _kubectl("delete", "pods", "--all", f"--namespace={name}", "--force")
-            _kubectl("delete", "namespace", name, "--timeout=300s")
+            _kubectl("delete", "namespace", name, "--timeout=600s")
         _kubectl("delete", "events", "--all", "--all-namespaces")
         if left := self._namespaces() - self.own_namespaces:
             raise SetupError(f"{case.name} left {', '.join(sorted(left))} behind")
