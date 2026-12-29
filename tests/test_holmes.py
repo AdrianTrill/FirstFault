@@ -28,7 +28,7 @@ from firstfault.scoring.score import Score
 from firstfault.settings import ModelSettings
 
 KEY = "made-up-key"
-# Keeps a file for every namespace, and writes down what it was asked to do.
+# Keeps a file for every namespace, and writes down what it was asked to do. Also plays docker.
 KUBECTL = """#!{python}
 import json, sys
 from pathlib import Path
@@ -110,13 +110,16 @@ def model_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModelSettings]:
 
 @pytest.fixture
 def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A folder with a kubectl that comes before any real one."""
+    """A folder with a kubectl and a docker that come before the real ones."""
     folder = tmp_path / "machine"
     (folder / "namespaces").mkdir(parents=True)
     (folder / "namespaces" / MARK).touch()
-    (folder / "kubectl").write_text(KUBECTL.format(python=sys.executable))
-    (folder / "kubectl").chmod(0o755)
+    for name in ("kubectl", "docker"):
+        (folder / name).write_text(KUBECTL.format(python=sys.executable))
+        (folder / name).chmod(0o755)
     monkeypatch.setenv("PATH", str(folder), prepend=":")
+    monkeypatch.setattr("firstfault.holmes.cluster.SETTLING_SECONDS", 0)
+    monkeypatch.setattr("firstfault.holmes.cluster.ECHO_SECONDS", 0)
     return folder
 
 
@@ -159,11 +162,29 @@ def test_a_case_leaves_nothing_behind(machine: Path, case: Case) -> None:
     cluster = Cluster()
     cluster.break_it(case)
     broken = {path.name for path in (machine / "namespaces").iterdir()}
+    (machine / "calls.txt").unlink()
     cluster.clean(case)
 
     assert broken == {MARK, "bank", "extra"}
     assert [path.name for path in (machine / "namespaces").iterdir()] == [MARK]
-    assert "delete events --all --all-namespaces" in (machine / "calls.txt").read_text()
+    *_, last = calls = (machine / "calls.txt").read_text().splitlines()
+    assert "delete events --all --all-namespaces" in calls
+    # Emptied last, because the cluster also logs what is removed.
+    assert "truncate" in last
+
+
+def test_the_tools_wait_until_the_fault_has_had_time_to_show(
+    machine: Path, case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready: list[bool] = []
+    monkeypatch.setattr(
+        "firstfault.holmes.cluster.sleep",
+        lambda _: ready.append((machine / "namespaces" / "extra").exists()),
+    )
+
+    Cluster().break_it(case)
+
+    assert ready == [True]
 
 
 def test_a_script_that_hangs_is_a_setup_failure(

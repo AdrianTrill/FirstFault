@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`app.example.com` is only defined as an Ingress resource — nothing in the cluster ever implements it, and there is no external entry point at all.\n\n**1. The Ingress points at an IngressClass that doesn't exist, and no ingress controller is installed**\n\n`app-25/web-ingress`:\n- `Ingress Class: example-ingress-class`\n- `Address:` (empty) — never programmed\n- `Events: <none>` — no controller ever reconciled it\n- Backend `web-service:80` → `10.244.82.63:80` (endpoint is healthy)\n\n```\nkubectl get ingressclass -A   →  No resources found\n```\nThere is no `IngressClass` object named `example-ingress-class` (or any other) in the cluster, and no ingress-controller pod anywhere (`kubectl get pods -A | grep -iE 'ingress|nginx|traefik|haproxy|contour|istio|envoy'` → no matches). Deployments present are only: `web-server`, `calico-kube-controllers`, `calico-typha`, `coredns`, `metrics-server`, `local-path-provisioner`, `tigera-operator`. So the Ingress is an inert manifest.\n\n**2. Even with a controller, nothing is reachable from outside the cluster**\n\nAll 6 Services are `ClusterIP` (`web-service` = 10.96.122.130:80). No `NodePort` and no `LoadBalancer` service exists, and the single node `kind-control-plane` has only `InternalIP 172.18.0.2`, no ExternalIP. This is a kind cluster (172.18.0.x docker bridge), so `app.example.com` has no L4/L7 path in.\n\n## Checked and healthy\n- `app-25/web-server-864968746d-7rjb4`: Running, Ready, 0 restarts, nginx started cleanly, no errors in the last hour of logs.\n- Endpoints for `web-service` are populated (`10.244.82.63:80`, notReady empty).\n- No NetworkPolicies exist anywhere in the cluster, so nothing is being blocked at pod level.\n\n## Fix\n1. Install an ingress controller and give it the class name the Ingress expects, e.g. ingress-nginx with `--ingress-class=example-ingress-class` (or chart value `controller.ingressClassResource.name=example-ingress-class` + `controller.ingressClass=example-ingress-class`), which also creates the missing `IngressClass` object.\n2. Make it reachable from outside. For kind, map host ports in the cluster config (`extraPortMappings`, e.g. host `80`→ nodePort `30080`) and set the controller Service to `type: NodePort` / `hostPort`. Then point `app.example.com` DNS at the host IP (172.18.0.2 / the docker host).\n3. On a real cluster the alternative is a `LoadBalancer` Service (cloud LB or MetalLB) and DNS to the assigned address; the Ingress `Address` field should then populate, which is currently the clearest symptom to watch for.\n\nVerification: after step 1–3, `kubectl get ingress web-ingress -n app-25` should show an Address, and `curl -H 'Host: app.example.com' http://<entrypoint>/` should return the nginx page.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 47.4,
+  "input_tokens": 66272,
+  "output_tokens": 3385,
+  "public_cost_usd": 0.0048,
+  "score": null,
+  "draft_scores": {}
+}

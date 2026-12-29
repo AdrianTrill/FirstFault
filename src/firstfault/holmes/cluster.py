@@ -3,12 +3,20 @@
 import json
 import subprocess
 from dataclasses import dataclass, field
+from time import sleep
 
 from firstfault.holmes.cases import Case
 
 # Whoever creates this namespace says that everything else in the cluster may be deleted.
 MARK = "throwaway"
 SCRIPT_SECONDS = 600
+# HolmesGPT's own tests set up every case before the first question, so each fault has minutes to
+# show. Some of the scripts end before a pod has even started.
+SETTLING_SECONDS = 120
+# How long the cluster's own programs still write about a case that was just removed.
+ECHO_SECONDS = 10
+# What kind calls the only node of a cluster.
+NODE = "kind-control-plane"
 
 
 class SetupError(RuntimeError):
@@ -27,11 +35,14 @@ class Cluster:
                 "The cases create and delete namespaces. If nothing in this cluster matters, "
                 f"run: kubectl create namespace {MARK}"
             )
+        self._empty_logs()
 
     def break_it(self, case: Case) -> None:
+        """Set up the case, and give its fault the time to show."""
         done = _bash(case.setup, case)
         if done.returncode:
             raise SetupError(f"{case.name} could not be set up: {done.stdout[-500:]}")
+        sleep(SETTLING_SECONDS)
 
     def describe(self) -> str:
         """What the cluster shows. A setup script can succeed without the fault being there."""
@@ -47,6 +58,15 @@ class Cluster:
         _kubectl("delete", "events", "--all", "--all-namespaces")
         if left := self._namespaces() - self.own_namespaces:
             raise SetupError(f"{case.name} left {', '.join(sorted(left))} behind")
+        sleep(ECHO_SECONDS)
+        self._empty_logs()
+
+    def _empty_logs(self) -> None:
+        """The cluster's own programs log every case by name, and a tool may read that."""
+        script = "find /var/log/pods -name '*.log*' -exec truncate --size=0 {} +"
+        done = _run("docker", "exec", NODE, "sh", "-c", script)
+        if done.returncode:
+            raise SetupError(f"Can't empty the logs of {NODE}: {done.stderr.strip()[-500:]}")
 
     def _namespaces(self) -> frozenset[str]:
         found = _kubectl("get", "namespaces", "--output=json")
@@ -71,4 +91,8 @@ def _bash(script: str, case: Case) -> subprocess.CompletedProcess[str]:
 
 
 def _kubectl(*arguments: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["kubectl", *arguments], capture_output=True, encoding="utf-8")
+    return _run("kubectl", *arguments)
+
+
+def _run(*command: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, capture_output=True, encoding="utf-8")

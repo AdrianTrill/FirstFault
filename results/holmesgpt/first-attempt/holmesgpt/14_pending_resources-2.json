@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "14_pending_resources",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**`user-profile-resources` (deployment, ns `app-14`) cannot start: its pod is unschedulable because it requests 5 NVIDIA GPUs and no node in the cluster has any GPU capacity.**\n\nEvidence:\n- Deployment `app-14/user-profile-resources` exists (image `nginx`), `spec.replicas: 1`, `status.readyReplicas` is null → 0/1 available.\n- Pod `user-profile-resources-fb7b75fc5-bvkwh` is `Pending`, condition `PodScheduled=False`, not assigned to a node.\n- Container `profile-getter` requests = limits: `cpu: 3`, `memory: 5Gi`, `nvidia.com/gpu: 5` (Guaranteed QoS).\n- Event from `default-scheduler`: `FailedScheduling — 0/1 nodes are available: 1 Insufficient nvidia.com/gpu. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.`\n- Cluster has exactly one node, `kind-control-plane`; its `nvidia.com/gpu` capacity and allocatable are both `<none>` (no GPU device plugin / no GPUs). It is a kind control-plane node (cpu 4, memory ~5.77Gi).\n- It is the only pod in the cluster requesting a GPU, so this isn't contention — the resource simply doesn't exist.\n\nCPU (3 requested vs ~3.05 cpu free) and memory (5Gi vs ~5.3Gi free) are extremely tight and would likely fail too on this node, but the scheduler stopped at the GPU check; the GPU shortfall is the definitive blocker.\n\nHow to fix, pick one:\n1. Drop the GPU request if it isn't needed: `kubectl set resources deployment user-profile-resources -n app-14 --limits=nvidia.com/gpu- --requests=nvidia.com/gpu-` (nginx doesn't use a GPU anyway), and reduce cpu/memory to realistic values (e.g. cpu 100m/500m, memory 128Mi/256Mi) so it fits alongside existing pods.\n2. Add real GPU capacity: run on a node pool with `nvidia.com/gpu` GPUs plus the NVIDIA device plugin, and lower the request to ≤ the GPUs actually present per node (5 is a lot — even single-GPU nodes wouldn't fit it).\n3. If the GPU request is intentional, add a node with ≥5 GPUs and let the scheduler place the pod.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 39.5,
+  "input_tokens": 56547,
+  "output_tokens": 1721,
+  "public_cost_usd": 0.0031,
+  "score": null,
+  "draft_scores": {}
+}

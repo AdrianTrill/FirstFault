@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "02_what_is_wrong_with_pod",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-02/Pod/giant-narwhal-6958c5bdd8-69gtn\n    The pod's own spec is the fault: its single container runs `sh -c 'tail /dev/zero'` with a\n    memory limit (and request) of 50Mi. `tail /dev/zero` reads an unbounded stream of zeros into\n    memory, so the container instantly exceeds its 50Mi cgroup limit, is OOMKilled with exit code\n    137 (lastState.terminated.reason=OOMKilled, restartCount=2), and the kubelet reports BackOff\n    restarting failed container main — CrashLoopBackOff. It never becomes Ready (conditions\n    Ready=False, ContainersReady=False).\n\n  Evidence\n    [changes:3] 19:18:05 app-02/Pod/giant-narwhal-6958c5bdd8-69gtn created\n    [objects:42] app-02/Pod/giant-narwhal-6958c5bdd8-69gtn as it was at 19:18:33\n    [events:5] 19:18:22 Pod/giant-narwhal-6958c5bdd8-69gtn BackOff: Back-off restarting failed\n    container main in pod giant-\n    narwhal-6958c5bdd8-69gtn_app-02(ddb110af-00c4-4924-84f9-76cd6870114f)\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    Node conditions show MemoryPressure=False with reason KubeletHasSufficientMemory and Ready=True;\n    the kill was against the container's 50Mi cgroup limit, not node memory pressure, so the node is\n    not a cause.\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver/etcd context-deadline errors occurred 18:29-18:48 and the controller restarted and\n    recovered before the pod was created at 19:18; nothing ties it to the container's OOMKilled exit\n    137.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 85.0,
+  "input_tokens": 272543,
+  "output_tokens": 6539,
+  "public_cost_usd": 0.0098,
+  "score": null,
+  "draft_scores": {}
+}

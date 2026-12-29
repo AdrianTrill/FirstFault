@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "10_image_pull_backoff",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: image pull failure — the image `yourcompany/crw:latest` does not exist.**\n\n`deployment customer-relations-webapp` (ns `app-10`) has 0/3 ready; all three pods are stuck `ImagePullBackOff`/`ErrImagePull` since they were created at 19:21:28Z (~47s before I checked).\n\nKubelet message (all 3 pods, `pod/customer-relations-webapp-575f456df5-{5vqk6,w2nfc,wcprk}`):\n```\nFailed to pull image \"yourcompany/crw:latest\": rpc error: code = NotFound desc =\nfailed to resolve reference \"docker.io/yourcompany/crw:latest\":\ndocker.io/yourcompany/crw:latest: not found\n→ Error: ErrImagePull → BackOff → ImagePullBackOff\n```\n\nDetails:\n- Container `crw-main-container`, image `yourcompany/crw:latest`, `imagePullPolicy: Always` (so the tag is re-resolved every start and can never fall back to a cached layer).\n- No `imagePullSecrets` on the deployment, and the image is resolved against public Docker Hub (`docker.io/yourcompany/crw`) — that repo/tag doesn't exist there.\n- Deployment condition: `Available=False`, `MinimumReplicasUnavailable` (\"Deployment does not have minimum availability\").\n\n**Affected:** all 3 pods of `customer-relations-webapp` (`ErrImagePull` / `ImagePullBackOff`). The deployment's own condition is `MinimumReplicasUnavailable`. No Service exists in `app-10`, so there is currently no traffic path to the app either.\n\nTimeline: `ScalingReplicaSet 0→3` at 19:21:28Z → pods created → pull failures 20s later. The container has never started once, so there are no application logs to read.\n\n**Fixes (in order of likelihood):**\n1. Correct the image reference — `yourcompany` is a placeholder registry/org; point it at the real registry + repo, e.g. `ghcr.io/<real-org>/crw:<tag>`. Ask the owner which registry the app is published to.\n2. Pin a real, existing tag instead of `latest` (the `latest` tag resolution returned `not found`, meaning either the repo is wrong or the tag was never pushed).\n3. If the repo is private, add a pull secret:\n   `kubectl create secret docker-registry regcred -n app-10 --docker-server=<reg> --docker-username=... --docker-password=...` then add `imagePullSecrets: [{name: regcred}]` to the deployment/Helm values.\n4. Optionally change `imagePullPolicy` to `IfNotPresent` once a valid tag is set.\n\nVerify with: `kubectl get pods -n app-10 -w` after updating the image.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 40.6,
+  "input_tokens": 60898,
+  "output_tokens": 1711,
+  "public_cost_usd": 0.0034,
+  "score": null,
+  "draft_scores": {}
+}

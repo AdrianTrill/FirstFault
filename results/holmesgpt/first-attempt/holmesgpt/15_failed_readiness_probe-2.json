@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "15_failed_readiness_probe",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Issue\n\n`app-15/search-engine` is **Running but never Ready (0/1)** because its readiness probe is hardcoded to always fail.\n\nEvidence from `kubectl describe pod search-engine -n app-15`:\n\n```\nReadiness: exec [sh -c exit 1] delay=5s timeout=1s period=5s #success=1 #failure=3\n...\nReady: False\nEvents:\n  Warning  Unhealthy  3s (x9 over 42s)  kubelet  spec.containers{get-details}: Readiness probe failed:\n```\n\nThe probe command is literally `sh -c exit 1` — it exits non-zero every time, so it can never succeed. The kubelet has now logged the `Unhealthy` warning 9+ times over 42s.\n\n## The app itself is fine\n\n- Container `get-details` (image `busybox`) started at 19:30:47Z, Restart Count 0, not crash-looping.\n- Logs (last 10 min, 11 lines, all shown) are just its normal loop: `Running...` repeatedly. No errors.\n\nSo this is a **probe misconfiguration, not an application failure**.\n\n## Impact\n\n- Pod is `0/1` Ready, so it would be excluded from any Service/Endpoints — traffic would never reach it.\n- Note: there is no Deployment/ReplicaSet/Service in the namespace (`kubectl get all -n app-15` shows only this bare pod, no ownerReferences), so nothing will re-roll it automatically.\n\n## Fix\n\nReplace the always-failing probe with a real check (or drop it), e.g.:\n\n```yaml\nreadinessProbe:\n  exec:\n    command: [\"sh\", \"-c\", \"exit 0\"]   # or a real check, e.g. wget/curl against your port\n  initialDelaySeconds: 5\n  periodSeconds: 5\n```\n\nReadiness probes can't be patched on a running pod — recreate it (delete + re-apply the manifest, or via `kubectl replace --force -f <file>`). If you'd rather build this as a proper workload, put it in a Deployment so future probe/image changes roll out cleanly.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 36.1,
+  "input_tokens": 43556,
+  "output_tokens": 1386,
+  "public_cost_usd": 0.0028,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "69_rate_limit_exhaustion",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  namespace-69/Deployment/api-limiter\n    The api-limiter Deployment was created with a fixed rate limit of 100 requests/second and a\n    single replica (spec.replicas=1). In the incident second (20:06:37) a single client,\n    10.0.50.123, drives ~1000 req/s at it, 10x the configured limit, so 800 requests are rejected\n    with HTTP 429 'Too Many Requests - Rate limit exceeded (100/second)' while 1400 high-rate\n    requests and ~800 normal clients (~8-12 req/s) return 200. The per-pod 100/second ceiling (and\n    replica count) is what produces the errors the on-call sees.\n\n  Evidence\n    [changes:2] 20:06:35 namespace-69/Deployment/api-limiter created\n    [logs:3100] 20:06:37 api-limiter logged: {\"timestamp\": \"2026-12-29T20:06:37.967244Z\", \"level\":\n    \"ERROR\", \"service\": \"api-limiter\", \"method\": \"POST\", \"path\": \"/api/data/ingest\", \"status\": 429,\n    \"message\": \"Too Many Requests - Rate limit exceeded (100/seco...\n    [logs:1700] 20:06:37 api-limiter logged: {\"timestamp\": \"2026-12-29T20:06:37.952366Z\", \"level\":\n    \"INFO\", \"service\": \"api-limiter\", \"method\": \"POST\", \"path\": \"/api/data/ingest\", \"status\": 200,\n    \"message\": \"Request processed (high rate)\", \"client_ip\": \"10.0...\n    [events:6] 20:06:36 Pod/api-limiter-c94b4f8dd-xcz5g Started: Container started\n    [objects:31] namespace-69/Deployment/api-limiter as it was at 20:06:45\n\nNOT THE CAUSE\n\n  namespace-69/Secret/api-limiter-logs-script (unrelated)\n    No recorded row exposes the Secret's content; the pod object only shows it is mounted as the\n    script volume (objects:56). Nothing in the recorded data ties the 100/s limit to this Secret\n    rather than to the Deployment, so it cannot be shown to be the independent cause.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is fully healthy at incident time: MemoryPressure/DiskPressure/PIDPressure all False,\n    Ready=True (objects:42), and the api-limiter pod is Running/Ready with restartCount 0\n    (objects:56), so node state did not cause the 429s.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 24,
+  "seconds": 120.8,
+  "input_tokens": 680182,
+  "output_tokens": 10639,
+  "public_cost_usd": 0.0157,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "11_init_containers",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: typo in the init container command — `wge` instead of `wget`\n\n`app-11/logging-agent` is stuck in **Pending** because its init container `downloader` can never start.\n\n**Evidence** (pod created 2026-12-29 19:23:27 UTC, ~1 min old, restarts 3 and backing off):\n\n- Init container spec: image `busybox:1.28`, command `wge -O /work-dir/index.html https://home.robusta.dev`\n- Container state: `Waiting: RunContainerError`, last state `Terminated: StartError`, exit code `128`\n- Message: `exec: \"wge\": executable file not found in $PATH`\n- Events (5 total, all in the last ~1 min): `Failed` x4 and `BackOff` x4 from kubelet on `spec.initContainers{downloader}`\n\n`wge` is not a real binary in busybox (only `wget` exists), so runc fails at container init and there's no app log to read. The main `exporter` container (nginx) is `Waiting: PodInitializing` purely as a consequence — it has not failed on its own.\n\n**Fix:** correct the command to `wget -O /work-dir/index.html https://home.robusta.dev`. Since this is a bare pod (no owner reference, no labels), re-create it with the corrected spec, e.g.:\n\n```yaml\ninitContainers:\n- name: downloader\n  image: busybox:1.28\n  command: [\"wget\", \"-O\", \"/work-dir/index.html\", \"https://home.robusta.dev\"]\n```\n\nTwo side notes: `busybox:1.28` is pinned to an old tag (works here, but newer busybox is preferable), and the pod name `logging-agent` is a misnomer given it serves nginx as an exporter — expected behavior once the typo is fixed.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 3,
+  "seconds": 33.3,
+  "input_tokens": 32446,
+  "output_tokens": 1100,
+  "public_cost_usd": 0.0026,
+  "score": null,
+  "draft_scores": {}
+}

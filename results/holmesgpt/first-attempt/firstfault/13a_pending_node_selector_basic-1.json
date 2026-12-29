@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-13a/Pod/user-profile-import\n    user-profile-import is stuck Pending because its spec sets nodeSelector {\"label\":\"someLabel\"},\n    and no node in the cluster has that label. The scheduler reports '0/1 nodes are available: 1\n    node(s) didn't match Pod's node affinity/selector', so the pod can never be bound and never\n    starts.\n\n  Evidence\n    [changes:3] 19:27:07 app-13a/Pod/user-profile-import created\n    [objects:42] app-13a/Pod/user-profile-import as it was at 19:27:45\n    [events:1] 19:27:07 Pod/user-profile-import FailedScheduling: 0/1 nodes are available: 1 node(s)\n    didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes\n    are available: 1 Preemption is not helpful for scheduling.\n    [objects:41] cluster/Node/kind-control-plane as it was at 19:27:45\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is healthy and schedulable: Ready, no taints, unschedulable=false,\n    NetworkUnavailable=False, 4 CPU / ~6Gi memory allocatable, and other workloads (app-02 through\n    app-12) were scheduled onto it in the minutes before 19:27. Its labels\n    (arch/os/hostname/control-plane) are normal for kind; the mismatch comes from the pod's\n    selector, not from a missing/lost node label.\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver/etcd timeout errors are confined to 18:29-18:48 and end when the controller\n    restarts (logs:188); the last ERROR anywhere is 18:54:15, ~33 minutes before the pod was\n    created. The apiserver was healthy at 19:27 (namespace, configmap, serviceaccount and pod all\n    created successfully), so this cannot explain a node-selector scheduling rejection.\n\n  cluster/Namespace/app-13a (symptom)\n    The namespace exists and is Active (objects:32); its kube-root-ca ConfigMap and default service\n    account were created normally and the pod object was accepted into it. The create/remove churn\n    in the calico logs is from earlier scenario namespaces, not a cause of the scheduling failure.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 51.6,
+  "input_tokens": 167792,
+  "output_tokens": 4710,
+  "public_cost_usd": 0.0071,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "15_failed_readiness_probe",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: the readiness probe is hardcoded to always fail.**\n\n`search-engine` (namespace `app-15`, node `kind-control-plane`, single container `get-details`, busybox) is Running with 0 restarts, but `Ready: False` / `ContainersReady: False`.\n\n- Readiness probe: `exec [sh -c exit 1]`, initialDelay 5s, period 5s, failureThreshold 3 — `exit 1` returns non-zero on every invocation, so the kubelet can never mark the container ready.\n- Kubelet event: `Warning Unhealthy ... spec.containers{get-details}: Readiness probe failed:` (repeated x9 over 43s).\n- The app itself is fine: logs show only `Running...` every 5s, no errors.\n\nThe pod is a bare Pod (no owner reference, no labels, created by kubectl apply) and there are no Services/Endpoints in `app-15`, so nothing is actually routing to it — the only symptom is the permanent NotReady state.\n\n**Fix:** correct or remove the always-failing probe, e.g. replace it with something the container can satisfy:\n```yaml\nreadinessProbe:\n  exec:\n    command: [\"sh\",\"-c\",\"exit 0\"]   # or a real health check\n```\nNote: for a bare pod an in-place probe change requires delete + recreate (`kubectl replace --force` / edit isn't allowed on immutable pod spec fields).",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 36.4,
+  "input_tokens": 60361,
+  "output_tokens": 1304,
+  "public_cost_usd": 0.0031,
+  "score": null,
+  "draft_scores": {}
+}

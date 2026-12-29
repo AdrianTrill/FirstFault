@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "02_what_is_wrong_with_pod",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause:** the container is configured to *deliberately* consume unbounded memory, and its memory limit is tiny (50Mi), so the kubelet OOM-kills it in a loop.\n\nEvidence:\n- `giant-narwhal-6958c5bdd8-69gtn` (namespace `app-02`, node `kind-control-plane`, label `app=ocean-explorer`) is a **bare pod** — no Deployment/ReplicaSet owns it (`ownerReferences` is null), created 2026-12-29T19:18:05Z.\n- Command: `sh -c tail /dev/zero` — `/dev/zero` is an endless stream of NUL bytes, so `tail` buffers it in memory forever, producing **no output** (hence no logs at all — \"unable to retrieve container logs\").\n- Resources: `memory` request 50Mi = limit 50Mi (QoS Burstable).\n- Container state: **Terminated, reason `OOMKilled`, exit code 137**, started 19:18:45Z, finished 19:18:45Z (killed instantly, i.e. within <1s of each start). Last state: the same `OOMKilled`/137 at 19:18:21Z. Restart count **3**, `Ready: False` (`ContainersNotReady`).\n- Events: repeated `Pulled`/`Created`/`Started` ×4 and `Warning BackOff` — \"Back-off restarting failed container main\", i.e. CrashLoopBackOff.\n\nNothing else in `app-02` is affected — this pod is standalone, there is no owning workload whose other replicas could share the problem.\n\n**Fixes (pick one):**\n1. If this is a workload that should hold data in memory: raise the limit (e.g. `kubectl edit pod ...` → memory limit/request well above working set) — but `tail /dev/zero` is unbounded, so any limit will eventually be hit; this is not really fixable by a limit.\n2. Fix the command — whatever was intended (e.g. `tail -f /var/log/app.log`, or `sleep infinity` for a placeholder), don't read `/dev/zero`. Since the pod is unmanaged, easiest is to delete it and recreate from corrected YAML.\n3. If it was a stress/OOM test, this is expected behavior, not an incident.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 3,
+  "seconds": 44.2,
+  "input_tokens": 34369,
+  "output_tokens": 1250,
+  "public_cost_usd": 0.0028,
+  "score": null,
+  "draft_scores": {}
+}

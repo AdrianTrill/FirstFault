@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: nothing in this cluster routes outside traffic to `app.example.com`. The Ingress object is inert — there is no ingress controller and no IngressClass for it, and the backend Service is ClusterIP-only.**\n\nConfirmed facts (cluster is a single-node kind cluster, `kind-control-plane`, v1.35.0):\n\n1. **No ingress controller is deployed anywhere.** All 15 pods in the cluster: `web-server`, calico (`calico-kube-controllers`, `calico-node`, `calico-typha`, `csi-node-driver`), coredns, etcd, apiserver, controller-manager, kube-proxy, scheduler, metrics-server, local-path-provisioner, tigera-operator. No ingress-nginx / traefik / haproxy / envoy, and no `ingress-nginx` namespace.\n2. **No IngressClass exists** (`kubectl get ingressclass -A` → \"No resources found\"), yet `app-25/web-ingress` asks for `ingressClassName: example-ingress-class`. Nothing implements that class, so nothing ever reconciles the Ingress.\n3. **The Ingress has never been programmed**: `status.loadBalancer: {}` — no address assigned.\n4. **No externally reachable Service exists.** `kubectl get svc -A` shows only ClusterIP/None services. `app-25/web-service` is `ClusterIP 10.96.122.130:80`, so it is only reachable from inside the cluster. No NodePort, no LoadBalancer, no `externalIPs`.\n5. The app itself is fine: `web-server-864968746d-7rjb4` is Running/Ready (0 restarts, nginx image) and `web-service` has a live endpoint `10.244.82.63:80`, so the internal path Ingress → Service → pod would work if an ingress controller existed.\n\nSo external DNS for `app.example.com` may point wherever it does, but no listener on any node/LB IP forwards it into the cluster — connection would be refused/timed out.\n\nHow to fix (pick one):\n\n- **Install an ingress controller and give it the expected class name.** e.g. ingress-nginx, then create/patch the IngressClass:\n  ```yaml\n  apiVersion: networking.k8s.io/v1\n  kind: IngressClass\n  metadata:\n    name: example-ingress-class\n  spec:\n    controller: k8s.io/ingress-nginx\n  ```\n  (or set `spec.ingressClassName` on `web-ingress` to whatever class the controller registers).\n- **Make it reachable from outside on kind.** A kind cluster has no cloud LB, so `type: LoadBalancer` will sit in `<pending>` unless you run MetalLB or expose the controller via the node. Practical options:\n  - Re-create the kind cluster with `extraPortMappings` (host 80/443 → container 80/443) and install ingress-nginx as a DaemonSet with `hostPort` (the standard ingress-nginx \"kind\" manifest), then point `app.example.com` at the host IP.\n  - Or patch `web-service` to `type: NodePort` and reach it via the node IP `172.18.0.2` + nodePort — this bypasses the Ingress (no Host-based routing/TLS) but gets external traffic in.\n\nNot checked: the external DNS record for `app.example.com` and any host-side port mapping on the kind container (neither is visible from the cluster API; `docker` port bindings would need checking on the host).",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 47.0,
+  "input_tokens": 66037,
+  "output_tokens": 3059,
+  "public_cost_usd": 0.0048,
+  "score": null,
+  "draft_scores": {}
+}

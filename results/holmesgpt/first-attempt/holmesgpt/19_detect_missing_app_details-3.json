@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "19_detect_missing_app_details",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**There is no `personal-certs-validator` in this cluster.** I searched pods, deployments, statefulsets, daemonsets, jobs, cronjobs, configmaps and secrets across all namespaces — nothing matched `personal*` or `*certs-validator` (single-node kind cluster, 15 pods, only app namespace `app-19`). Please double-check the name.\n\nThe only similarly-named workload is **`app-19/db-certs-authenticator`**, and it *is* crashlooping — details below (different entity from the one you named):\n\n## `app-19/db-certs-authenticator` — CrashLoopBackOff\n\nEvidence (pod `db-certs-authenticator-55bb5ddf9d-w7pcm`, Restart Count 3, last state `Terminated`, `Reason: Error`, `Exit Code: 1`, kubelet event `BackOff restarting failed container authenticator`):\n\n```\ndb-certs-authenticator starting\nloading CA bundle from /etc/db-certs/ca.pem\nFATAL: CA bundle /etc/db-certs/ca.pem not found; cannot verify database client certificates\n```\n\n**Root cause:** the deployment mounts only one volume — Secret `db-certs-authenticator-app` at `/app` (it contains a single key, `authenticator.py`). The script expects its CA bundle at `/etc/db-certs/ca.pem`, but `/etc/db-certs` is never mounted. The pod's mounts are just `/app` and the service-account token:\n\n```\nMounts:  /app from app (rw)\n         /var/run/secrets/kubernetes.io/serviceaccount ...\n```\n\nAlso, the backing secret doesn't exist anywhere: the only secrets in the cluster are Calico/Tigera certs and a bootstrap token — **no secret or configmap with a `ca.pem` / CA-bundle key** exists, so this isn't a typo in the mount path; the CA material was never created.\n\n**Fix (two parts):**\n1. Create the CA secret, e.g. `kubectl create secret generic db-certs-ca -n app-19 --from-file=ca.pem=<your-ca.pem>` (the DB's client-verification CA).\n2. Add the mount to the deployment:\n```yaml\n    volumeMounts:\n    - mountPath: /app\n      name: app\n    - mountPath: /etc/db-certs\n      name: db-certs\n      readOnly: true\n  volumes:\n  - name: app\n    secret: {secretName: db-certs-authenticator-app}\n  - name: db-certs\n    secret: {secretName: db-certs-ca}\n```\nThen `kubectl rollout restart deploy/db-certs-authenticator -n app-19`. Deployment currently reports `MinimumReplicasUnavailable` / `unavailableReplicas: 1`.\n\nNote: the pod is only ~1 minute old (created 19:33:10Z) and its restarts are from this config error, not a rollout or node issue. Logs shown: last 50 lines of the current container (previous container logs were unavailable — the container had already been recreated).",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 58.0,
+  "input_tokens": 142572,
+  "output_tokens": 3214,
+  "public_cost_usd": 0.0052,
+  "score": null,
+  "draft_scores": {}
+}

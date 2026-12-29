@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "15_failed_readiness_probe",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-15/Pod/search-engine\n    The search-engine pod's readinessProbe is exec `sh -c exit 1`, which always exits non-zero, so\n    the container is never marked Ready. The main container starts fine (Running, restartCount 0,\n    logs 'Running...'), but kubelet reports repeated 'Readiness probe failed' and the pod's\n    Ready/ContainersReady conditions are False (ContainersNotReady). The fault is a probe\n    misconfiguration present in the pod spec at creation.\n\n  Evidence\n    [changes:3] 19:30:45 app-15/Pod/search-engine created\n    [objects:42] app-15/Pod/search-engine as it was at 19:31:23\n    [events:6] 19:31:23 Pod/search-engine Unhealthy: Readiness probe failed:\n    [logs:1] 19:30:47 search-engine logged: Running...\n\nNOT THE CAUSE\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver/etcd 'context deadline exceeded' and bad-status errors all occur 18:32-18:54,\n    before the app-15 namespace/pod were even created at 19:30:45, and no error/warn logs occur\n    after 18:54 (0 in the incident window). They are a pre-existing, resolved control-plane blip\n    with no effect on the search-engine pod.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node has no taints, reports sufficient memory/disk (no pressure conditions), and all other\n    pods on it are Ready. It is not the cause of the search-engine pod's unreadiness.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 47.3,
+  "input_tokens": 114936,
+  "output_tokens": 3459,
+  "public_cost_usd": 0.0053,
+  "score": null,
+  "draft_scores": {}
+}

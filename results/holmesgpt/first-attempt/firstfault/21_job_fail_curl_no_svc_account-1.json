@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  default/Job/get-data\n    The Job was created with a pod template whose only container runs `curl\n    http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343`. That hostname\n    does not exist, so curl exited 6 (\"Could not resolve host\") 0.9s after the container started.\n    With backoffLimit=0 and restartPolicy=Never the single failed attempt is final, and the job-\n    controller immediately reported BackoffLimitExceeded. The fast failure (well under curl's 5s\n    resolver timeout) also shows kube-dns answered promptly with NXDOMAIN, i.e. resolution itself\n    was working — the target name was the fault.\n\n  Evidence\n    [changes:1] 19:35:19 default/Job/get-data created\n    [events:7] 19:35:24 Job/get-data BackoffLimitExceeded: Job has reached the specified backoff\n    limit\n    [logs:3235] 19:35:21 get-data logged: curl: (6) Could not resolve host:\n    kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n    [objects:45] default/Pod/get-data-9fjxj as it was at 19:35:36\n\nNOT THE CAUSE\n\n  kube-system/Deployment/coredns (unrelated)\n    The CoreDNS deployment is healthy: 2/2 replicas available with Running/Ready pods, a valid\n    Corefile, and ClusterFirst pods pointed at 10.96.0.10 via the correct kube-dns Service. The curl\n    failure arrived in under a second, consistent with an immediate NXDOMAIN from a working\n    resolver, and the queried name is a random non-existent domain.\n\n  kube-system/Service/kube-dns (unrelated)\n    The Service has clusterIP 10.96.0.10 and selector k8s-app=kube-dns, which matches both Ready\n    coredns pods; nothing shows it failing to route DNS queries.\n\n  default/Pod/get-data-9fjxj (symptom)\n    The pod is just where the Job's bad command executed: it terminated with exitCode 6 / reason\n    Error from the unresolvable URL. Fixing or blaming the pod does not change the outcome; the Job\n    template is what introduced the failure.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node reports no memory/disk/PID pressure and NetworkUnavailable=False, and Calico brought\n    the get-data workload endpoint to 'up' with IP 10.244.82.24 at 19:35:19.83, before the container\n    ran at 19:35:21; no drops/denies appear around the failure.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 26,
+  "seconds": 113.4,
+  "input_tokens": 790277,
+  "output_tokens": 10392,
+  "public_cost_usd": 0.0176,
+  "score": null,
+  "draft_scores": {}
+}

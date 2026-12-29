@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "71_connection_pool_starvation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## `backend-service` pod — nothing broken at the Kubernetes level\n\nPod: `backend-service-5ddcb45f47-jh8rn` (deployment `backend-service`, namespace `namespace-71`, node `kind-control-plane`)\n\n**Status: Running 1/1, Ready, 0 restarts, 8Mi memory, ~0m CPU.** All 5 pod conditions True; deployment `1/1` Ready/Available; no probe failures, no node pressure (MemoryPressure/DiskPressure/PIDPressure all False, node Ready). Events are only normal startup ones (`Scheduled`, `Pulled`, `Created`, `Started`, `ScalingReplicaSet`). Lifecycle: the whole namespace is 2 min old — the pod was created at `20:13:25` by replicaset `backend-service-5ddcb45f47`, so it is *new*, not restarted.\n\n## The actual problem: database connection pool exhaustion (app-level)\n\nLogs (last 1 hour, current container only, 1,988 lines total; grouped with `jq`): **21 ERROR, 103 WARN, 1,864 INFO** — all from `component: database-pool`, all at `20:13:27`. There is no other log content in the pod.\n\nThe pool ramps in a single burst and hits its ceiling:\n\n```\nINFO  70/100 → 79/100  connection_wait_ms climbing (108–489ms)      seq 1167–1199\nWARN  \"Connection wait time increasing: Average wait 500ms\"          seq 1200\nWARN  \"High connection pool usage: 80/100\" ... \"93/100\" (x103)       seq 1201–~1300\nERROR \"Connection pool exhausted!\" active=100 max=100                seq 1301\nERROR \"Timeout waiting for database connection after 30000ms -\n       Pool exhausted (100/100)\"  (x20)                              seq 1302–1323\nINFO  back to 16/100, 8/100 ... 5–20/100                             seq 1324+\n```\n\n- Wait time degraded first (0 → 500ms+ → 1.5–2.0s) before saturation — classic slow-query / connection-leak signature rather than a hard failure.\n- `rejected_requests: 0` — the pool refused nothing *yet*; 20 requests instead died on the 30s acquire timeout (so callers saw 30,000ms timeouts / 5xx).\n- It **self-recovered**: by `seq 1324` usage is back to 5–20%, and current pod CPU/memory are near zero, so it is not currently degraded.\n\nRoot cause is not visible in-cluster: there is **no database pod or Service anywhere in the cluster** (searched all namespaces for postgres/mysql/redis/mongo — none), so I could not check the DB side. This pod is a `python:3.9-slim` workload whose only emitted telemetry is pool stats, so the trigger (slow queries, missing connection release, traffic burst) is inside the app.\n\n## Config gaps worth fixing\n\n1. **No `Service` in `namespace-71`** (`kubectl get svc` → none). Nothing cluster-internal can address this pod.\n2. **No readiness/liveness probes** (`readinessProbe: null`) — a pool-exhausted, timing-out process stays in Service rotation indefinitely.\n3. **No resource limits** (requests 10m CPU / 64Mi memory only) — no cap on memory growth from connection objects.\n4. Pool size is hardcoded at 100 with a 30s acquire timeout; 20 simultaneous 30s waits suggests acquire timeout far exceeds request timeout.\n\nSuggested fixes: raise/instrument the pool and add leak detection (`pool_pre_ping`, explicit `close()`/context managers), add a `readinessProbe` on a health endpoint that fails when `pool_usage_percent == 100`, scale pool size vs. DB `max_connections`, and lower the 30s acquire timeout to below the request deadline so failures are fast. If the pool legitimately needs to grow, verify the DB `max_connections` first — I could not check that.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 98.6,
+  "input_tokens": 301600,
+  "output_tokens": 5122,
+  "public_cost_usd": 0.0106,
+  "score": null,
+  "draft_scores": {}
+}

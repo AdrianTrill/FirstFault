@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-25/Ingress/web-ingress\n    The Ingress advertises host app.example.com but declares ingressClassName: \"example-ingress-\n    class\", and the cluster contains no IngressClass of that name and no ingress controller (only\n    calico, coredns, metrics-server, local-path-provisioner, tigera-operator and the app's own web-\n    server Deployments exist). Nothing ever reconciles the Ingress or programs a data-plane route,\n    so external services get no path to app.example.com even though the Service and pods are\n    healthy.\n\n  Evidence\n    [changes:3] 19:39:40 app-25/Ingress/web-ingress created\n    [objects:33] app-25/Ingress/web-ingress as it was at 19:39:48\n    [objects:34] cluster/Namespace/app-25 as it was at 19:39:48\n\nNOT THE CAUSE\n\n  app-25/Service/web-service (symptom)\n    ClusterIP Service correctly selects the ready pod; it is only reachable from outside through the\n    Ingress, so its lack of external exposure is downstream of the unserved Ingress, not an\n    independent cause.\n\n  app-25/Deployment/web-server (unrelated)\n    Pod is Running and ready (restartCount 0) and nginx logged a clean start, so the workload itself\n    is healthy and not responsible for external reachability.\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver timeout errors occurred ~18:40-18:48 during an earlier control-plane blip and had\n    recovered ('Caches are synced') well before app-25 was created at 19:39; it plays no part in the\n    external-access failure.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 68.1,
+  "input_tokens": 247969,
+  "output_tokens": 5800,
+  "public_cost_usd": 0.0096,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "69_rate_limit_exhaustion",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  namespace-69/Deployment/api-limiter\n    The api-limiter Deployment (created 20:06:35, single replica, hard-coded rate_limit of 100 req/s\n    as shown in every log line) is being driven at 1000 req/s by a single client 10.0.50.123\n    (logs:1700). That inbound rate is 10x the limiter threshold, so the workload rejects 800 of\n    those requests with HTTP 429 'Too Many Requests' (logs:3100). The errors are entirely a function\n    of request rate vs. the Deployment's rate-limit configuration: all 800 requests from the other\n    797 distinct clients returned 200 with zero errors, the pod is Running with 0 restarts, and\n    there is no Service/Ingress/HPA/ResourceQuota/NetworkPolicy object that could change the\n    outcome. To stop the 429s the inbound rate must be reduced or the limiter/deployment capacity\n    adjusted.\n\n  Evidence\n    [changes:2] 20:06:35 namespace-69/Deployment/api-limiter created\n    [logs:1700] 20:06:37 api-limiter logged: {\"timestamp\": \"2026-12-29T20:06:37.952366Z\", \"level\":\n    \"INFO\", \"service\": \"api-limiter\", \"method\": \"POST\", \"path\": \"/api/data/ingest\", \"status\": 200,\n    \"message\": \"Request processed (high rate)\", \"client_ip\": \"10.0...\n    [logs:3100] 20:06:37 api-limiter logged: {\"timestamp\": \"2026-12-29T20:06:37.967244Z\", \"level\":\n    \"ERROR\", \"service\": \"api-limiter\", \"method\": \"POST\", \"path\": \"/api/data/ingest\", \"status\": 429,\n    \"message\": \"Too Many Requests - Rate limit exceeded (100/seco...\n\nNOT THE CAUSE\n\n  namespace-69/Secret/api-limiter-logs-script (symptom)\n    It only reaches the pod through the Deployment that mounts it, and it has no independent\n    recorded row (no change/event/object). Any behavior in the script is part of the Deployment's\n    own configuration, so it is accounted for by that Deployment rather than being a separate root\n    cause.\n\n  cluster/Node/kind-control-plane (unrelated)\n    Node conditions are all healthy (Ready=True; MemoryPressure, DiskPressure, PIDPressure,\n    NetworkUnavailable all False — objects:42), and the pod scheduled and started cleanly with 0\n    restarts, so node state does not explain the 429s.\n\n  namespace-69/Namespace/namespace-69 (unrelated)\n    The namespace was simply created together with its ConfigMap and Deployment at 20:06:35; its\n    creation introduces no fault and the pod runs normally inside it.\n\n  namespace-69/ConfigMap/kube-root-ca.crt (unrelated)\n    This is a standard auto-generated CA bundle ConfigMap; it plays no part in the request-rate-\n    driven 429 responses.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 14,
+  "seconds": 108.9,
+  "input_tokens": 346066,
+  "output_tokens": 10510,
+  "public_cost_usd": 0.0136,
+  "score": null,
+  "draft_scores": {}
+}

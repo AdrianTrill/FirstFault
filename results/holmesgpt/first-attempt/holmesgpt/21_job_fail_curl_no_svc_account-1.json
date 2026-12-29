@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**`get-data` failed because its `curl` couldn't resolve the target hostname — the URL in the job spec doesn't exist.**\n\nEvidence:\n- Job `default/get-data` (`backoffLimit: 0`, `restartPolicy: Never`) → condition `Failed` / `FailureTarget`, reason **`BackoffLimitExceeded`** at 19:35:24Z.\n- Pod `get-data-9fjxj`: container `curl-container` (`curlimages/curl:latest`) terminated with **Reason `Error`, Exit Code `6`**.\n- Logs (last 1 hour, all 1 line, no filter):\n\n```\ncurl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n```\n\n- Job container command: `curl http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343`\n\ncurl exit code 6 = \"could not resolve host\". The hostname is not a real domain (randomly generated string), so DNS resolution fails immediately — not a timeout, not an HTTP error.\n\nCluster DNS is healthy, so this isn't a DNS infrastructure problem: `coredns-7d764666f9-j4fmq` and `coredns-7d764666f9-p5pvj` in `kube-system` are both `Running` with 0 restarts.\n\nFix:\n1. Correct the URL in the job spec to a real, resolvable host (and confirm it has an `/fsdkhjsadfjhsadfjsadu343` path).\n2. Optionally set a real `backoffLimit` (currently `0`, so a single failed attempt fails the whole job with no retry) and add `curl --retry`/`--max-time` semantics if transient failures are expected.\n\nNot checked: egress/NetworkPolicy restrictions and actual reachability of the (intended) endpoint, since no valid hostname was given to test.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 37.7,
+  "input_tokens": 44864,
+  "output_tokens": 1471,
+  "public_cost_usd": 0.003,
+  "score": null,
+  "draft_scores": {}
+}

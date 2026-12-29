@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "12_job_crashing",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-12/Job/invoice-export\n    The Job was created with a container command that reads os.environ['EXPORT_BUCKET'] and exits 1\n    if unset, yet its container spec contains no env or envFrom entries (keys: command, image,\n    imagePullPolicy, name, resources, terminationMessagePath, terminationMessagePolicy). The\n    resulting pod logged 'FATAL: required environment variable EXPORT_BUCKET is not set' at 19:25:38\n    and terminated with exitCode 1; with restartPolicy Never and backoffLimit 1 the Job recorded\n    failed:1. The missing variable in the Job's own pod template is the independent, irreducible\n    cause.\n\n  Evidence\n    [changes:2] 19:25:36 app-12/Job/invoice-export created\n    [objects:32] app-12/Job/invoice-export as it was at 19:25:48\n    [logs:1] 19:25:38 invoice-export logged: FATAL: required environment variable EXPORT_BUCKET is\n    not set\n    [objects:43] app-12/Pod/invoice-export-pv5tv as it was at 19:25:48\n\nNOT THE CAUSE\n\n  app-12/Pod/invoice-export-pv5tv (symptom)\n    It scheduled, pulled the image and started normally (events:2, events:5) and only exited because\n    the Job template gave it no EXPORT_BUCKET; the Job spec explains its failure completely.\n\n  app-12/Namespace/app-12 (unrelated)\n    The namespace and its only ConfigMap (kube-root-ca.crt) are auto-generated boilerplate\n    (objects:1, objects:33). The Job template has no envFrom or configMap/secret reference, so no\n    missing namespace object is referenced by the failing container.\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its 'context deadline exceeded' apiserver/etcd errors run only from 18:29 to 18:48 while the\n    control plane started (logs:11, logs:28, logs:158) and it logged normally through the 19:25\n    incident; the pod's CNI endpoint went up and the container ran, so no dependency on it failed.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 66.4,
+  "input_tokens": 284829,
+  "output_tokens": 4799,
+  "public_cost_usd": 0.0087,
+  "score": null,
+  "draft_scores": {}
+}

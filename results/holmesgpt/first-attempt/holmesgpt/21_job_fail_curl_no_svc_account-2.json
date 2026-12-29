@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: DNS resolution failure — the URL in the job's `curl` command points at a nonexistent domain.**\n\nEvidence:\n- Job `default/get-data` (created 19:35:19, backoffLimit **0**) failed with `BackoffLimitExceeded` after 1 attempt; pod `get-data-9fjxj` is in `Error` state.\n- Container log (`curl-container`, image `curlimages/curl:latest`, 1 log line total):\n  ```\n  curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n  ```\n- Container command: `curl http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343`\n\nWhy it's the domain, not the cluster:\n- Pod was scheduled, image pulled and container started normally (events show `Scheduled` → `Pulled` → `Started`, no restarts).\n- Cluster DNS is healthy: `coredns-7d764666f9-j4fmq` and `-p5pvj` in `kube-system` are both `1/1 Running`, 0 restarts; Service `kubernetes` exists.\n- The hostname `kldsvklnsdiogjerkngernjk23432i90erfefjio.com` is a garbage/placeholder string (random characters, `.com`), which is why it returns NXDOMAIN.\n\nContributing factor: `backoffLimit: 0` means a single transient failure is fatal — no retry. Also `curl` here has no `-f`/`--retry`, so any DNS/HTTP error exits non-zero.\n\nFix:\n1. Correct the URL to the real endpoint, or\n2. If the hostname is intentional for an isolated test, add `--resolve`/`/etc/hosts` mapping or point it at an in-cluster Service DNS name (`<svc>.<ns>.svc.cluster.local`), and\n3. Set `backoffLimit: 2+` and `curl --retry 3 --retry-all-errors -fsS -o /dev/null` so transient failures don't fail the Job outright.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 37.5,
+  "input_tokens": 55466,
+  "output_tokens": 1217,
+  "public_cost_usd": 0.0028,
+  "score": null,
+  "draft_scores": {}
+}

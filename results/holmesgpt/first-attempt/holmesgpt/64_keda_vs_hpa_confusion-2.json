@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "64_keda_vs_hpa_confusion",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Answer: KEDA isn't scaling `invoice-generator` because KEDA is not installed in this cluster at all\n\nConfirmed facts:\n\n| Check | Result |\n|---|---|\n| KEDA CRDs (`scaledobjects.keda.sh`, `scaledjobs`, `triggerauthentications`, `clustertriggerauthentications`) | **none** — `kubectl get crd` lists only Calico/Tigera CRDs |\n| KEDA operator pod / namespace | **none** — no `keda` namespace (`NotFound`), no KEDA pods in any namespace |\n| KEDA-related RBAC/objects | `0` matches across all Deployments/StatefulSets/DaemonSets/ConfigMaps/Secrets/ServiceAccounts and ClusterRoleBindings |\n| Helm releases | empty (nothing installed via Helm, including KEDA) |\n\nSo there is nothing in this cluster that would ever read a `ScaledObject`. Any `ScaledObject` you applied either went nowhere (`error: unable to recognize`) or was never applied — and I found no KEDA event traces.\n\n### What *is* scaling it\nThe deployment in `app-64` is scaled by a **native HPA**, not KEDA:\n\n```\nhpa/invoice-generator → Deployment/invoice-generator\n  cpu: 20% (2m) / 60%   min 1  max 5  replicas 1\n  AbleToScale     True  ReadyForNewScale\n  ScalingActive   True  ValidMetricFound\n  ScalingLimited  False DesiredWithinRange\n```\n\nCurrent CPU is 20% of request vs 60% target, so staying at 1 replica is correct behaviour — it's below target, so no scale-up is warranted.\n\nOne transient issue in the HPA's history (not the cause of your problem):\n```\nWarning FailedGetResourceMetric / FailedComputeMetricsReplicas (22s ago, horizontal-pod-autoscaler)\n  no metrics returned from resource metrics API\n```\nThis was during the pod's first ~20 s before `metrics-server` (`kube-system/metrics-server-6795649cdf-6fvlq`) had scraped it; since then `ScalingActive=True ValidMetricFound`, so metrics are flowing again.\n\n### Also relevant\n`invoice-generator` (`apps/v1`, `version: v1.2.0`, ns `app-64`, 1 replica, pod `invoice-generator-8d6898b75-dtzhz`, 0 restarts, on `kind-control-plane`) is a `busybox` shell loop with `requests.cpu: 10m` — a synthetic workload. Its CPU demand will essentially never approach the 60% threshold, so even a correctly configured CPU-based autoscaler would leave it at minReplicas.\n\n### To fix, depending on intent\n1. **If you want KEDA** (event/queue-driven scaling): KEDA must be installed first — `helm repo add kedacore https://kedacore.github.io/charts && helm install keda kedacore/keda -n keda --create-namespace`, or `kubectl apply -f https://github.com/kedacore/keda/releases/download/v2.16.1/keda-2.16.1.yaml`. Then apply your `ScaledObject`. Note: a `ScaledObject` on a Deployment that also has an HPA will conflict — KEDA creates/owns the HPA, so delete `hpa/invoice-generator` first or let KEDA manage it.\n2. **If the HPA is what you meant**: it *is* working; it just isn't triggering because load is 20% vs the 60% target. Use `kubectl run -it load-generator --image=busybox -- sh` to drive CPU past 60% of 10m and you should see it scale to 5.\n3. **Sanity-check the name**: if you applied a `ScaledObject` recently and got no error mentioning `keda.sh`, verify you were pointed at this cluster (`kubectl config current-context`) — but I verified there's no KEDA API for it to land in.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 45.4,
+  "input_tokens": 61699,
+  "output_tokens": 2904,
+  "public_cost_usd": 0.0043,
+  "score": null,
+  "draft_scores": {}
+}

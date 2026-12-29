@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "15_failed_readiness_probe",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: the pod's readiness probe is hard-coded to fail.**\n\nDetails for `app-15/search-engine`:\n\n- Status: `Running`, 0 restarts, container `get-details` started 19:30:47Z — the app itself is fine (logs show continuous `Running...` output from `while true; do echo 'Running...'; sleep 5; done`).\n- Condition: `Ready: False` / `ContainersNotReady` — \"containers with unready status: [get-details]\".\n- Probe: `Readiness: exec [sh -c exit 1] delay=5s timeout=1s period=5s #success=1 #failure=3` — the command is literally `exit 1`, so it can never succeed.\n- Event evidence: `Warning Unhealthy 4s (x9 over 43s) kubelet spec.containers{get-details}: Readiness probe failed:` repeated every 5s.\n\nSo there is no runtime/application fault: the container runs, but the readiness probe command always returns exit code 1, so the pod will never reach `Ready` and will never be added to its Service endpoints (endpoints will be empty → traffic to the service fails).\n\nFix: correct/replace the readiness probe with a real check (or remove it), e.g. for this busybox loop container either delete the probe or use something that exits 0 such as `sh -c 'true'` / a TCP/HTTP check. Example patch:\n\n```bash\nkubectl patch pod search-engine -n app-15 --type=json \\\n  -p='[{\"op\":\"remove\",\"path\":\"/spec/containers/0/readinessProbe\"}]'\n```\n\nNote: a `Pod`'s probe cannot be patched in place via `kubectl patch` for all fields and a pod spec is largely immutable — if patching fails, fix the probe in the owning Deployment/manifest and recreate the pod. (This pod has no ownerReferences, so it is a standalone pod created directly.)\n\nVerify after the fix: `kubectl get pod search-engine -n app-15` should show `1/1 Running`, and `kubectl get endpoints -n app-15` should list 10.244.82.59.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 3,
+  "seconds": 31.9,
+  "input_tokens": 32550,
+  "output_tokens": 1188,
+  "public_cost_usd": 0.0026,
+  "score": null,
+  "draft_scores": {}
+}

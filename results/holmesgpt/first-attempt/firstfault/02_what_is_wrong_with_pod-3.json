@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "02_what_is_wrong_with_pod",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-02/Pod/giant-narwhal-6958c5bdd8-69gtn\n    The pod is intrinsically misconfigured: its single container runs `sh -c \"tail /dev/zero\"`,\n    which buffers an infinite stream of zero bytes into memory, yet the container is limited to 50Mi\n    (changes:3). It is scheduled to kind-control-plane (events:1) and then repeatedly OOM-killed —\n    current state terminated with exitCode 137, reason OOMKilled, restartCount 2 (objects:42) —\n    causing the BackOff CrashLoop (events:5). The pod's own command/limit is the independent\n    upstream cause; there is no parent controller or LimitRange/ResourceQuota in app-02 (only the\n    Namespace, kube-root-ca.crt ConfigMap and this Pod).\n\n  Evidence\n    [changes:3] 19:18:05 app-02/Pod/giant-narwhal-6958c5bdd8-69gtn created\n    [objects:42] app-02/Pod/giant-narwhal-6958c5bdd8-69gtn as it was at 19:18:34\n    [events:5] 19:18:22 Pod/giant-narwhal-6958c5bdd8-69gtn BackOff: Back-off restarting failed\n    container main in pod giant-\n    narwhal-6958c5bdd8-69gtn_app-02(ddb110af-00c4-4924-84f9-76cd6870114f)\n    [events:1] 19:18:05 Pod/giant-narwhal-6958c5bdd8-69gtn Scheduled: Successfully assigned\n    app-02/giant-narwhal-6958c5bdd8-69gtn to kind-control-plane\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node reports sufficient memory (MemoryPressure False, ~6Gi allocatable, objects:41) and the\n    pod scheduled successfully onto it (events:1); the exit is an OOMKill against the container's\n    own 50Mi cgroup limit, not node-level eviction or pressure.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 82.2,
+  "input_tokens": 368224,
+  "output_tokens": 6445,
+  "public_cost_usd": 0.0116,
+  "score": null,
+  "draft_scores": {}
+}

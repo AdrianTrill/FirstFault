@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "10_image_pull_backoff",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Issue: `customer-relations-webapp` can't start — image does not exist\n\n**Affected:** all 3 replicas of deployment `customer-relations-webapp` in namespace `app-10` (pods `…-5vqk6`, `…-w2nfc`, `…-wcprk`), each `0/1`, status `ImagePullBackOff`/`ErrImagePull`, restarts 0, Deployment `Available=False` (`MinimumReplicasUnavailable`).\n\n**Root cause (confirmed):** the container image referenced by the Deployment is not pullable:\n\n```\nspec.containers{crw-main-container}: Failed to pull image \"yourcompany/crw:latest\":\nrpc error: code = NotFound desc = failed to pull and unpack image \"docker.io/yourcompany/crw:latest\":\nfailed to resolve reference \"docker.io/yourcompany/crw:latest\": docker.io/yourcompany/crw:latest: not found\n```\n\nThe Deployment (`generation: 1`, created 2026-12-29T19:21:28Z, revision 1, unchanged) specifies `image: yourcompany/crw:latest` with `imagePullPolicy: Always`, no imagePullSecrets, no env, no ports, no resource requests. Docker Hub returns `not found` — so either the repository/tag doesn't exist, it's private without credentials, or it was never pushed. It is not a scheduling, node or resource problem: the pods are `Scheduled`, and all fail only at image pull.\n\nI checked Docker images on the host — only the `kindest/node` image is present, and no other pod in any namespace uses `yourcompany/crw`, so there's no known-good tag to compare against.\n\n**Possible fixes:**\n1. Push/build the image to that exact path, or correct the image reference to the real repo+tag (e.g. `yourcompany/customer-relations-webapp:<version>`). Avoid `:latest` with `imagePullPolicy: Always` in a manifest you reapply.\n2. If the repo is private, add a pull secret: `kubectl create secret docker-registry regcred -n app-10 --docker-server=docker.io --docker-username=... --docker-password=...` and set `imagePullSecrets: [{name: regcred}]` on the pod template.\n3. For a kind cluster specifically, you can side-load a locally built image instead of pulling: `kind load docker-image yourcompany/crw:latest --name <cluster>`.\n\nYou can't verify the fix by logs — there is no container output yet, because the container image was never fetched.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 40.2,
+  "input_tokens": 58437,
+  "output_tokens": 1543,
+  "public_cost_usd": 0.0032,
+  "score": null,
+  "draft_scores": {}
+}

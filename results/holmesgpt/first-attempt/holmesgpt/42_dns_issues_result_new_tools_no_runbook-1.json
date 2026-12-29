@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "42_dns_issues_result_new_tools_no_runbook",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: NetworkPolicy `default-deny-egress` in `test-ns` blocks all egress, including DNS\n\n**Evidence**\n\n1. `client` pod log (`test-ns/client`, last 30 min, 4 log lines total):\n```\nFailed to resolve 'nginx-service.test-ns' ([Errno -3] Try again)\n```\n`Errno -3` = `EAI_AGAIN`, i.e. DNS queries **time out** (not NXDOMAIN, not connection refused).\n\n2. Policy blocking the traffic — `test-ns/default-deny-egress` (created 19:40:59, same second as the `client` pod):\n```yaml\nspec:\n  podSelector: {}          # matches ALL pods in test-ns\n  policyTypes: [Egress]\n                           # no egress: rules => deny everything outbound\n```\nThere are no `egress` allow rules, so no pod in `test-ns` can send packets to `kube-dns` (`10.96.0.10:53`).\n\n3. DNS plumbing itself is healthy:\n- `kube-system/kube-dns` ClusterIP `10.96.0.10`, endpoints `10.244.82.2:53`, `10.244.82.4:53` etc. present.\n- `coredns-7d764666f9-j4fmq` and `-p5pvj` both `1/1 Running`, 0 restarts, no errors in logs for the last 30 min, and **no query lines at all** — the packets never reach CoreDNS, consistent with being dropped by the policy.\n- `client` pod: `Running`, `dnsPolicy: ClusterFirst`, no restarts → its `/etc/resolv.conf` points to `10.96.0.10` but traffic is denied. (I could not `kubectl exec` into the pod to read `/etc/resolv.conf` — that required human approval which isn't available here.)\n\nSo DNS resolution fails not because CoreDNS is broken, but because egress from `test-ns` pods is dropped before it reaches `kube-dns`.\n\n## Fix\n\nAllow DNS egress (and note: HTTP to `nginx-service` is *also* blocked by this policy, so the `client` test will keep failing even after DNS works unless you allow that too — or delete/patch the deny policy).\n\n```yaml\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: allow-dns-egress\n  namespace: test-ns\nspec:\n  podSelector: {}\n  policyTypes: [Egress]\n  egress:\n  - to:\n    - namespaceSelector:\n        matchLabels:\n          kubernetes.io/metadata.name: kube-system   # label confirmed present\n    ports:\n    - protocol: UDP\n      port: 53\n    - protocol: TCP\n      port: 53\n  - to:\n    - podSelector:\n        matchLabels:\n          app: nginx        # adjust to nginx pod's actual labels\n    ports:\n    - protocol: TCP\n      port: 80\n```\n\nOr, if the deny was a test artifact: `kubectl delete networkpolicy default-deny-egress -n test-ns`.\n\nNote: this cluster uses Calico (`calico-system/calico-node-ks8pb` Running), which enforces these `networking.k8s.io/v1` NetworkPolicies — no Calico-specific policy objects exist, so the K8s policy above is the sole cause.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 50.3,
+  "input_tokens": 93484,
+  "output_tokens": 2921,
+  "public_cost_usd": 0.0044,
+  "score": null,
+  "draft_scores": {}
+}

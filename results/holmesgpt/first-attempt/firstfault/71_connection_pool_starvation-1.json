@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "71_connection_pool_starvation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  namespace-71/Deployment/backend-service\n    The backend-service container (python running /scripts/generate_logs.py) cannot recycle its\n    database connections: after a stable baseline of 5-20/100 connections (seq 0-1003), the active\n    count climbs monotonically 21->100/100 and stays saturated, logging 'Connection pool exhausted!'\n    and 'Timeout waiting for database connection after 30000ms - Pool exhausted (100/100)'. The pod\n    itself is Running/Ready with 0 restarts and normal scheduling events, and the Deployment was\n    created at 20:13:25 with no DB pool limits/readiness probe, so the fault is the application/pool\n    configuration this Deployment introduced.\n\n  Evidence\n    [changes:3] 20:13:25 namespace-71/Deployment/backend-service created\n    [logs:2832] 20:13:27 backend-service logged: {\"timestamp\": \"2026-12-29T20:13:27.266485Z\",\n    \"level\": \"INFO\", \"service\": \"backend-service\", \"component\": \"database-pool\",\n    \"active_connections\": 21, \"max_connections\": 100, \"pool_usage_percent\": 21.0, \"messag...\n    [logs:3028] 20:13:27 backend-service logged: {\"timestamp\": \"2026-12-29T20:13:27.276486Z\",\n    \"level\": \"WARN\", \"service\": \"backend-service\", \"component\": \"database-pool\", \"message\":\n    \"Connection wait time increasing: Average wait 500ms\", \"avg_wait_ms\": 500,...\n    [logs:3129] 20:13:27 backend-service logged: {\"timestamp\": \"2026-12-29T20:13:27.278711Z\",\n    \"level\": \"ERROR\", \"service\": \"backend-service\", \"component\": \"database-pool\", \"message\":\n    \"Connection pool exhausted!\", \"active_connections\": 100, \"max_connections...\n    [logs:3130] 20:13:27 backend-service logged: {\"timestamp\": \"2026-12-29T20:13:27.278722Z\",\n    \"level\": \"ERROR\", \"service\": \"backend-service\", \"component\": \"database-pool\",\n    \"active_connections\": 100, \"max_connections\": 100, \"pool_usage_percent\": 100.0, \"mes...\n\nNOT THE CAUSE\n\n  namespace-71/Secret/backend-service-logs-script (unrelated)\n    It is only a mount source for the container; there is no recorded evidence its contents changed\n    or misbehaved, and the observable failure (connection climb + exhaustion) is fully accounted for\n    by the running container on the Deployment.\n\n  cluster/Node/kind-control-plane (unrelated)\n    Node conditions are healthy (Ready=True, PID/Disk/MemoryPressure=False, CalicoIsUp); there is no\n    node pressure or eviction, so it does not explain the pool exhaustion.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 30,
+  "seconds": 149.6,
+  "input_tokens": 908721,
+  "output_tokens": 13239,
+  "public_cost_usd": 0.0197,
+  "score": null,
+  "draft_scores": {}
+}

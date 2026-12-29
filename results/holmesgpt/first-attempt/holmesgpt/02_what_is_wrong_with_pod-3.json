@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "02_what_is_wrong_with_pod",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: OOMKill crash loop — the container's own command allocates unlimited memory under a 50Mi limit\n\n**Confirmed facts about `giant-narwhal-6958c5bdd8-69gtn` (ns `app-02`):**\n\n- Container `main` is in **CrashLoopBackOff**: `restartCount: 3`, `Ready: False` (`ContainersNotReady`), pod phase still `Running` because restarts keep happening.\n- Every termination is **`OOMKilled`, exit code 137**, twice in the last 30 seconds (`finishedAt` 19:18:21 and 19:18:45) — each run dies within ~0–24s of starting.\n- Memory limit = request = **`50Mi`**, QoS class `Burstable`, `allocatedResources.memory: 50Mi`.\n- The container command is:\n  ```\n  sh -c tail /dev/zero\n  ```\n- kubelet events: `Created (x4)`, `Started (x4)`, then `Warning BackOff — Back-off restarting failed container main`.\n- Image: `busybox:1.35`, node `kind-control-plane`, pod IP `10.244.82.18`. No logs available (it dies before writing anything, and `tail` reads `/dev/zero`, which produces no output).\n- The pod has **no ownerReferences**, and there is **no Deployment/ReplicaSet in `app-02`** (0 deployments found) — this is an orphan/standalone pod (label `app=ocean-explorer`); nothing will roll it out or fix it for you.\n\n**Why:** `tail /dev/zero` reads an endless stream of null bytes into memory and never finishes. With a 50Mi limit the cgroup OOM-kills it almost immediately, so the container restarts forever.\n\n**This is not node or cluster pressure** — the kill is from the container's own memory limit, and the only affected object in the namespace is this pod.\n\n**How to fix (pick one):**\n1. If it's a deliberate memory-hog test: raise the limit, e.g. `--overrides` with `memory: 2Gi` (it will still OOM eventually — `tail /dev/zero` never stops, so use `df`/`head -c` instead if you just want to consume a fixed amount).\n2. If it was meant to be a sleep/idle container, replace the command: `tail -f /dev/null` or `while true; do sleep 3600; done`.\n3. If it's junk, delete it: `kubectl delete pod giant-narwhal-6958c5bdd8-69gtn -n app-02`.\n\nNote: since the pod has no controller, fixing it means deleting/recreating it — nothing will reconcile the spec.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 47.4,
+  "input_tokens": 49906,
+  "output_tokens": 1810,
+  "public_cost_usd": 0.0034,
+  "score": null,
+  "draft_scores": {}
+}

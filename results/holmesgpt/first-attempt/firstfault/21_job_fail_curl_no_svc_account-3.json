@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  default/Job/get-data\n    The get-data Job's pod template was created to run `curl\n    http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343` — a hostname that\n    does not exist and therefore cannot be resolved. The container started fine, got pod IP\n    10.244.82.24, and calico brought its interface up, but curl exited 6\n    (CURLE_COULDNT_RESOLVE_HOST) after 0.9s. Because the Job sets backoffLimit=0 and\n    restartPolicy=Never, that single failure produced BackoffLimitExceeded and the Job was marked\n    Failed. The fault is the bad target host in the Job's own spec, not any cluster dependency.\n\n  Evidence\n    [changes:1] 19:35:19 default/Job/get-data created\n    [logs:3235] 19:35:21 get-data logged: curl: (6) Could not resolve host:\n    kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n    [objects:45] default/Pod/get-data-9fjxj as it was at 19:35:37\n    [events:7] 19:35:24 Job/get-data BackoffLimitExceeded: Job has reached the specified backoff\n    limit\n\nNOT THE CAUSE\n\n  kube-system/Deployment/coredns (symptom)\n    The only DNS failure is the Job's own lookup. Both coredns pods were Running/Ready with\n    restartCount 0 since ~18:14, the kube-dns Service selector still matched them, and the Corefile\n    was unchanged/standard — the resolver answered the query quickly rather than timing out, so\n    CoreDNS was healthy and did not cause the failure.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The control-plane outage (etcd health failures, kube-scheduler and kube-controller-manager\n    restarts) ran ~18:39-18:48 and fully recovered by ~18:54, ~40 minutes before the Job was created\n    at 19:35. The Node was Ready and calico programmed the get-data pod normally, so this earlier\n    event does not explain the Job's DNS failure.\n\n  kube-system/Service/kube-dns (symptom)\n    The Service selector (k8s-app=kube-dns) still matched the two Ready CoreDNS pods and in-cluster\n    Service routing was working (calico-kube-controllers reached 10.96.0.1:443), so kube-dns had\n    live endpoints and did not introduce the failure.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 29,
+  "seconds": 140.3,
+  "input_tokens": 879434,
+  "output_tokens": 15093,
+  "public_cost_usd": 0.0221,
+  "score": null,
+  "draft_scores": {}
+}

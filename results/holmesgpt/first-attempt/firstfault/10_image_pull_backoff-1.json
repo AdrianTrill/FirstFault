@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "10_image_pull_backoff",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-10/Deployment/customer-relations-webapp\n    The Deployment's pod template points at image \"yourcompany/crw:latest\" (imagePullPolicy: Always,\n    no imagePullSecrets), and that reference cannot be resolved by the registry: `failed to pull and\n    unpack image \"docker.io/yourcompany/crw:latest\": ... not found`. The kubelet therefore never\n    starts the container — all three replicas loop through ErrImagePull/ImagePullBackOff from\n    19:21:33 onwards, so customer-relations-webapp has zero available replicas. The bad image\n    reference (non-existent or private without credentials) was introduced by this Deployment\n    creation and is the independent upstream cause.\n\n  Evidence\n    [changes:2] 19:21:28 app-10/Deployment/customer-relations-webapp created\n    [objects:24] app-10/Deployment/customer-relations-webapp as it was at 19:21:58\n    [events:17] 19:21:45 Pod/customer-relations-webapp-575f456df5-w2nfc Failed: Failed to pull image\n    \"yourcompany/crw:latest\": rpc error: code = NotFound desc = failed to pull and unpack image\n    \"docker.io/yourcompany/crw:latest\": failed to resolve reference...\n    [events:19] 19:21:47 Pod/customer-relations-webapp-575f456df5-5vqk6 Failed: Failed to pull image\n    \"yourcompany/crw:latest\": rpc error: code = NotFound desc = failed to pull and unpack image\n    \"docker.io/yourcompany/crw:latest\": failed to resolve reference...\n    [events:22] 19:21:49 Pod/customer-relations-webapp-575f456df5-wcprk Failed: Failed to pull image\n    \"yourcompany/crw:latest\": rpc error: code = NotFound desc = failed to pull and unpack image\n    \"docker.io/yourcompany/crw:latest\": failed to resolve reference...\n    [objects:43] app-10/Pod/customer-relations-webapp-575f456df5-5vqk6 as it was at 19:21:58\n    [objects:44] app-10/Pod/customer-relations-webapp-575f456df5-w2nfc as it was at 19:21:58\n\nNOT THE CAUSE\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver/etcd timeout errors run 18:29–18:48 (e.g. logs:12, logs:29, logs:159) and then\n    stop: caches re-synced at 18:48:39 (logs:192) and the last ERROR anywhere in the recording is\n    18:54:15, with only INFO lines in the final 5 minutes. It also cannot produce this failure mode\n    — the pods got CNI IPs and the error is a registry-side NotFound, not a network timeout.\n\n  cluster/Node/kind-control-plane (unrelated)\n    Node is Ready with sufficient memory, NetworkUnavailable=False (CalicoIsUp), and all three pods\n    were scheduled onto it at 19:21:28 (events:5) and reached PodReadyToStartContainers=True with\n    pod IPs, so kubelet and pod networking are healthy; only the image resolution step fails.\n\n  app-10/ReplicaSet/customer-relations-webapp-575f456df5 (symptom)\n    It only copies the Deployment's template and created the three failing pods (events:1,\n    events:2); removing it changes nothing because the same unresolvable image reference in the\n    Deployment would reproduce the identical ImagePullBackOff.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 13,
+  "seconds": 59.3,
+  "input_tokens": 260154,
+  "output_tokens": 4521,
+  "public_cost_usd": 0.0081,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "64_keda_vs_hpa_confusion",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Short answer\n\n**KEDA is not installed in this cluster at all** — so nothing is there to scale `invoice-generator`. The only autoscaler on the deployment is a plain Kubernetes HPA, and it is correctly *not* scaling because CPU is far below target.\n\n## Evidence\n\n**1. No KEDA components anywhere**\n- `kubectl get crd | grep -E \"keda|scaled\"` → no matches (no `scaledobjects.keda.sh`, `scaledjobs.keda.sh`, `triggerauthentications.keda.sh`)\n- `kubectl get scaledobjects -A` → `error: the server doesn't have a resource type \"scaledobjects\"`\n- No `keda` namespace (namespaces are only: `app-64`, `calico-system`, `default`, `kube-node-lease`, `kube-public`, `kube-system`, `local-path-storage`, `throwaway`, `tigera-operator`)\n- `helm list` → empty, so no `keda` Helm release (including in the `throwaway` namespace, which has no resources)\n\n**2. What *is* handling scaling: a plain CPU HPA**\n```\nNAMESPACE   NAME                REFERENCE                      TARGETS      MINPODS  MAXPODS  REPLICAS\napp-64      invoice-generator   Deployment/invoice-generator    cpu: 20%/60%   1        5        1\n```\nHPA status conditions (as of 19:45:19Z):\n- `AbleToScale = True (ReadyForNewScale)` — \"recommended size matches current size\"\n- `ScalingActive = True (ValidMetricFound)`\n- `ScalingLimited = False (DesiredWithinRange)`\n- `currentMetrics`: cpu `averageUtilization: 20`, `averageValue: 2m`; `currentReplicas: 1`, `desiredReplicas: 1`\n\nThe pod uses **2m CPU against a 10m request (20%)** — well under the 60% target, so the HPA correctly holds at 1 replica. `kubectl top` confirms: `invoice-generator-8d6898b75-dtzhz  2m  0Mi`.\n\n**3. Transient unrelated blip (already resolved)**\nAt 19:45:04Z the HPA emitted `FailedGetResourceMetric` / `FailedComputeMetricsReplicas` — \"no metrics returned from resource metrics API\". metrics-server is now `1/1 Running` and the `v1beta1.metrics.k8s.io` APIService is `True`; by 19:45:19Z the HPA reported `ValidMetricFound`. This was just metrics-server/HPA warm-up right after the deployment was created at 19:44:49Z.\n\n**4. The app itself is healthy** — logs from the last hour (all 9 lines, no filter) show steady `INFO: Generating invoice...` every 5s, no errors.\n\n## How to fix\n\nIf you expect KEDA behaviour (queue/event-driven scaling, scale-to-zero), it must actually be deployed:\n\n```bash\nhelm repo add kedacore https://kedacore.github.io/charts && helm repo update\nhelm install keda kedacore/keda --namespace keda --create-namespace\n```\nThen create the `ScaledObject` targeting `Deployment/invoice-generator` in `app-64` with your trigger (e.g. Kafka/SQS/Prometheus).\n\nTwo gotchas for this specific deployment:\n1. **Delete the existing CPU HPA first** (`kubectl delete hpa invoice-generator -n app-64`) — KEDA creates and owns its own HPA, and a leftover HPA on the same `scaleTargetRef` will conflict / get overwritten.\n2. The current manifest hardcodes `replicas: 1`. Once KEDA manages it, the ScaledObject's `minReplicaCount`/`maxReplicaCount` should own that field (and for scale-to-zero the deployment must have `minReplicaCount: 0`, which requires KEDA's HPA to be the sole scaler).\n\nIf instead you only wanted CPU-based scaling, nothing is broken — you just need to generate CPU load above 60% of the 10m request (i.e. >6m per pod) to see it scale.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 45.5,
+  "input_tokens": 74106,
+  "output_tokens": 2887,
+  "public_cost_usd": 0.0044,
+  "score": null,
+  "draft_scores": {}
+}

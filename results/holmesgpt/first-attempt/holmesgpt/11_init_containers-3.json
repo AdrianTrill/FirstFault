@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "11_init_containers",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Issue: `logging-agent` pod is stuck Pending due to a typo in its init container command\n\n**Pod:** `logging-agent` in namespace `app-11` (bare pod, no owner/controller, on `kind-control-plane`)\n**Status:** `Pending` — `Initialized: False`, container `exporter` waiting with `PodInitializing`\n\n### Root cause\nThe init container `downloader` (image `busybox:1.28`) has a misspelled command:\n\n```\ncommand: [\"wge\", \"-O\", \"/work-dir/index.html\", \"https://home.robusta.dev\"]\n```\n\n`wge` is not a valid binary — it should be `wget`. The kubelet logs (`lastState` `Terminated` → `StartError`, exit code **128**):\n\n```\nfailed to create containerd task: ... runc create failed: unable to start container process:\nerror during container init: exec: \"wge\": executable file not found in $PATH\n```\n\nEvents on the pod confirm the loop (4 attempts in ~60s):\n\n```\nWarning  Failed   (x4)  Error: ... exec: \"wge\": executable file not found in $PATH\nWarning  BackOff  (x4)  Back-off restarting failed container downloader in pod logging-agent_app-11\n```\n\n### Consequence\nBecause the init container never completes, the `exporter` (nginx) container never starts — it waits indefinitely in `PodInitializing`, so the pod cannot run.\n\n### Fix\nCorrect the command to `wget` (`wget -O /work-dir/index.html https://home.robusta.dev`). Since this is a standalone pod with no owner, it must be edited/recreated directly, e.g.:\n\n```\nkubectl get pod logging-agent -n app-11 -o yaml > logging-agent.yaml\n# edit initContainers[0].command: wge -> wget\nkubectl delete pod logging-agent -n app-11\nkubectl apply -f logging-agent.yaml\n```\n\nNote: pods are largely immutable in spec, so delete-and-recreate (as above) is the reliable path rather than `kubectl edit`.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 35.8,
+  "input_tokens": 45891,
+  "output_tokens": 1283,
+  "public_cost_usd": 0.0029,
+  "score": null,
+  "draft_scores": {}
+}

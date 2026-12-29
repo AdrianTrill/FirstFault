@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "12_job_crashing",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\nJob `invoice-export` (namespace `app-12`, created 19:25:36Z) failed with **`BackoffLimitExceeded`** because its container exits immediately: the required env var `EXPORT_BUCKET` is never provided.\n\nLogs (last 1 hour, all 2 lines, both pods):\n```\ninvoice-export starting\nFATAL: required environment variable EXPORT_BUCKET is not set\n```\nContainer `exporter` terminated with exit code 1 (`reason: Error`) at 19:25:38Z and again at 19:25:51Z; `backoffLimit: 1` → 2 pods (`invoice-export-pv5tv`, `invoice-export-hsh2b`) → job marked Failed.\n\n**Why the var is missing:** the job's pod template has **no `env` section at all** — the container defines only `command` (an inline Python script that does `os.environ.get(\"EXPORT_BUCKET\")` and `sys.exit(1)` if unset) plus resource requests. There is also nothing in the namespace to source it from:\n- ConfigMaps in `app-12`: only `kube-root-ca.crt` (no export config).\n- Secrets in `app-12`: none.\n- No Deployment/CronJob in `app-12` defines `EXPORT_BUCKET` either, so no working reference exists to copy from.\n\n## Fix\n\nAdd the env var to the job's pod template and recreate the job (jobs are effectively immutable, so patch/recreate rather than edit in place):\n\n```yaml\nspec:\n  template:\n    spec:\n      containers:\n      - name: exporter\n        env:\n        - name: EXPORT_BUCKET\n          value: \"s3://your-invoices-bucket\"   # or via secretKeyRef/configMapKeyRef\n```\n\nThen:\n```bash\nkubectl delete job invoice-export -n app-12\nkubectl apply -f invoice-export-job.yaml\n```\n\nPreferred for the real value: create a Secret in `app-12` (none currently exists) and reference it with `valueFrom.secretKeyRef`, so the bucket config isn't hardcoded in the job spec.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 51.8,
+  "input_tokens": 62398,
+  "output_tokens": 2138,
+  "public_cost_usd": 0.0037,
+  "score": null,
+  "draft_scores": {}
+}

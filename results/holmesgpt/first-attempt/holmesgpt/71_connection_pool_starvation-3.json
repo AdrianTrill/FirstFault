@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "71_connection_pool_starvation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Summary\n\nThe pod itself is **not** broken — no crash, no restarts, healthy at the Kubernetes level. What's wrong is inside its application logs: **database connection pool saturation / exhaustion**.\n\n### Pod state (checked)\n`backend-service-5ddcb45f47-jh8rn` in `namespace-71` (deployment `backend-service`, image `python:3.9-slim`, node `kind-control-plane`):\n- `Running`, Ready `True`, **0 restarts**, started 2026-12-29 20:13:25Z (≈1 min old, recreated by ReplicaSet `backend-service-5ddcb45f47`)\n- Events are all Normal: `Scheduled` → `Pulled` → `Created` → `Started`. No `BackOff`, `OOMKilled`, `Unhealthy`, `Failed` or `Evicted`\n- Requests CPU 10m / mem 64Mi; actual usage **0m CPU / 8Mi** — nowhere near limits\n- Only resources in the namespace: this 1 pod, no other pods, and **no Service exists** (so it isn't receiving traffic through a Service)\n\n### What the logs show (last 1h, 1,988 lines; 124 were WARN/ERROR, all from component `database-pool`)\nThe pool ramped up and hit the hard ceiling of 100 connections:\n```\nWARN  High connection pool usage: 80/100 … 94/100\nWARN  Connection wait time increasing: Average wait 500ms\nWARN  Connection wait_time_ms: 1992, 27255 (wait climbing to ~27s)\nERROR Connection pool exhausted!\nERROR Timeout waiting for database connection after 30000ms - Pool exhausted (100/100)   (20 occurrences)\n```\nAfter that burst the pool drained back to 5–20/100 active — current lines are all `INFO Database pool status: N/100`.\n\nNote: the log timestamps are all clustered at 20:13:27 (the container's start), and the app runs `/scripts/generate_logs.py` mounted from Secret `backend-service-logs-script` — i.e. this output is emitted by a log-generator script rather than a live DB client, so treat the pool-exhaustion sequence as the scenario being depicted, not proof of a real database outage. I could not read the Secret to verify the script's contents.\n\n### Likely root cause (hypothesis)\nConnections are held/leaked under load: usage climbs monotonically to 100/100, waiters queue up to 27s, then requests fail at the 30s acquisition timeout. Classic patterns: connection leak (missing close/return-to-pool), sessions held across long operations, or an undersized pool vs. concurrency.\n\n### Fix suggestions\n1. Fix the leak: ensure every connection is returned in a `finally` / context-manager; look for long-lived transactions.\n2. Raise `max_connections` (currently 100) and/or cap worker concurrency so it can't exceed the DB's connection limit.\n3. Add fast-fail backpressure: lower the 30s acquire timeout, add retry with jitter, and shed load instead of queueing.\n4. Add monitoring/alerting on `pool_usage_percent > 80` and `connection_wait_ms`, plus a DB-side check on `max_connections` and idle-in-transaction sessions.\n5. There's no Service in `namespace-71` — if this pod is meant to be reachable, that's a separate deployment gap.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 85.2,
+  "input_tokens": 183661,
+  "output_tokens": 3315,
+  "public_cost_usd": 0.0074,
+  "score": null,
+  "draft_scores": {}
+}

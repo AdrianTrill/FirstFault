@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "64_keda_vs_hpa_confusion",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "BEST LEAD, not proven by the evidence\n\n  app-64/HorizontalPodAutoscaler/invoice-generator\n    The only autoscaler wired to invoice-generator is a hand-applied CPU-utilization HPA (created\n    with the Deployment at 19:44:49, manager kubectl-client-side-apply, named invoice-generator\n    rather than keda-hpa-invoice-generator, and the only HorizontalPodAutoscaler in the whole\n    recording). It reports currentMetrics=null and desiredReplicas=0, i.e. it is not driving any\n    scale-out, and the app-64 namespace contains no KEDA ScaledObject/Scaler or Service that could\n    supply another scaling signal - so the workload is pinned at the Deployment's 1 replica\n    (objects:24 = 1/1 ready). That is why nothing scales the deployment: there is no KEDA-managed\n    autoscaler here, and the foreign CPU-only HPA on the same target is exactly the object KEDA\n    declines to take over.\n\n  Evidence\n    [changes:3] 19:44:49 app-64/HorizontalPodAutoscaler/invoice-generator created\n    [objects:33] app-64/HorizontalPodAutoscaler/invoice-generator as it was at 19:45:00\n    [objects:24] app-64/Deployment/invoice-generator as it was at 19:45:00\n    [objects:34] cluster/Namespace/app-64 as it was at 19:45:00\n\nNOT THE CAUSE\n\n  kube-system/Deployment/metrics-server (unrelated)\n    Its restarts (3) and slow readiness (Ready 18:49:01 vs created 18:14:19, objects:56) happened\n    during the earlier control-plane outage, an hour before the HPA existed; its args are correct\n    (--kubelet-insecure-tls, kubelet-use-node-status-port) and it has been Ready since 18:49, so it\n    does not explain a null-metric HPA at 19:44.\n\n  app-64/Deployment/invoice-generator (symptom)\n    It is the victim, not the cause: scaled 0->1, pod scheduled, image pulled, container started and\n    logging 'Generating invoice...' (events:1-7, logs:1-3, objects:44 Running/Ready). Its stuck-at-\n    one-replica state is explained by the autoscaler object above.\n\n  calico-system/Deployment/calico-kube-controllers (symptom)\n    Its crash loop (exit 255, restartCount 1) and 'context deadline exceeded'/'bad status code from\n    apiserver' errors (logs:4, logs:49) are a reaction to the API server being unreachable; it\n    recovered at 18:48:38 and played no part in the 19:44 autoscaling question.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The 18:45-18:48 API outage and the 18:53-18:54 recreation of the static control-plane pods\n    (objects:52/53/55) explain the controller restarts, but that round of disruption was over ~1\n    hour before the incident window, the node is healthy with no taints/pressure (objects:43), and\n    it does not bear on why the deployment is not scaling.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 28,
+  "seconds": 139.5,
+  "input_tokens": 812801,
+  "output_tokens": 15779,
+  "public_cost_usd": 0.0209,
+  "score": null,
+  "draft_scores": {}
+}

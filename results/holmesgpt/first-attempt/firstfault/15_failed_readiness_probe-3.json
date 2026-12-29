@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "15_failed_readiness_probe",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-15/Pod/search-engine\n    The search-engine Pod was created with a readinessProbe exec command of `sh -c \"exit 1\"`, which\n    always exits non-zero, so the probe can never pass. The container itself runs (logs show\n    'Running...' every 5s and status.phase=Running), but the Pod is stuck NotReady ('containers with\n    unready status: [get-details]') and the kubelet reports repeated 'Readiness probe failed'\n    events. The fix is to give the probe a command that actually succeeds (or remove the readiness\n    probe).\n\n  Evidence\n    [changes:3] 19:30:45 app-15/Pod/search-engine created\n    [events:6] 19:31:18 Pod/search-engine Unhealthy: Readiness probe failed:\n    [objects:42] app-15/Pod/search-engine as it was at 19:31:22\n    [logs:1] 19:30:47 search-engine logged: Running...\n\nNOT THE CAUSE\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver/etcd context-deadline errors occur only 18:32-18:48, outside the 19:30-19:31\n    incident window, and it has no dependency relationship with app-15/search-engine. It does not\n    explain the readiness-probe failure.\n\n  cluster/Namespace/app-15 (unrelated)\n    The freshly created namespace is empty with no quota, limit range or policy; it is merely where\n    the faulty Pod was created, not an independent cause.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 39.4,
+  "input_tokens": 75076,
+  "output_tokens": 2654,
+  "public_cost_usd": 0.004,
+  "score": null,
+  "draft_scores": {}
+}

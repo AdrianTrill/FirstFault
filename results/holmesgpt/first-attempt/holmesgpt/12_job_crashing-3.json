@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "12_job_crashing",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: the job's container exits immediately because `EXPORT_BUCKET` is not set in its environment.**\n\nEvidence:\n- Job `invoice-export` (created 2026-12-29T19:25:36Z, backoffLimit=1) hit `BackoffLimitExceeded` / `Failed` at 19:25:57Z; 2 pods created, `failed: 2`.\n- Both pods (`invoice-export-pv5tv`, `invoice-export-hsh2b`) terminated with exit code 1, reason `Error`, restartCount 0.\n- Logs (last 30 min, all 2 lines each):\n```\ninvoice-export starting\nFATAL: required environment variable EXPORT_BUCKET is not set\n```\n- Job spec confirms it: container `exporter` (image `python:3.9-slim`) runs inline Python that does `os.environ.get(\"EXPORT_BUCKET\")` and `sys.exit(1)` when empty. The pod template has **no `env`, no `envFrom`, no ConfigMap/Secret reference** — so the variable can never be present. Namespace `app-12` also has no ConfigMaps (only `kube-root-ca.crt`) and no Secrets to source it from.\n\nImpact: only this job — `invoice-export` is a standalone Job (no owner), so it will not retry on its own; the export did not run.\n\nFix: add the variable to the job's pod template, e.g.\n```yaml\nenv:\n  - name: EXPORT_BUCKET\n    value: <bucket-name>\n```\n(or `envFrom: [{configMapRef: {name: invoice-export-config}}]` / `secretRef` after creating that ConfigMap/Secret — none exists yet in `app-12`). If the value should come from the workflow that creates the Job, patch that creator/Helm values instead. Then re-run by deleting and reapplying the Job (`kubectl delete job invoice-export -n app-12` + re-create), since `backoffLimit: 1` is already exhausted.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 52.1,
+  "input_tokens": 73547,
+  "output_tokens": 1822,
+  "public_cost_usd": 0.0034,
+  "score": null,
+  "draft_scores": {}
+}

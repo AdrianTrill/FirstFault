@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: unschedulable nodeSelector\n\nPod `user-profile-import` (namespace `app-13a`) has been **Pending** since creation (2026-12-29T19:27:07Z, no containers ever started, 0 restarts) because it requires a node label that doesn't exist in the cluster.\n\n**Evidence**\n- `PodScheduled=False`, reason `Unschedulable`:\n  `0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.`\n- Pod spec (from `kubectl.kubernetes.io/last-applied-configuration`): `spec.nodeSelector: {label: someLabel}` — a placeholder value, not a real label.\n- The only node in the cluster, `kind-control-plane`, has labels: `kubernetes.io/hostname=kind-control-plane`, `kubernetes.io/os=linux`, `kubernetes.io/arch=arm64`, `beta.kubernetes.io/*`, `node-role.kubernetes.io/control-plane=\"\"`. No `label` key at all. Node is Ready, untainted, not cordoned — so scheduling failed on the selector alone, not on capacity or taints.\n- This is the only pod in `app-13a`, so nothing else in the namespace is affected by this.\n\n**Fix (pick one)**\n1. Remove the selector (recommended — the intent looks like a placeholder):\n   `kubectl patch pod user-profile-import -n app-13a --type=json -p='[{\"op\":\"remove\",\"path\":\"/spec/nodeSelector\"}]'`\n   Note pods' `nodeSelector` is largely immutable in practice; if patch is rejected, delete/recreate without `nodeSelector`.\n2. Or label the node so the selector matches:\n   `kubectl label node kind-control-plane label=someLabel`\n\nDetail: no owner controller (no labels, no ownerReferences — pod is bare `kubectl apply` from a manifest), so nothing will reschedule or retry it; it will sit Pending until either the node gets the label or the pod is recreated.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 37.4,
+  "input_tokens": 56206,
+  "output_tokens": 1354,
+  "public_cost_usd": 0.0029,
+  "score": null,
+  "draft_scores": {}
+}

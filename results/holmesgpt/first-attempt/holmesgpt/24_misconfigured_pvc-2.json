@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "24_misconfigured_pvc",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\nRedis pod `redis-57497d9bd9-h2t7x` (namespace `app-24`, deployment `redis`, image `redis:6.2.6`) is **stuck Pending** because its PVC can't be provisioned.\n\nChain of evidence:\n\n1. `pod/redis-57497d9bd9-h2t7x` → `FailedScheduling`: \"0/1 nodes are available: **pod has unbound immediate PersistentVolumeClaims**\"\n2. `pvc/redis-standard-pvc` → `ProvisioningFailed` (x3 over 20s): `storageclass.storage.k8s.io \"standard-v2\" not found`\n3. The PVC requests `storageClassName: standard-v2`, but the cluster has exactly one StorageClass: **`standard`** (rancher.io/local-path, default), `WaitForFirstConsumer`. There are no PVs, so nothing can bind.\n\nSo: the deployment references a StorageClass name that does not exist in this cluster (`standard-v2` vs the actual `standard`) — not a capacity, node, or app-level problem.\n\n## Impact\n\n- **Affected:** `redis` deployment in `app-24` — PVC `redis-standard-pvc` Pending (`ProvisioningFailed`), pod `redis-57497d9bd9-h2t7x` Pending (`FailedScheduling`). No logs available: the container never started.\n- No other PVCs exist cluster-wide, so no other workload is blocked by this.\n\n## Fix\n\nChange the claim's StorageClass to the one that exists, e.g.:\n\n```yaml\n# redis-standard-pvc\nspec:\n  storageClassName: standard   # was: standard-v2\n```\n\nPractical steps (PVC storageClassName is immutable, so recreate it):\n1. `kubectl delete deployment redis -n app-24` (or scale to 0) and delete the Pending PVC `redis-standard-pvc` — no data is lost, it never bound.\n2. Patch the manifest/manifest source to `storageClassName: standard` and re-apply.\n3. If you'd rather keep the name `standard-v2`, create that StorageClass instead (mapping to `rancher.io/local-path`), but reusing the existing `standard` class is the clean fix.\n\nNote `standard` is `WaitForFirstConsumer` and this appears to be a single-node cluster — once the class name is corrected the pod should schedule onto that node.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 30.6,
+  "input_tokens": 56435,
+  "output_tokens": 1532,
+  "public_cost_usd": 0.003,
+  "score": null,
+  "draft_scores": {}
+}

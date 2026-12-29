@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: the hostname in the job's curl command doesn't exist — DNS lookup fails.**\n\nEvidence:\n\n- Job `get-data` (namespace `default`, created 2026-12-29T19:35:19Z) has condition `Failed=True`, reason `BackoffLimitExceeded` (\"Job has reached the specified backoff limit\") at 19:35:24Z.\n- Pod `get-data-9fjxj` phase `Failed`; container `curl-container` terminated with **exitCode 6** (`curlimages/curl:latest`).\n- Container log (last 1h, 1 log line total):\n  ```\n  curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n  ```\n\nThe job runs a single command:\n```\ncurl http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343\n```\nThat domain is a random/non-existent string, so DNS resolution (curl exit code 6) fails instantly and the job exhausts its backoff limit.\n\nCluster DNS is not the problem: CoreDNS pods `coredns-7d764666f9-j4fmq` and `coredns-7d764666f9-p5pvj` (kube-system) are Running with 0 restarts, and the `kube-dns` endpoint slice has both healthy endpoints (10.244.82.2, 10.244.82.4).\n\nFixes:\n- Point the curl command at a real host (or a real in-cluster Service FQDN, e.g. `http://mysvc.myns.svc.cluster.local:8080/path`).\n- If the domain is meant to exist, add/fix its DNS record or the DNS search path (`dnsPolicy: ClusterFirst` is set, which is correct for cluster + external names).\n- Consider adding `--retry`/`--fail` handling, but note the retries won't help until DNS resolves.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 37.8,
+  "input_tokens": 45105,
+  "output_tokens": 1502,
+  "public_cost_usd": 0.003,
+  "score": null,
+  "draft_scores": {}
+}

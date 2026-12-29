@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-13a/Pod/user-profile-import\n    The Pod was created (kubectl-client-side-apply) with spec.nodeSelector {\"label\":\"someLabel\"}.\n    The only node, kind-control-plane, has labels beta.kubernetes.io/arch=arm64,\n    beta.kubernetes.io/os=linux, kubernetes.io/arch=arm64, kubernetes.io/hostname=kind-control-\n    plane, kubernetes.io/os=linux and node-role.kubernetes.io/control-plane — none is\n    label=someLabel — so the scheduler reports '0/1 nodes are available: 1 node(s) didn't match\n    Pod's node affinity/selector' and the Pod remains Unschedulable. The unsatisfiable nodeSelector\n    in the Pod spec is the fault; removing it would let the Pod schedule on the ready node.\n\n  Evidence\n    [changes:3] 19:27:07 app-13a/Pod/user-profile-import created\n    [events:1] 19:27:07 Pod/user-profile-import FailedScheduling: 0/1 nodes are available: 1 node(s)\n    didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes\n    are available: 1 Preemption is not helpful for scheduling.\n    [objects:42] app-13a/Pod/user-profile-import as it was at 19:27:45\n    [objects:41] cluster/Node/kind-control-plane as it was at 19:27:45\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is healthy: all pressure conditions are False and Ready=True (KubeletReady), and it\n    already runs coredns, etcd, apiserver, metrics-server and other app pods (e.g. app-12/invoice-\n    export-pv5tv at logs:3098). Its label set is correct for a kind control-plane; it is the Pod's\n    nodeSelector that is unsatisfiable, not the node.\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver/etcd-timeout ERRORs are all before the incident (last at 18:54, logs:9 through\n    logs:156), while the failure occurs at 19:27. The control plane is operational (apiserver pod\n    Running, other pods scheduling), so these logs are pre-existing noise, not the cause of the\n    unschedulable Pod.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 70.7,
+  "input_tokens": 343126,
+  "output_tokens": 7646,
+  "public_cost_usd": 0.0115,
+  "score": null,
+  "draft_scores": {}
+}

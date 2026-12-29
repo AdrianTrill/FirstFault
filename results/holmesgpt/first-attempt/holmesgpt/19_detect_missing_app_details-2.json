@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "19_detect_missing_app_details",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "No resource named `personal-certs-validator` exists in this cluster — I searched pods, deployments and labels across all namespaces (verbatim: zero matches for that name). The only similarly-named workload is **`db-certs-authenticator`** in namespace `app-19`, which is the one actually crash-looping — reporting on that; please confirm the name you meant.\n\n## Affected\n\n`app-19/db-certs-authenticator-55bb5ddf9d-w7pcm` — status `Error`, Restart Count 3, `BackOff` event from kubelet (`Back-off restarting failed container authenticator`), container last termination `Reason: Error, Exit Code: 1`, Ready False; Deployment shows `MinimumReplicasUnavailable`, 0/1 available.\n\n## Root cause\n\nThe app hardcodes a CA bundle path that is never mounted:\n\n- Command: `python /app/authenticator.py` (script delivered from Secret `db-certs-authenticator-app`, key `authenticator.py`; mounted at `/app`).\n- Script content: `CA_BUNDLE = \"/etc/db-certs/ca.pem\"`, then `open(CA_BUNDLE)` → on failure `sys.exit(1)`.\n\nLogs (current container, `kubectl logs`, last ~50 lines, pod 49s old — this is its whole output):\n```\ndb-certs-authenticator starting\nloading CA bundle from /etc/db-certs/ca.pem\nFATAL: CA bundle /etc/db-certs/ca.pem not found; cannot verify database client certificates\n```\n(Previous-container logs were unavailable: `unable to retrieve container logs for containerd://e034...`.)\n\nTwo concrete misconfigurations explain it:\n1. The only volume in the Deployment is `app` → Secret `db-certs-authenticator-app` mounted at `/app`. There is **no volume/mount at `/etc/db-certs`**, so `/etc/db-certs/ca.pem` can never exist.\n2. That Secret contains **only one key, `authenticator.py`** — there is no `ca.pem` key in it at all, so even remounting that Secret at `/etc/db-certs` would not supply the file.\n\n## Fix\n\n- Add the CA bundle to a Secret/ConfigMap and mount it at `/etc/db-certs`, e.g. patch the Deployment:\n```\nkubectl create secret generic db-certs-authenticator-ca -n app-19 --from-file=ca.pem=<path-to-ca.pem>\nkubectl patch deploy db-certs-authenticator -n app-19 --type=json -p '[\n {\"op\":\"add\",\"path\":\"/spec/template/spec/volumes/-\",\"value\":{\"name\":\"ca\",\"secret\":{\"secretName\":\"db-certs-authenticator-ca\"}}},\n {\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/volumeMounts/-\",\"value\":{\"name\":\"ca\",\"mountPath\":\"/etc/db-certs\",\"readOnly\":true}}]'\n```\n- Alternatively add the `ca.pem` key to `db-certs-authenticator-app` and mount that Secret a second time at `/etc/db-certs`.\n- Or, if the path is wrong, change `CA_BUNDLE` in `authenticator.py` to the real location (but note nothing resembling a CA bundle currently exists in the pod, so the file must be supplied regardless).\n\nThe `app` Secret's `authenticator.py` also sleeps 2s before the check, which is why each attempt lasts only ~2–3s — the loop is a pure config failure, not a timing/readiness issue.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 57.5,
+  "input_tokens": 126816,
+  "output_tokens": 3474,
+  "public_cost_usd": 0.0054,
+  "score": null,
+  "draft_scores": {}
+}

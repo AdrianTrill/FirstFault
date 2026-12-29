@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "14_pending_resources",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Issue: `user-profile-resources` pod cannot be scheduled — it requests 5 GPUs, and the cluster has none\n\n**Resource:** Deployment `user-profile-resources` in namespace `app-14` (1 desired, 0 available, `Available=False / MinimumReplicasUnavailable`). Its only pod `user-profile-resources-fb7b75fc5-bvkwh` is **Pending** on node `<none>`.\n\n**Evidence (kubelet/scheduler event, 53s ago):**\n```\nWarning  FailedScheduling  default-scheduler\n0/1 nodes are available: 1 Insufficient nvidia.com/gpu.\nno new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.\n```\n\n**Root cause:** the container `profile-getter` (image `nginx`) declares\n```\nrequests/limits: cpu=3, memory=5Gi, nvidia.com/gpu=5\n```\nbut the only node, `kind-control-plane`, has **no `nvidia.com/gpu` capacity at all** (`capacity`/`allocatable` are empty). No other pod in the cluster requests GPUs, so this is not contention — the resource simply doesn't exist on any node. Nothing in the cluster can be preempted to satisfy it.\n\nCPU and memory are *not* the blockers: node allocatable is 4 CPU / ~5.77Gi (6052064Ki) with only 950m CPU and 440Mi memory already requested, so a 3 CPU / 5Gi pod would fit. The GPU request alone prevents scheduling.\n\n**Likely misconfiguration:** this is an `nginx` container (name `profile-getter`) — an image that has no GPU workload. Requesting 5 whole GPUs for it looks like a copy-paste/spec error rather than a real requirement.\n\n**How to fix (in order of likelihood):**\n1. Drop the GPU request/limit from the deployment (accepted with caveat that this may be intentional):\n   ```\n   kubectl edit deployment user-profile-resources -n app-14\n   # remove nvidia.com/gpu from resources.requests and resources.limits\n   ```\n   GPU requests must also be removed from `limits` — extended resources cannot be requested without a matching limit.\n2. If a GPU really is needed: add a node with GPUs and install the NVIDIA device plugin so the node advertises `nvidia.com/gpu`, then (optionally) add a nodeSelector/toleration for the GPU node pool. Note the request is for **5** GPUs plus 3 CPUs — verify that against the intended node shape.\n3. Reducing `cpu: 3` / `memory: 5Gi` is optional here but would give an unschedulable-proof request on this 4-core node.\n\n**Other findings:** no `Service` object exists for `user-profile-resources` in `app-14`, and the deployment has no readiness/liveness probes — so once scheduling succeeds you may want to add both.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 41.8,
+  "input_tokens": 61217,
+  "output_tokens": 2397,
+  "public_cost_usd": 0.0038,
+  "score": null,
+  "draft_scores": {}
+}

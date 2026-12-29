@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "11_init_containers",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: typo in the init container command\n\nThe `logging-agent` pod in namespace `app-11` is stuck **Pending** because its init container `downloader` can never start:\n\n```\nWarning  Failed  spec.initContainers{downloader}: Error: failed to create containerd task:\n... exec: \"wge\": executable file not found in $PATH\n```\n\nThe init container command is misspelled as **`wge`** instead of **`wget`**:\n\n```yaml\ninitContainers:\n- name: downloader\n  image: busybox:1.28\n  command: [\"wge\", \"-O\", \"/work-dir/index.html\", \"https://home.robusta.dev\"]\n```\n\n### Chain of consequences\n- `downloader` never runs (3 restarts, `RunContainerError` / exit code 128) → `Initialized=False`.\n- Because init never completes, the main `exporter` (nginx) container stays in `PodInitializing` and never starts.\n- Pod status: `Pending`, `Ready=False`.\n\nThe scheduler, image pull, and node assignment are all fine (`Scheduled`, images already present) — this is purely the bad binary name.\n\n### Fix\nChange `wge` → `wget` in the pod's `initContainers[downloader].command`, e.g.:\n\n```yaml\ninitContainers:\n- name: downloader\n  image: busybox:1.28\n  command: [\"wget\", \"-O\", \"/work-dir/index.html\", \"https://home.robusta.dev\"]\n```\n\nSince this pod was created directly (`kubectl.kubernetes.io/last-applied-configuration` present, no controller/owner), you'll need to delete and re-apply the corrected manifest:\n\n```bash\nkubectl delete pod logging-agent -n app-11\nkubectl apply -f <corrected-manifest>.yaml\n```\n\nNote: `busybox:1.28`'s wget may have TLS/CA cert issues fetching an HTTPS URL; if it fails after the fix, use a newer busybox or the full URL handling as needed.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 3,
+  "seconds": 32.9,
+  "input_tokens": 33842,
+  "output_tokens": 1104,
+  "public_cost_usd": 0.0028,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "69_rate_limit_exhaustion",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## What's happening\n\n`api-limiter-c94b4f8dd-xcz5g` (ns `namespace-69`) is **healthy as a workload** — Running, ready, 0 restarts, 20s old, 0m CPU / 7Mi mem against a 10m/64Mi request. The errors are the app doing its job: it is **rejecting a traffic spike with HTTP 429**.\n\nEvidence from the pod's own logs (last 30m via `kubectl logs --since=30m`, 24,001 entries total):\n- 23,200 × `status 200 \"Request processed successfully\"`\n- 800 × `status 429 \"Too Many Requests - Rate limit exceeded (100/second)\"`\n- 1 × WARN at `20:06:37.711Z`: `Traffic spike detected from 10.0.50.123: 1000 requests/second` (`rate_limit_threshold: 100`)\n\n## Root cause\n\nA single client, **`10.0.50.123`**, sent **~1000 req/s** to `POST /api/data/ingest`, 10× the configured limit of **100 req/s**. All 800 rejections are from that one IP, all crammed into a 26 ms window (`20:06:37.967Z` → `20:06:37.992Z`), starting ~2s after container start.\n\nTwo things worth flagging:\n1. **`10.0.50.123` is not a pod in this cluster.** The only pods present are in `calico-system`, `kube-system`, `local-path-storage`, `tigera-operator` and `api-limiter` itself (pod IP `10.244.82.62`) — no pod has that IP, so the traffic is external/off-cluster or synthetic.\n2. **This workload is a log generator, not a real API.** The container runs `python /scripts/generate_logs.py` (mounted from secret `api-limiter-logs-script`, chart-less Deployment `revision 1`, created `20:06:35Z`). The 429s are emitted by that script's simulated rate limiter — there is no rate-limit setting in the Deployment's env/spec, so the 100 req/s threshold is hardcoded in the script.\n\n## Other things excluded\n- No 5xx/500 responses, no exceptions/tracebacks in the logs.\n- No `OOMKilled`, no `BackOff`, no restarts, no failed probes; the only K8s events are `Scheduled` → `SuccessfulCreate` → `Pulled`/`Created`/`Started` from the replicaset controller (normal initial rollout).\n\n## Suggested fixes\n- If the spike is unwanted: rate-limit or throttle the sender at `10.0.50.123`, or block it at the ingress/NetworkPolicy.\n- If the load is legitimate: raise the configured limit (currently 100 req/s, hardcoded in `generate_logs.py` in secret `api-limiter-logs-script`) and scale `api-limiter` past 1 replica.\n- Improve client behavior: return a `Retry-After` header on 429 and add per-client token buckets so one noisy IP can't exhaust the global limiter.\n\n**Impact:** Affected — `api-limiter-c94b4f8dd-xcz5g` (log line `level: ERROR, status: 429 \"Rate limit exceeded\"`, 800 occurrences). Checked, healthy — pod/Deployment status, node `kind-control-plane`. Not checked — whether the caller (`10.0.50.123`) treated the 429s as failures; it's outside the cluster so I have no visibility into it.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 82.6,
+  "input_tokens": 193860,
+  "output_tokens": 3588,
+  "public_cost_usd": 0.0102,
+  "score": null,
+  "draft_scores": {}
+}

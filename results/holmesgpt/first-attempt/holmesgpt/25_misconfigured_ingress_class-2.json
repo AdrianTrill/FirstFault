@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\nNothing in this cluster serves HTTP ingress traffic for `app.example.com`. Two independent blockers:\n\n1. **No ingress controller exists.** `kubectl get ingressclass` → `No resources found`. The Ingress in `app-25` requests `spec.ingressClassName: example-ingress-class`, which does not exist, so no controller ever reconciles it — that is why it has no `ADDRESS` and `status.loadBalancer: {}`. There are no ingress-controller pods anywhere (`nginx-ingress`, `traefik`, `haproxy`, `envoy`, `contour`, `kong`, `istio` → none) and no helm releases (`helm list` → empty). The only `Gateway`-related CRD is `gatewayapis.operator.tigera.io` (Calico), not an HTTP gateway.\n2. **No external-facing Service.** `web-service` in `app-25` is `ClusterIP` only (`10.96.122.130:80`, no external IP), and there is no `LoadBalancer`/`NodePort` Service in the cluster. There is no path from outside the cluster to the Pod at all.\n\nSupporting evidence the app itself is fine:\n- `deployment/web-server` in `app-25`: 1/1 available, pod `web-server-864968746d-7rjb4` Running (started 19:39:40Z, image `nginx`), 0 restarts.\n- `endpoints/web-service` → `10.244.82.63:80` (pod IP), so the Service selector matches; in-cluster access via `web-service.app-25.svc` works.\n- `ingress/web-ingress` created 2026-12-29T19:39:40Z, host `app.example.com`, path `/` Prefix → `web-service:80` — correctly defined, just unclaimed.\n\nSo the failure is purely at the edge/entry layer: no ingress controller to program a load balancer for the Ingress, and no externally reachable Service type. External clients hitting `app.example.com` reach nothing (DNS/edge resolves to nothing/refused).\n\n## How to fix\n\nPick one path:\n\n**A. Install an ingress controller (matches your Ingress design)**\n```bash\nkubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml\n```\nThen either create an `IngressClass` named `example-ingress-class` (pointing at the controller), or change the Ingress to `ingressClassName: nginx`:\n```bash\nkubectl patch ingress web-ingress -n app-25 --type=merge -p '{\"spec\":{\"ingressClassName\":\"nginx\"}}'\n```\nThe `ADDRESS` field will populate once the controller adopts it. On this kind cluster (node IP `172.18.0.2`), external reachability also needs the controller's ports published to the kind node container (`extraPortMappings` for 80/443 in the kind config) plus `/etc/hosts` or DNS for `app.example.com` → node IP.\n\n**B. No ingress controller: expose directly**\n```bash\nkubectl patch svc web-service -n app-25 -p '{\"spec\":{\"type\":\"NodePort\"}}'\n```\nand reach `http://<node-ip>:<nodePort>`; on kind you still need port mappings from the host unless you hit the node from inside the Docker network.\n\nNote: changing the Service type alone will not make `app.example.com` work — host-based routing needs an ingress controller, so A is the real fix for that hostname. Also verify how `app.example.com` resolves from outside; if it is currently pointed at a non-existent/hardcoded load-balancer IP, DNS must be updated to the controller's address.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 41.7,
+  "input_tokens": 46544,
+  "output_tokens": 2006,
+  "public_cost_usd": 0.0034,
+  "score": null,
+  "draft_scores": {}
+}

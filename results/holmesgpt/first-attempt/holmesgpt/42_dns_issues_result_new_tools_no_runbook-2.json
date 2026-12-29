@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "42_dns_issues_result_new_tools_no_runbook",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\nA **default-deny egress NetworkPolicy** blocks all outbound traffic from the `client` pod, including DNS to CoreDNS.\n\n```\nNAME                  NAMESPACE   POD-SELECTOR   AGE\ndefault-deny-egress   test-ns     <none>         37s\n```\n\n```yaml\nspec:\n  podSelector: {}          # matches every pod in test-ns, incl. client\n  policyTypes: [Egress]\n  # no egress: rules at all => allow nothing\n```\n\nChain of evidence:\n1. Client log shows resolution failure, not a TCP/HTTP failure:\n   `Failed to resolve 'nginx-service.test-ns' ([Errno -3] Try again)` — `EAGAIN`/timeout on the DNS query itself, i.e. UDP/TCP 53 never got an answer.\n2. `client` pod spec: `dnsPolicy: ClusterFirst`, no `dnsConfig` override → correctly uses `kube-dns` ClusterIP `10.96.0.10`. Pod DNS config is fine.\n3. CoreDNS is healthy: `coredns-7d764666f9-j4fmq` and `-p5pvj` both `1/1 Running`, `kube-dns` Service exists with `53/UDP,53/TCP`. But no query logs from `10.244.82.23` reach it — the packets are dropped before arrival.\n4. CNI that enforces NetworkPolicy is present: `calico-system/calico-node` DaemonSet is `1/1` Ready (kind + Calico), so the policy is actually enforced, not inert.\n5. Timeline matches: `client`/`nginx` pods created ~19:40:55, NetworkPolicy created **19:40:59**, DNS errors begin **19:41:08** and repeat every 10s.\n6. `nginx-service` itself is fine: Endpoints `10.244.82.25:80` → the `nginx` pod. Only connectivity is blocked.\n\nSecondary (not causal): CoreDNS logs show `plugin/health ... took more than 1s` warnings — health-probe slowness/latency, unrelated to the resolution failure.\n\n## Fix\n\nAdd DNS egress (and egress to nginx) to the namespace:\n\n```yaml\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: allow-dns-and-nginx\n  namespace: test-ns\nspec:\n  podSelector: {}\n  policyTypes: [Egress]\n  egress:\n  - to:\n    - namespaceSelector:\n        matchLabels:\n          kubernetes.io/metadata.name: kube-system\n      podSelector:\n        matchLabels:\n          k8s-app: kube-dns\n    ports:\n    - protocol: UDP\n      port: 53\n    - protocol: TCP\n      port: 53\n  - to:\n    - podSelector:\n        matchLabels:\n          app: nginx      # verify the nginx pod's actual labels\n    ports:\n    - protocol: TCP\n      port: 80\n```\n\nNote `k8s-app: kube-dns` on the CoreDNS pods and `app: nginx` on the nginx pod should be checked first (`kubectl get pods -n kube-system --show-labels`, `kubectl get pod nginx -n test-ns --show-labels`) — label mismatch here is the most common reason this fix doesn't take effect.\n\nIf the intent was only to restrict ingress, delete the policy instead:\n\n```\nkubectl delete networkpolicy default-deny-egress -n test-ns\n```\n\nI could not run `kubectl exec` into the pod (needs approval, unavailable here), so the `/etc/resolv.conf` contents and an in-pod `nslookup` against `10.96.0.10` are unverified — the diagnosis rests on the pod spec, the policy, the Calico presence and the log timeline.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 51.7,
+  "input_tokens": 78201,
+  "output_tokens": 2886,
+  "public_cost_usd": 0.0042,
+  "score": null,
+  "draft_scores": {}
+}

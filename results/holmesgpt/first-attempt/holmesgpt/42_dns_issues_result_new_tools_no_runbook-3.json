@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "42_dns_issues_result_new_tools_no_runbook",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\nA NetworkPolicy in `test-ns` blocks **all egress** from every pod in the namespace — including DNS to CoreDNS. It was created at `19:40:59Z`, ~1s after the `client`/`nginx` pods started, and errors begin at `19:41:08Z`.\n\n```\nNetworkPolicy: test-ns/default-deny-egress\nspec:\n  podSelector: {}          # matches ALL pods in test-ns\n  policyTypes: [Egress]\n  egress: []               # no allow rules => deny everything outbound\n```\n\nEvidence it is actually enforced (Calico is the CNI, so the policy has teeth) — `calico-node` Felix log:\n```\n19:41:00 WorkloadEndpointUpdate workload_id:\"test-ns/client\" ... tiers:{name:\"default\"\n  egress_policies:\"test-ns/knp.default.default-deny-egress\" default_action:\"Deny\"}\n19:41:00 WorkloadEndpointUpdate workload_id:\"test-ns/nginx\"  ... default_action:\"Deny\"}\n```\n\nClient pod log (last 1h, all 4 lines shown, pod `test-ns/client`):\n```\nConnection error: ... Failed to resolve 'nginx-service.test-ns' ([Errno -3] Try again) - Time: 2026-12-29 19:41:08\nConnection error: ... Failed to resolve 'nginx-service.test-ns' ([Errno -3] Try again) - Time: 2026-12-29 19:41:18\n```\n`Errno -3` = `EAI_AGAIN` (DNS query timed out), not NXDOMAIN — consistent with packets being dropped, not with a bad name.\n\n## Checked and healthy (DNS itself is fine)\n\n- `kube-system/coredns-7d764666f9-j4fmq` and `-p5pvj`: 1/1 Running, age 89m, no restarts.\n- `kube-system/kube-dns` Service: ClusterIP `10.96.0.10`, ports 53/UDP+TCP, with endpoints `10.244.82.2:53`, `10.244.82.4:53`.\n- CoreDNS Corefile: standard, `kubernetes cluster.local` handler present (no `log` plugin, so CoreDNS keeps no query log — that's why its log is empty, not an error).\n- `client` pod `dnsPolicy: ClusterFirst`, not hostNetwork — so it correctly points at `10.96.0.10`.\n- `nginx-service` ClusterIP `10.96.189.255` → endpoints `10.244.82.25:80`; selector `app.kubernetes.io/name=server` matches pod `nginx` label. So the name *would* resolve and the service is routable once egress is allowed.\n\n## Fix\n\nEither delete the policy, or add an egress rule permitting DNS (and the traffic you need):\n\n```yaml\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: allow-dns-and-nginx\n  namespace: test-ns\nspec:\n  podSelector: {}\n  policyTypes: [Egress]\n  egress:\n  - to:                       # DNS to kube-dns / CoreDNS\n    - namespaceSelector:\n        matchLabels: {kubernetes.io/metadata.name: kube-system}\n      podSelector:\n        matchLabels: {k8s-app: kube-dns}\n    ports:\n    - {protocol: UDP, port: 53}\n    - {protocol: TCP, port: 53}\n  - to:                       # nginx-service\n    - podSelector:\n        matchLabels: {app.kubernetes.io/name: server}\n    ports:\n    - {protocol: TCP, port: 80}\n```\n\nQuick unblock: `kubectl delete networkpolicy default-deny-egress -n test-ns`.\n\nNote: because `podSelector: {}`, this policy also blocks the `nginx` pod's egress (confirmed in Felix for `test-ns/nginx`), so other workloads in `test-ns` will keep failing too until a DNS allow rule exists.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 57.8,
+  "input_tokens": 108674,
+  "output_tokens": 3974,
+  "public_cost_usd": 0.0053,
+  "score": null,
+  "draft_scores": {}
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "12_job_crashing",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-12/Job/invoice-export\n    The Job spec creates a container that exits(1) unless EXPORT_BUCKET is set, yet\n    spec.template.spec.containers[0].env is null with no envFrom, and no Secret or user ConfigMap\n    exists in app-12 to provide it (only the auto-created kube-root-ca.crt). The pod starts and\n    immediately fails with FATAL: required environment variable EXPORT_BUCKET is not set (logs:1),\n    leaving the Job failed=1. This misconfiguration in the Job manifest is the independent upstream\n    cause of the invoice-export failure.\n\n  Evidence\n    [changes:2] 19:25:36 app-12/Job/invoice-export created\n    [objects:32] app-12/Job/invoice-export as it was at 19:25:48\n    [logs:1] 19:25:38 invoice-export logged: FATAL: required environment variable EXPORT_BUCKET is\n    not set\n    [events:5] 19:25:37 Pod/invoice-export-pv5tv Started: Container started\n    [objects:43] app-12/Pod/invoice-export-pv5tv as it was at 19:25:48\n\nNOT THE CAUSE\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its datastore/apiserver timeout errors only occur 18:29–18:48 and none after 19:00; it was\n    running normal periodic syncs by 19:23–19:25. The job pod scheduled and its container started\n    without issue, so this does not explain an app-level missing-env failure.\n\n  app-12/Pod/invoice-export-pv5tv (symptom)\n    The pod was scheduled and started normally (events:2–5), then exited 1 with the FATAL missing-\n    EXPORT_BUCKET message. Its failure is fully explained by the Job spec that omitted the env var,\n    so it is a downstream victim, not an independent cause.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 67.2,
+  "input_tokens": 228002,
+  "output_tokens": 4983,
+  "public_cost_usd": 0.0081,
+  "score": null,
+  "draft_scores": {}
+}

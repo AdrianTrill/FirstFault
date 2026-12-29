@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "69_rate_limit_exhaustion",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`api-limiter` itself isn't broken — its **rate limiter is rejecting a traffic spike from a single client**. Every error in the pod is a 429:\n\n```\n{\"level\":\"ERROR\",\"status\":429,\"message\":\"Too Many Requests - Rate limit exceeded (100/second)\",\n \"client_ip\":\"10.0.50.123\",\"requests_per_second\":1000,\"rate_limit\":\"100/second\"}\n```\n\nPlus one WARN that names the cause explicitly:\n\n```\n{\"level\":\"WARN\",\"message\":\"Traffic spike detected from 10.0.50.123: 1000 requests/second\",\n \"client_ip\":\"10.0.50.123\",\"requests_per_second\":1000,\"rate_limit_threshold\":100}\n```\n\n## Evidence (logs: all 24,001 lines of pod `api-limiter-c94b4f8dd-xcz5g` in `namespace-69`, `--since=1h`, no truncation)\n\n| level | status | path | count |\n|---|---|---|---|\n| INFO | 200 | /api/data/ingest | 23,200 |\n| ERROR | 429 | /api/data/ingest | 800 |\n| WARN | – | (spike warning) | 1 |\n\n- All 800 errors come from **one client, `10.0.50.123`** (`uniq -c` on `client_ip` of status-429 lines: `800 10.0.50.123`), each logged at `requests_per_second: 1000` vs `rate_limit: 100/second`.\n- No 4xx other than 429, no 5xx, no exceptions/tracebacks.\n- That IP is not a pod in this cluster (cluster pod range is `10.244.x`; no pod, Service or Endpoint has `10.0.50.123`), so it's an external/synthetic client address, not an internal service you can look up.\n- Traffic window: all logs fall between `20:06:37.09Z` and `20:06:38.01Z` (the pod started `20:06:35Z`). No further log lines since — the 429 burst is not ongoing.\n\n## Pod/workload health — checked, healthy\n\n- Deployment `api-limiter`: `replicas: 1`, `readyReplicas: 1`, conditions `Available`/`Progressing=True` (revision 1).\n- Pod `api-limiter-c94b4f8dd-xcz5g`: `Running`, `1/1`, **0 restarts**, QoS Burstable, no probe failures; events are only `Scheduled` / `Pulled` / `Created` / `Started` from the normal scale-up (`Scaled up replica set api-limiter-c94b4f8dd from 0 to 1` at `20:06:35Z`).\n- So: no crash, no OOM, no eviction, no readiness failure. The \"errors\" are the limiter doing its job.\n\n## Note on the workload\n\nThe container runs `python /scripts/generate_logs.py`, with the script mounted from Secret `api-limiter-logs-script` (image `python:3.9-slim`). So this pod emits simulated ingest traffic from a script rather than serving real clients — the 1000 rps spike and the resulting 429s are produced by that generator, which is likely what the \"errors\" you're seeing are.\n\n## How to fix / adjust, depending on intent\n\n1. If 429s are *expected noise from a load test*: nothing to fix; the limiter is behaving per spec.\n2. If legitimate clients should not be throttled: raise the limit from `100/second` for path `/api/data/ingest` (the threshold is inside the script/app config, not the Deployment env — no rate-limit env vars are set in the pod spec).\n3. If the spike is unwanted/generated: reduce the generator's burst rate, or cap it per `client_ip` so one source cannot consume the whole budget.\n4. Clients seeing 429 should honour `Retry-After`/backoff — the server side has no retry queue.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 97.7,
+  "input_tokens": 369580,
+  "output_tokens": 4783,
+  "public_cost_usd": 0.0128,
+  "score": null,
+  "draft_scores": {}
+}

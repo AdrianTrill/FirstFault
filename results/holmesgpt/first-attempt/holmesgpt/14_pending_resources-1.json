@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "14_pending_resources",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**`user-profile-resources` (namespace `app-14`) cannot schedule: it requests 5 NVIDIA GPUs that no node in the cluster has.**\n\n**Confirmed facts**\n- Deployment `user-profile-resources` → ReplicaSet `user-profile-resources-fb7b75fc5` → pod `user-profile-resources-fb7b75fc5-bvkwh`, status `Pending`, `PodScheduled=False`, created 2026-12-29T19:28:53Z (≈1 min old).\n- Deployment conditions: `Available=False` / `MinimumReplicasUnavailable`, `Progressing=True` / `ReplicaSetUpdated`.\n- Scheduler event (app-14, last seen ~1 min ago):\n  `Warning FailedScheduling ... 0/1 nodes are available: 1 Insufficient nvidia.com/gpu. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.`\n- Container `profile-getter` (image `nginx`) requests **and** limits `nvidia.com/gpu: 5` (plus `cpu: 3`, `memory: 5Gi`, QoS Guaranteed).\n- The only node, `kind-control-plane`, has **no `nvidia.com/gpu` in capacity or allocatable at all** — a kind (Docker-in-Docker) control-plane node with `cpu: 4`, `memory: ~5.8Gi`. No GPU labels, and no NVIDIA device-plugin DaemonSet pod exists in the cluster (checked all 15 pods).\n- CPU/memory are *not* the blocker: existing requests on the node total ≈950m CPU, so 3 CPU still fits (4.0 CPU allocatable) — the scheduler reports only the GPU as unsatisfiable.\n- Other events in the namespace are only `SuccessfulCreate` / `ScalingReplicaSet` (0→1) — a normal rollout, not a failure.\n\n**Root cause:** a request for 5 whole GPUs on a cluster that has zero GPUs. Because the request exceeds the node's GPU capacity, the pod will stay `Pending` indefinitely (preemption can't help; nothing to preempt). Note also `nginx` is not a GPU workload — the GPU request looks like a copy/paste or leftover from a template.\n\n**Fixes (pick one)**\n1. If no GPU is actually needed, remove the request/limit — this is almost certainly the right fix:\n   `kubectl patch deployment user-profile-resources -n app-14 --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/resources/requests/nvidia.com/gpu\"},{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/resources/limits/nvidia.com/gpu\"}]'`\n   (or edit the manifest/Helm values that set it).\n2. If GPUs really are required, the cluster must be provisioned with them: a node exposing `nvidia.com/gpu` (NVIDIA device plugin + GPU-capable instance). On kind this means recreating the cluster with `--gpus`, and the count must be ≥5 — otherwise lower the request to the number available.\n3. Optionally also lower `cpu: 3`/`memory: 5Gi` — they currently fit on this 4-CPU node, but leave almost no headroom for other workloads.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 44.2,
+  "input_tokens": 76382,
+  "output_tokens": 2596,
+  "public_cost_usd": 0.0042,
+  "score": null,
+  "draft_scores": {}
+}

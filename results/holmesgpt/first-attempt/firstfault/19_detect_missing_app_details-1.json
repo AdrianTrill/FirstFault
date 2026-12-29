@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "19_detect_missing_app_details",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-19/Deployment/db-certs-authenticator\n    The new Deployment's pod spec mounts only Secret db-certs-authenticator-app at /app (plus the\n    projected service-account token); nothing provides a volume at /etc/db-certs. On start the\n    authenticator logs that it is loading /etc/db-certs/ca.pem and then FATALs 'CA bundle /etc/db-\n    certs/ca.pem not found; cannot verify database client certificates', so the container exits and\n    is BackOff-restarted, producing the CrashLoopBackOff. The fault is the Deployment's own\n    configuration (missing CA-bundle volume/mount), not the Secret contents or any downstream\n    component.\n\n  Evidence\n    [changes:2] 19:33:10 app-19/Deployment/db-certs-authenticator created\n    [objects:24] app-19/Deployment/db-certs-authenticator as it was at 19:33:37\n    [objects:43] app-19/Pod/db-certs-authenticator-55bb5ddf9d-w7pcm as it was at 19:33:37\n    [logs:3] 19:33:30 db-certs-authenticator logged: loading CA bundle from /etc/db-certs/ca.pem\n    [logs:4] 19:33:32 db-certs-authenticator logged: FATAL: CA bundle /etc/db-certs/ca.pem not\n    found; cannot verify database client certificates\n    [events:7] 19:33:32 Pod/db-certs-authenticator-55bb5ddf9d-w7pcm BackOff: Back-off restarting\n    failed container authenticator in pod db-certs-\n    authenticator-55bb5ddf9d-w7pcm_app-19(9b16289d-6939-4f15-bcae-80e6136093f5)\n\nNOT THE CAUSE\n\n  app-19/Secret/db-certs-authenticator-app (unrelated)\n    It is mounted at /app, and the app looks for the bundle at /etc/db-certs/ca.pem; no error or\n    event references this Secret, so its content cannot explain the missing file. The path mismatch\n    is a Deployment pod-spec issue.\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver/etcd 'context deadline exceeded' errors run 18:34-18:48 and stop before namespace\n    app-19 is created at 19:33; they do not cause a missing local certificate file inside the\n    authenticator container.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 18,
+  "seconds": 75.4,
+  "input_tokens": 240185,
+  "output_tokens": 7082,
+  "public_cost_usd": 0.0088,
+  "score": null,
+  "draft_scores": {}
+}

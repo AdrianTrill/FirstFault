@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-25/Ingress/web-ingress\n    The Ingress created at 19:39:40 declares ingressClassName: \"example-ingress-class\", but the\n    recorded cluster contains no IngressClass object of that name and no ingress-controller workload\n    at all (only calico, coredns, metrics-server, local-path-storage and tigera-operator exist).\n    With no controller to admit and program the Ingress for host app.example.com, external clients\n    hitting app.example.com are never routed to web-service, which is exactly the reported symptom.\n\n  Evidence\n    [changes:3] 19:39:40 app-25/Ingress/web-ingress created\n    [objects:33] app-25/Ingress/web-ingress as it was at 19:39:49\n\nNOT THE CAUSE\n\n  app-25/Service/web-service (symptom)\n    It is type ClusterIP with selector app=web-server and port 80->80, which correctly selects the\n    Ready pod (objects:44, objects:67). The Service works in-cluster; the only thing missing is an\n    ingress controller in front of it, so it is not the independent cause.\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver datastore timeout errors (logs:23) run only until ~18:48, when it restarts and\n    reports the datastore initialized (logs:126), well before app-25 is created at 19:39, and it\n    plays no role in external HTTP routing.\n\n  app-25/Deployment/web-server (symptom)\n    The pod is Running and Ready (objects:44) and nginx started cleanly (logs:9-19); it is healthy\n    and only appears in the chain as the backend the unreachable Ingress would have sent traffic to.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 14,
+  "seconds": 72.5,
+  "input_tokens": 286955,
+  "output_tokens": 6299,
+  "public_cost_usd": 0.0101,
+  "score": null,
+  "draft_scores": {}
+}

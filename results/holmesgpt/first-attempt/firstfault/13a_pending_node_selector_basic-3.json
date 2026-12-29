@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-13a/Pod/user-profile-import\n    user-profile-import was created with spec.nodeSelector {\"label\":\"someLabel\"} (changes:3,\n    objects:42), but the only node in the cluster, kind-control-plane, has labels\n    beta.kubernetes.io/arch, kubernetes.io/arch, kubernetes.io/hostname, kubernetes.io/os, node-\n    role.kubernetes.io/control-plane and no 'label' key (objects:41). The scheduler therefore\n    reports '0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector'\n    (events:1) and the pod is stuck Pending/PodScheduled=False. The bad nodeSelector in the pod\n    itself is the independent, upstream cause; removing it (or labelling a node) would let the pod\n    schedule.\n\n  Evidence\n    [changes:3] 19:27:07 app-13a/Pod/user-profile-import created\n    [events:1] 19:27:07 Pod/user-profile-import FailedScheduling: 0/1 nodes are available: 1 node(s)\n    didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes\n    are available: 1 Preemption is not helpful for scheduling.\n    [objects:42] app-13a/Pod/user-profile-import as it was at 19:27:44\n    [objects:41] cluster/Node/kind-control-plane as it was at 19:27:44\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is a healthy kind control-plane with no taints and has never carried a\n    'label=someLabel' label; the mismatch is created by the pod's own nodeSelector, so the node is\n    only the target the pod fails against, not an independent cause.\n\n  calico-system/Deployment/calico-kube-controllers (unrelated)\n    Its apiserver/etcd timeout errors run 18:29-18:54 and stop before the incident; they are\n    control-plane startup noise and cannot explain a node-affinity scheduling failure at 19:27 (and\n    the node's scheduling conditions are healthy).\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 53.0,
+  "input_tokens": 132643,
+  "output_tokens": 5308,
+  "public_cost_usd": 0.0068,
+  "score": null,
+  "draft_scores": {}
+}

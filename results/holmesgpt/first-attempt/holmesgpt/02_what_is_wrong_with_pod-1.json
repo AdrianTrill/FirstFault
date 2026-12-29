@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "02_what_is_wrong_with_pod",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## `giant-narwhal-6958c5bdd8-69gtn` is crash-looping on `OOMKilled`\n\n**Status:** phase `Running`, but `Ready=False` (`ContainersNotReady: containers with unready status: [main]`), restartCount **3** and climbing (`BackOff` event from the kubelet: \"Back-off restarting failed container main\").\n\n**Evidence (exact tokens):**\n- Container `main` state: `terminated`, `reason: OOMKilled`, `exitCode: 137` (started 19:18:45Z, finished 19:18:45Z — died instantly)\n- `lastState`: also `terminated` / `OOMKilled` / `exitCode: 137` (19:18:21Z)\n- Kubelet events: `Warning BackOff` (x4 over 42s), `Started`/`Created`/`Pulled` x4 over 44s\n\n**Root cause — the command itself is designed to consume unbounded memory:**\n\n```\nCommand:  sh -c \"tail /dev/zero\"\nLimits:   memory: 50Mi      Requests: memory: 50Mi      QoS: Burstable\nImage:    busybox:1.35\n```\n\n`tail /dev/zero` reads `/dev/zero`, which returns an endless stream of null bytes. `tail` buffers it in memory, so the process grows until it hits the 50Mi cgroup limit and the kernel OOM-kills it. It will never survive — this is an intentional memory-exhaustion loop, not a misconfiguration of a real workload.\n\n**Other observations:**\n- The pod is **not owned by any controller** — `metadata.ownerReferences` is null, and there is no Deployment or ReplicaSet named `giant-narwhal` in `app-02` (only this bare Pod exists). So nothing will roll it out or replace it, and the kubelet's restart backoff just keeps retrying it in place.\n- Label `app=ocean-explorer`, node `kind-control-plane`, pod IP `10.244.82.18`.\n- No logs available — the process dies before writing anything (\"unable to retrieve container logs\" for both current and previous container IDs). Nothing to read there; the evidence is purely state/events.\n- Started 19:18:05Z, i.e. ~40s before the check — so this is actively recurring right now, not an old failure.\n\n**Fix:**\n- If this is a test/chaos pod: delete it — `kubectl delete pod giant-narwhal-6958c5bdd8-69gtn -n app-02`.\n- If you actually wanted a stay-alive workload like this, replace `tail /dev/zero` with something that doesn't buffer infinitely (e.g. `sleep infinity`), and/or raise the memory limit above 50Mi.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 45.2,
+  "input_tokens": 47946,
+  "output_tokens": 1396,
+  "public_cost_usd": 0.003,
+  "score": null,
+  "draft_scores": {}
+}

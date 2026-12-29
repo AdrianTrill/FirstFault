@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "10_image_pull_backoff",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\nAll 3 replicas of `customer-relations-webapp` (ns `app-10`) are stuck in `ImagePullBackOff` / `ErrImagePull` — the image **does not exist in the registry**.\n\nExact kubelet error on every pod:\n```\nFailed to pull image \"yourcompany/crw:latest\": rpc error: code = NotFound\ndesc = failed to pull and unpack image \"docker.io/yourcompany/crw:latest\":\nfailed to resolve reference \"docker.io/yourcompany/crw:latest\": ...: not found\nWarning  Failed  spec.containers{crw-main-container}: Error: ErrImagePull\nWarning  Failed  ...: Error: ImagePullBackOff\n```\n\nIt's a genuine `manifest not found` (image/name/tag absent), not a network or auth problem: `registry-1.docker.io:443` is reachable from here and the error is `NotFound`, not `unauthorized`/`denied` or a timeout. No `imagePullSecrets` are configured on the deployment and no private registry is referenced — it resolves `yourcompany/crw:latest` on docker.io, which has no such repository.\n\n## Affected\n- `deployment/customer-relations-webapp` (ns `app-10`): `Available=False`, reason `MinimumReplicasUnavailable` (\"Deployment does not have minimum availability\"), 0/3 ready, 3 unavailable.\n- All 3 pods, each with its own failure evidence:\n  - `customer-relations-webapp-575f456df5-5vqk6` — `ImagePullBackOff` (Failed `ErrImagePull`)\n  - `customer-relations-webapp-575f456df5-w2nfc` — `ImagePullBackOff` (Failed `ErrImagePull`)\n  - `customer-relations-webapp-575f456df5-wcprk` — `ErrImagePull` (Failed `ErrImagePull`)\n\nNo application logs exist — the container never started (`Container ID` empty, 0 restarts). Node `kind-control-plane` is fine: pods were scheduled successfully and other workloads are unaffected.\n\n## Context on the timing\nThe Deployment was just created/scaled in: `ScalingReplicaSet: scaled up replica set customer-relations-webapp-575f456df5 from 0 to 3` at 19:21:28Z (~1 min before this check), single ReplicaSet `575f456df5`, no previous revision. This looks like a first-time deploy of a manifest with a placeholder image rather than a regression of a previously working workload.\n\nSecondary observation: there is no Service/Endpoints for this app in `app-10` — so even once the pod starts, nothing routes traffic to it.\n\n## Fix\n1. Push/build the image (or correct the reference) — e.g. `kubectl set image deployment/customer-relations-webapp -n app-10 crw-main-container=<real-registry>/<real-repo>:<real-tag>`.\n2. Replace `:latest` with an immutable tag and pin a digest; `latest` with no digest makes rollouts unverifiable.\n3. If the registry is private, add an `imagePullSecrets` reference to the deployment.\n4. Add a Service selecting `app=customer-relations` to expose it.\n\nI couldn't check the local Docker image cache — the `docker images` command requires approval that isn't available in this conversation.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 43.9,
+  "input_tokens": 78973,
+  "output_tokens": 2173,
+  "public_cost_usd": 0.0039,
+  "score": null,
+  "draft_scores": {}
+}

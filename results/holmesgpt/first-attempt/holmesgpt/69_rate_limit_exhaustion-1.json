@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "69_rate_limit_exhaustion",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`api-limiter-c94b4f8dd-xcz5g` is **not broken** — it is correctly rejecting a single noisy client that is sending ~10x its allowed rate.\n\nEvery ERROR line in the pod's log is the same event (100% of 800 ERROR entries, 0 errors from any other client):\n\n```json\n{\"timestamp\":\"2026-12-29T20:06:37.992614Z\",\"level\":\"ERROR\",\"service\":\"api-limiter\",\n \"method\":\"POST\",\"path\":\"/api/data/ingest\",\"status\":429,\n \"message\":\"Too Many Requests - Rate limit exceeded (100/second)\",\n \"client_ip\":\"10.0.50.123\",\"requests_per_second\":1000,\"rate_limit\":\"100/second\"}\n```\n\n- **Offender:** client `10.0.50.123` alone. Excluding that IP leaves **0** ERROR logs.\n- **Rate:** `requests_per_second: 1000` vs `rate_limit: 100/second` → 429 on `/api/data/ingest` (POST).\n- **Timing:** the whole flood lands in a sub-second burst at **20:06:37.99 – 20:06:38.00Z** — i.e. immediately after the container started at 20:06:36Z. Normal traffic in the same window is `8–12 req/s`, all `200`.\n- **Total volume:** 24,001 log lines in the retained hour, of which 1,043 contain 429 (800 ERROR lines + related).\n\n## State of the pod / workload — healthy\n\n| Check | Result |\n|---|---|\n| Pod `api-limiter-c94b4f8dd-xcz5g` | Running, Ready, **0 restarts** (`kind-control-plane`) |\n| Last termination | none (`lastState: {}`) — no OOMKilled/CrashLoop |\n| Deployment `api-limiter` | 1/1 ready, `Available=True (MinimumReplicasAvailable)`, `Progressing=True (NewReplicaSetAvailable)` |\n| Events | only `Normal`: `ScalingReplicaSet` 0→1, `SuccessfulCreate`, `Pulled`, `Created`, `Started` at 20:06:35–36Z |\n| Resources | requests 10m CPU / 64Mi, **no limits** — not a throttling/OOM factor |\n\nLogs fetched: last 1 hour (default window relative to now), pod `namespace-69/api-limiter-c94b4f8dd-xcz5g`, 24,001 total lines; filters `level=ERROR` and `429` applied, newest 15 shown of 800 matching.\n\n## Notes on the client IP\n\n`10.0.50.123` matches no pod IP (cluster pods are `10.244.x.x`) and is not the node (node internal IP `172.18.0.2`). It is an **external client / off-cluster source**, so it can't be traced to a workload in this cluster from what is visible here. Unverified: whether it is a real external caller or a synthetic load source.\n\n## Suggested fixes\n\n1. **Apply backoff on the client** — `10.0.50.123` is blasting at 1000 rps; it needs exponential backoff + `Retry-After` handling, or a queue in front.\n2. **If the burst is legitimate**, raise the limit for that client (per-key quota rather than a global 100/s) or scale the limiter horizontally — a 10x legit rate will never fit under 100/s.\n3. **If it is abusive/runaway**, block or throttle that IP at ingress level so it stops consuming the pod's request budget.\n4. **Alerting hygiene** — these are expected `429` responses from rate limiting, not application failures. Alert on 5xx and on the proportion of 429s per client, otherwise this pod will look \"in error\" on every burst.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 88.4,
+  "input_tokens": 248444,
+  "output_tokens": 3866,
+  "public_cost_usd": 0.0108,
+  "score": null,
+  "draft_scores": {}
+}

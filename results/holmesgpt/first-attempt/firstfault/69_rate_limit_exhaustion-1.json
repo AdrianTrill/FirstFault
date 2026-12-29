@@ -1,0 +1,19 @@
+{
+  "agent": "firstfault",
+  "incident": "69_rate_limit_exhaustion",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  namespace-69/Deployment/api-limiter\n    The api-limiter Deployment was newly created at 20:06:35 (only change in the recording) and its\n    pod replies with HTTP 429 by design: it enforces a 100 requests/second limit, but client\n    10.0.50.123 sends ~1000 requests/second (2200 of 3000 api-limiter log lines; the other 796\n    clients send 8-12 rps and all get 200). All 800 ERROR rows are 'Too Many Requests - Rate limit\n    exceeded (100/second)' from that client, so the pod's own rate limiting is the direct source of\n    the errors, not any infrastructure fault.\n\n  Evidence\n    [changes:2] 20:06:35 namespace-69/Deployment/api-limiter created\n    [changes:3] 20:06:35 cluster/Namespace/namespace-69 created\n    [logs:3100] 20:06:37 api-limiter logged: {\"timestamp\": \"2026-12-29T20:06:37.967244Z\", \"level\":\n    \"ERROR\", \"service\": \"api-limiter\", \"method\": \"POST\", \"path\": \"/api/data/ingest\", \"status\": 429,\n    \"message\": \"Too Many Requests - Rate limit exceeded (100/seco...\n    [logs:1700] 20:06:37 api-limiter logged: {\"timestamp\": \"2026-12-29T20:06:37.952366Z\", \"level\":\n    \"INFO\", \"service\": \"api-limiter\", \"method\": \"POST\", \"path\": \"/api/data/ingest\", \"status\": 200,\n    \"message\": \"Request processed (high rate)\", \"client_ip\": \"10.0...\n    [objects:56] namespace-69/Pod/api-limiter-c94b4f8dd-xcz5g as it was at 20:06:44\n    [events:1] 20:06:35 Deployment/api-limiter ScalingReplicaSet: Scaled up replica set api-\n    limiter-c94b4f8dd from 0 to 1\n\nNOT THE CAUSE\n\n  namespace-69/Secret/api-limiter-logs-script (symptom)\n    It only supplies the mounted script/config to the Deployment (changes:2); its content is not\n    recorded and it has no independent failure. Whatever it configures manifests solely as the api-\n    limiter Deployment's 429 behavior, so it is explained by that object and adds nothing new.\n\n  cluster/Node/kind-control-plane (unrelated)\n    Node is healthy: NetworkUnavailable=False with reason CalicoIsUp, KubeletHasSufficientMemory, no\n    pressure conditions, 4 CPU / ~6Gi allocatable, and every pod on it is Running/Ready. No node-\n    level symptom exists.\n\n  calico-system/DaemonSet/calico-node (unrelated)\n    The only non-INFO lines are benign periodic BIRD 'Received address message for unknown\n    interface' messages that occur throughout the recording (19:23-20:02), well before and unrelated\n    to the 20:06 errors. Pod networking is up (api-limiter pod scheduled and running).\n\n  namespace-69/Namespace/namespace-69 (symptom)\n    A namespace has no runtime behavior; it was simply created alongside the Deployment. The errors\n    originate from the api-limiter pod inside it, so the namespace is downstream of the Deployment,\n    not a cause.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 26,
+  "seconds": 180.5,
+  "input_tokens": 625856,
+  "output_tokens": 16152,
+  "public_cost_usd": 0.0187,
+  "score": null,
+  "draft_scores": {}
+}

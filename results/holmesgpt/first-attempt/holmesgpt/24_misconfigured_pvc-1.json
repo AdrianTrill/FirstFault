@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "24_misconfigured_pvc",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: redis PVC references a StorageClass that doesn't exist.**\n\n`redis-standard-pvc` in namespace `app-24` requests `storageClassName: standard-v2`, but the only StorageClass in the cluster is `standard` (`rancher.io/local-path`, default). Confirmed evidence:\n\n- `ProvisioningFailed` (x3) on `persistentvolumeclaim/redis-standard-pvc`: `storageclass.storage.k8s.io \"standard-v2\" not found`\n- `FailedScheduling` on pod `redis-57497d9bd9-h2t7x`: `0/1 nodes are available: pod has unbound immediate PersistentVolumeClaims. not found`\n- Chain: Deployment `redis` (1 replica, image `redis:6.2.6`) → ReplicaSet `redis-57497d9bd9` → pod `redis-57497d9bd9-h2t7x`, Pending, never scheduled, container never started (no logs exist). Service `redis` (ClusterIP 10.96.36.38:6379) has no endpoints because no pod is Ready. Deployment is 0/1 available.\n\nNo other PVCs exist in the cluster, and no PVs. Node `kind-control-plane` is Ready — scheduling isn't node-related.\n\n**Fix** (pick one):\n\n1. Correct the PVC to the existing class. The PVC is `Pending` and PCI `storageClassName` is immutable, so delete and recreate it:\n```\nkubectl scale deploy redis -n app-24 --replicas=0\nkubectl delete pvc redis-standard-pvc -n app-24\n# edit manifest: storageClassName: standard  (or remove the field to use the default)\nkubectl apply -f <redis manifest>          # recreates PVC + deployment\nkubectl scale deploy redis -n app-24 --replicas=1\n```\n2. Or create the missing class named `standard-v2` (e.g. patch the local-path SC provisioner with that name) if `standard-v2` is intentional.\n\nOption 1 is the real fix — `standard-v2` looks like a stale/typo'd name carried over from a different cluster (e.g. GKE/AKS).",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 30.3,
+  "input_tokens": 58473,
+  "output_tokens": 1584,
+  "public_cost_usd": 0.0032,
+  "score": null,
+  "draft_scores": {}
+}

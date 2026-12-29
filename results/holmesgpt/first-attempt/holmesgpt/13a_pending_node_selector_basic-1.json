@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**`user-profile-import` (ns `app-13a`) is Pending / unschedulable — its nodeSelector matches no node.**\n\nEvidence:\n- Pod status `Pending`, `Node: <none>`, `PodScheduled: False`; created 19:27:07Z (~20s before the check).\n- Event: `Warning FailedScheduling` (default-scheduler, 54s ago): `0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.`\n- Pod spec has `Node-Selectors: label=someLabel` (container `nginx`, image `nginx`, no requests → BestEffort).\n- The cluster has one node, `kind-control-plane` (Ready, v1.35.0), whose labels are only: `beta.kubernetes.io/arch`, `beta.kubernetes.io/os`, `kubernetes.io/arch`, `kubernetes.io/hostname`, `kubernetes.io/os`, `node-role.kubernetes.io/control-plane`. There is **no `label=someLabel` label**, and the node has no taints, so this selector is the sole blocker.\n\nFixes (pick one):\n1. Label the node: `kubectl label node kind-control-plane label=someLabel` — pod will schedule on the next scheduling attempt.\n2. Remove/loosen the nodeSelector from the pod's owner (there is no Deployment or StatefulSet named `user-profile-import` in the cluster — the pod appears to be a bare pod, so edit it or recreate it without `nodeSelector`).\n\nNote: I found no Deployment or StatefulSet matching `user-profile-import` anywhere in the cluster, so the pod is not controller-managed; deleting/recreating it with a corrected spec is safe.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 37.0,
+  "input_tokens": 55374,
+  "output_tokens": 1397,
+  "public_cost_usd": 0.0028,
+  "score": null,
+  "draft_scores": {}
+}

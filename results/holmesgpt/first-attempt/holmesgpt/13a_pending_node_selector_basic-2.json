@@ -1,0 +1,19 @@
+{
+  "agent": "holmesgpt",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "Pod `user-profile-import` (namespace `app-13a`) is stuck **Pending** and cannot be scheduled.\n\n**Root cause:** unschedulable node selector. The pod requires `nodeSelector: label=someLabel`, but no node in the cluster has that label.\n\n- Only node: `kind-control-plane` (Ready, v1.35.0), labels: `beta.kubernetes.io/arch`, `kubernetes.io/arch`, `kubernetes.io/hostname`, `kubernetes.io/os`, `node-role.kubernetes.io/control-plane` — no `label` key at all.\n- Event: `Warning FailedScheduling — 0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.`\n- `PodScheduled=False`; no node assigned; container `nginx` never started (so no logs/restarts).\n\nPod details: image `nginx`, QoS BestEffort, service account `default`, created 2026-12-29T19:27:07Z (~45s before the scheduling failure), unmanaged by any deployment/job/controller (it's a bare pod — no owner references, no ReplicaSet).\n\n**Fixes (any one):**\n1. Label a node to match: `kubectl label node kind-control-plane label=someLabel`\n2. Remove the selector from the pod spec (`nodeSelector: label: someLabel`) and recreate it — the single-node kind cluster can never satisfy it otherwise.\n\nThis is the only issue found for this pod; no other workloads named `user-profile-import` exist in the cluster.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 35.2,
+  "input_tokens": 45213,
+  "output_tokens": 1358,
+  "public_cost_usd": 0.0028,
+  "score": null,
+  "draft_scores": {}
+}
