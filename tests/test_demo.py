@@ -9,6 +9,8 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner, Result
 
+from cluster import Cluster
+from fakes import FakeModel, use
 from firstfault.agent.timeline import Entry
 from firstfault.cli import app
 from firstfault.demo.recording import Recording
@@ -18,6 +20,7 @@ from firstfault.report.replay import Replay, build_replay
 from firstfault.sandbox.database import open_locked
 from firstfault.settings import ModelSettings
 
+WEB = "shop/Deployment/web"
 HOSTILE = "</script><script>alert(1)</script>"
 
 
@@ -102,6 +105,29 @@ def test_the_replay_shows_the_part_that_matters(
 
     assert replay.start == start
     assert END <= replay.end < END + timedelta(minutes=1)
+
+
+def test_a_cluster_is_investigated_from_start_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cluster = Cluster(tmp_path / "bin")
+    cluster.refuse("nodes")
+    monkeypatch.setenv("PATH", cluster.path())
+    monkeypatch.setattr(cli, "STORE", tmp_path / "store")
+    cause = {"name": WEB, "claim": "It calls a closed port.", "citations": ["changes:1"]}
+    model = FakeModel(
+        use("list_suspects", suspects=[cause]), use("name_root_causes", root_causes=[cause])
+    )
+    monkeypatch.setattr(cli, "_connect_model", lambda **_: model)
+
+    result = CliRunner().invoke(app, ["investigate", "The shop is down"])
+
+    assert result.exit_code == 0, result.output
+    assert "Reading the cluster, arn:made-up/shop" in result.output
+    assert "You may not read nodes" in result.output
+    assert f"ROOT CAUSE\n\n  {WEB}" in result.output
+    [page] = (tmp_path / "store" / "arn-made-up-shop").glob("*/report.html")
+    assert data_of(page.read_text("utf-8"))["source"] == "arn:made-up/shop"
 
 
 def test_without_a_model_it_says_what_to_do(

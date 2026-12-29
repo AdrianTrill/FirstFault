@@ -7,8 +7,11 @@ import csv
 import json
 import re
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +60,8 @@ METRIC_COLUMNS = (
     "tags",
 )
 LINES_PER_POD = 3000
+# How many logs to read at once.
+READERS = 8
 SEVERITY = re.compile(r"\b(fatal|panic|error|warn|info|debug)", re.IGNORECASE)
 SYSTEM_NAMESPACES = ("kube-system", "kube-public", "kube-node-lease", "local-path-storage")
 
@@ -76,11 +81,11 @@ class Scope:
         return namespace not in SYSTEM_NAMESPACES
 
 
-def record_objects(kubectl: Kubectl, recording: Path) -> int:
+def record_objects(objects: Iterable[Json], recording: Path) -> int:
     """Add the objects that changed since the last recording, and return how many there were."""
     known = {_write_number(body) for _, body in read_recording(recording)}
     now = _format(datetime.now(UTC))
-    new = [body for body in kubectl.objects() if _write_number(body) not in known]
+    new = [body for body in objects if _write_number(body) not in known]
     recording.parent.mkdir(parents=True, exist_ok=True)
     with recording.open("a") as file:
         for body in new:
@@ -105,8 +110,8 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
     end = datetime.now(UTC)
     start = end - timedelta(minutes=scope.minutes)
     objects = kubectl.objects()
-    record_objects(kubectl, recording)
-    recorded = read_recording(recording)
+    record_objects(objects, recording)
+    recorded = _relevant(read_recording(recording), objects, start)
     first: dict[str, Version] = {}
     for time, body in recorded:
         first.setdefault(body["metadata"]["uid"], (time, body))
@@ -148,6 +153,18 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
     return counts
 
 
+def _relevant(
+    recorded: Iterable[Version], objects: Iterable[Json], start: datetime
+) -> list[Version]:
+    """Forget what was gone before the period began, such as the pods of an earlier rollout."""
+    existing = {body["metadata"]["uid"] for body in objects}
+    return [
+        (time, body)
+        for time, body in recorded
+        if body["metadata"]["uid"] in existing or time >= _format(start)
+    ]
+
+
 def _objects(versions: Iterable[Version], start: datetime) -> Iterator[Row]:
     """Keep each object's versions since the start, and the last one before it for comparison."""
     newest_old: dict[tuple[str, str, str], Row] = {}
@@ -167,33 +184,45 @@ def _objects(versions: Iterable[Version], start: datetime) -> Iterator[Row]:
 def _logs(kubectl: Kubectl, scope: Scope, objects: Iterable[Json]) -> Iterator[Row]:
     bodies = [*objects]
     owners = {body["metadata"].get("uid"): body for body in bodies}
-    for pod in bodies:
-        namespace = pod["metadata"].get("namespace", "")
-        if pod["kind"] != "Pod" or not scope.covers(namespace):
-            continue
-        name = pod["metadata"]["name"]
-        statuses = pod.get("status", {}).get("containerStatuses") or []
-        restarted = any(status.get("restartCount") for status in statuses)
-        for previous in (True, False) if restarted else (False,):
-            try:
-                text = kubectl.logs(
-                    namespace, name, minutes=scope.minutes, lines=LINES_PER_POD, previous=previous
-                )
-            except ClusterError:
-                # A container that never started has no log. Its events say why.
-                continue
-            for line in text.splitlines():
+    pods = [
+        body
+        for body in bodies
+        if body["kind"] == "Pod" and scope.covers(body["metadata"].get("namespace", ""))
+    ]
+    with ThreadPoolExecutor(READERS) as readers:
+        for pod, lines in zip(
+            pods, readers.map(partial(_log_lines, kubectl, scope), pods), strict=True
+        ):
+            for line in lines:
                 time, _, message = line.partition(" ")
                 severity = SEVERITY.search(message[:200])
                 yield {
                     "Timestamp": plain_time(time),
                     "ServiceName": _workload(pod, owners),
-                    "k8s_namespace": namespace,
-                    "k8s_pod_name": name,
+                    "k8s_namespace": pod["metadata"].get("namespace", ""),
+                    "k8s_pod_name": pod["metadata"]["name"],
                     "SeverityText": severity.group().upper() if severity else "",
                     "Body": message,
                     "TraceId": "",
                 }
+
+
+def _log_lines(kubectl: Kubectl, scope: Scope, pod: Json) -> list[str]:
+    metadata = pod["metadata"]
+    statuses = pod.get("status", {}).get("containerStatuses") or []
+    restarted = any(status.get("restartCount") for status in statuses)
+    lines = []
+    for previous in (True, False) if restarted else (False,):
+        # A container that never started has no log. Its events say why.
+        with suppress(ClusterError):
+            lines += kubectl.logs(
+                metadata.get("namespace", ""),
+                metadata["name"],
+                minutes=scope.minutes,
+                lines=LINES_PER_POD,
+                previous=previous,
+            ).splitlines()
+    return lines
 
 
 def _workload(body: Json, owners: dict[str, Json]) -> str:
@@ -207,7 +236,7 @@ def _workload(body: Json, owners: dict[str, Json]) -> str:
 def write_rows(path: Path, columns: tuple[str, ...], rows: Iterable[Row]) -> int:
     """Write a table in the benchmark's format, and return how many rows it has."""
     count = 0
-    with path.open("w", newline="") as file:
+    with path.open("w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, delimiter="\t", lineterminator="\n")
         writer.writerow(columns)
         for row in rows:

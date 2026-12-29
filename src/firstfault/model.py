@@ -12,7 +12,6 @@ from stirrup.core.models import AssistantMessage, ChatMessage, LLMClient, TokenU
 
 from firstfault.settings import ModelSettings
 
-CONTEXT_WINDOW = 262_144
 MAX_OUTPUT_TOKENS = 64_000
 RETRIES = 30
 # Longer than any full-length reply takes. Without it, a lost connection would hang a run forever.
@@ -26,16 +25,21 @@ class Conversations(LLMClient, Protocol):
 class ModelClient(ChatCompletionsClient):
     """Stirrup's client with the rules page's settings, recording the tokens of every call."""
 
-    def __init__(self, settings: ModelSettings, effort: Literal["low", "high", "max"]) -> None:
+    def __init__(
+        self,
+        settings: ModelSettings,
+        effort: Literal["low", "high", "max"],
+        retries: int = RETRIES,
+    ) -> None:
         super().__init__(
             settings.name,
-            MAX_OUTPUT_TOKENS,
-            context_window_tokens=CONTEXT_WINDOW,
+            min(MAX_OUTPUT_TOKENS, settings.context_window // 2),
+            context_window_tokens=settings.context_window,
             base_url=settings.base_url,
             api_key=settings.api_key.get_secret_value(),
             reasoning_effort=effort,
             timeout=TIMEOUT_SECONDS,
-            max_retries=RETRIES,
+            max_retries=retries,
             # DeepSeek's recommended values, which the rules page puts before its own default.
             kwargs={"temperature": 1.0, "top_p": 1.0},
         )

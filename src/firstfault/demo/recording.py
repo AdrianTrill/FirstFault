@@ -32,7 +32,7 @@ class Recording:
     context_window_tokens = 1_000_000
 
     def __init__(self, pause: float = PAUSE) -> None:
-        self._turns = iter(TURNS.validate_json(FILE.read_text()))
+        self._turns = iter(TURNS.validate_json(FILE.read_bytes()))
         self._pause = pause
         self._seconds = 0.0
 

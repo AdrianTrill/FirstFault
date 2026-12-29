@@ -13,8 +13,18 @@ import pathlib, sys
 here = pathlib.Path(__file__).parent
 with (here / "calls.txt").open("a") as calls:
     calls.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1] == "config":
+    sys.exit(print("arn:made-up/shop"))
 name = "logs.txt" if sys.argv[1] == "logs" else sys.argv[2].split(",")[0] + ".json"
+off_limits = (here / "off-limits.txt").read_text().split()
+if "everything" in off_limits and "--all-namespaces" in sys.argv:
+    name = "nothing.json"
 print((here / name).read_text(), end="")
+if sys.argv[1] == "get" and off_limits:
+    # Like kubectl, it lists what it may, and then fails.
+    for kind in off_limits:
+        print(f"Error from server (Forbidden): {kind} is forbidden: User x", file=sys.stderr)
+    sys.exit(1)
 """
 LONG_AGO, FIRST, EDIT = (
     f"{datetime.now(UTC) - timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%SZ}"
@@ -29,6 +39,8 @@ class Cluster:
         (folder / "kubectl").write_text(STAND_IN)
         (folder / "kubectl").chmod(0o755)
         self.show([deployment("web", 2), *replica_sets("web"), config_map("off", version="1")])
+        self.refuse()
+        (folder / "nothing.json").write_text('{"items": []}')
         old = {"metadata": {"name": "web.0"}, "message": "Long ago", "lastTimestamp": LONG_AGO}
         event = {
             "kind": "Event",
@@ -47,6 +59,10 @@ class Cluster:
     def show(self, objects: list[Json]) -> None:
         pod = _object("Pod", "web-2-abc12", owner="rs-2")
         (self.folder / "deployments.json").write_text(json.dumps({"items": [*objects, pod]}))
+
+    def refuse(self, *kinds: str) -> None:
+        """Put some kinds off limits, or everything unless a namespace is named."""
+        (self.folder / "off-limits.txt").write_text(" ".join(kinds))
 
     def calls(self) -> list[str]:
         return (self.folder / "calls.txt").read_text().splitlines()

@@ -1,6 +1,7 @@
 """The commands for a running cluster, firstfault investigate and record, and firstfault demo."""
 
 import asyncio
+import re
 import time
 import webbrowser
 from collections.abc import Mapping
@@ -11,25 +12,31 @@ from typing import Annotated
 
 import typer
 from pydantic import ValidationError
+from stirrup.core.exceptions import ContextOverflowError
 
 from firstfault.demo.incident import write_incident
 from firstfault.demo.recording import Recording
 from firstfault.demo.story import PROBLEM
 from firstfault.harness import MAX_TURNS
+from firstfault.live.client import ModelError, OwnModel
 from firstfault.live.collect import Scope, collect, record_objects
 from firstfault.live.investigate import Narrator
 from firstfault.live.investigate import investigate as investigate_incident
 from firstfault.live.kubectl import ClusterError, Kubectl
 from firstfault.live.page import Page, write_page
-from firstfault.model import Conversations, ModelClient
+from firstfault.model import Conversations
 from firstfault.settings import ModelSettings
 
 STORE = Path.home() / ".firstfault"
 # Someone on call needs an answer in minutes. The benchmark allows 100 turns and more thinking.
 QUICK_TURNS = 40
+# With the pauses in between, this rides out about a minute of trouble.
+RETRIES = 10
 NO_MODEL = """FirstFault needs a model behind an OpenAI-compatible API. Set MODEL_BASE_URL, \
 MODEL_API_KEY and MODEL_NAME as environment variables, or in a file called .env in this folder.
 To see it work without a model, run: firstfault demo"""
+TOO_SMALL = """This model can't hold enough at once. Use one with a larger context, or read less: \
+--namespace for one part of the cluster, --minutes for less time."""
 
 Context = Annotated[
     str, typer.Option(help="The kubectl context of the cluster. The current one if left out.")
@@ -51,11 +58,11 @@ def record(
     context: Context = "",
 ) -> None:
     """Keep watching a cluster, so that a later investigation knows the values before an edit."""
-    recording = _open_store(context or "current") / "recording.jsonl"
+    recording = _open_store(_cluster(Kubectl(context))) / "recording.jsonl"
     typer.echo("Recording changes. Stop with Ctrl-C.")
     while True:
         try:
-            count = record_objects(Kubectl(context), recording)
+            count = record_objects(Kubectl(context).objects(), recording)
         except ClusterError as error:
             typer.echo(f"{datetime.now():%H:%M:%S} {error}", err=True)
         else:
@@ -85,18 +92,22 @@ def investigate(
 ) -> None:
     """Find the root cause of a problem in a running cluster. Only reads, never changes it."""
     client = _connect_model(thorough=thorough)
-    place = _open_store(context or "current")
+    kubectl = Kubectl(context, tuple(namespace or ()))
+    cluster = _cluster(kubectl)
+    place = _open_store(cluster)
     folder = _new_folder(place)
-    scope = Scope(minutes, tuple(namespace or ()), prometheus, jaeger)
-    typer.echo("Reading the cluster")
+    scope = Scope(minutes, kubectl.namespaces, prometheus, jaeger)
+    typer.echo(f"Reading the cluster, {cluster}")
     try:
-        counts = collect(Kubectl(context), scope, folder, place / "recording.jsonl")
+        counts = collect(kubectl, scope, folder, place / "recording.jsonl")
     except ClusterError as error:
-        typer.echo(f"Could not read the cluster: {error}", err=True)
-        raise typer.Exit(1) from error
+        advice = "\nName the namespaces that you may read with --namespace." * bool(kubectl.refused)
+        raise _stop(f"Could not read the cluster: {error}{advice}") from error
     _show_counts(counts)
+    if kubectl.refused:
+        typer.echo(f"  You may not read {', '.join(sorted(kubectl.refused))}")
     typer.echo("Investigating")
-    assignment = Assignment(folder, problem, context or "current cluster", open_page)
+    assignment = Assignment(folder, problem, cluster, open_page)
     transcript = Narrator(folder / "transcript.jsonl")
     _solve(assignment, client, transcript, MAX_TURNS if thorough else QUICK_TURNS)
 
@@ -124,19 +135,37 @@ def demo(
     _solve(assignment, client, transcript, QUICK_TURNS)
 
 
+def _cluster(kubectl: Kubectl) -> str:
+    try:
+        return kubectl.cluster()
+    except ClusterError as error:
+        raise _stop(f"Could not read the cluster: {error}") from error
+
+
 def _open_store(name: str) -> Path:
     # Only its owner may read it, because logs can hold anything.
     STORE.mkdir(mode=0o700, exist_ok=True)
-    return STORE / name
+    # Some names of clusters hold characters that a folder can't have.
+    return STORE / re.sub(r"[^\w.-]+", "-", name)
 
 
-def _connect_model(*, thorough: bool = False) -> ModelClient:
+def _stop(reason: str) -> typer.Exit:
+    typer.echo(reason, err=True)
+    return typer.Exit(1)
+
+
+def _connect_model(*, thorough: bool = False) -> OwnModel:
     try:
         settings = ModelSettings()
     except ValidationError as error:
-        typer.echo(NO_MODEL, err=True)
-        raise typer.Exit(1) from error
-    return ModelClient(settings, effort="max" if thorough else "high")
+        raise _stop(NO_MODEL) from error
+    client = OwnModel(settings, "max" if thorough else "high", RETRIES)
+    typer.echo(f"Checking the model, {settings.name}")
+    try:
+        asyncio.run(client.check())
+    except ModelError as error:
+        raise _stop(str(error)) from error
+    return client
 
 
 def _new_folder(place: Path) -> Path:
@@ -151,8 +180,13 @@ def _solve(
     assignment: Assignment, client: Conversations, transcript: Narrator, max_turns: int
 ) -> None:
     folder, problem = assignment.folder, assignment.problem
-    answer = asyncio.run(investigate_incident(folder, problem, client, transcript, max_turns))
-    (folder / "report.txt").write_text(f"{answer.report}\n")
+    try:
+        answer = asyncio.run(investigate_incident(folder, problem, client, transcript, max_turns))
+    except ModelError as error:
+        raise _stop(str(error)) from error
+    except ContextOverflowError as error:
+        raise _stop(TOO_SMALL) from error
+    (folder / "report.txt").write_text(f"{answer.report}\n", "utf-8")
     minutes, seconds = divmod(round(transcript.seconds), 60)
     took = f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
     typer.echo(f"\n{answer.report}\n\n{assignment.run} took {took}.")

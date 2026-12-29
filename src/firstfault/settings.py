@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPOSITORY = Path(__file__).parents[2]
@@ -17,3 +17,5 @@ class ModelSettings(BaseSettings):
     base_url: str
     api_key: SecretStr
     name: str
+    # In tokens. Older messages are summarised before they fill it.
+    context_window: PositiveInt = 262_144
