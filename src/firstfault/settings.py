@@ -9,8 +9,9 @@ REPOSITORY = Path(__file__).parents[2]
 
 
 class ModelSettings(BaseSettings):
+    # The second file is for people who installed FirstFault. It lies in the folder they are in.
     model_config = SettingsConfigDict(
-        env_file=REPOSITORY / ".env", env_prefix="MODEL_", extra="ignore"
+        env_file=(REPOSITORY / ".env", ".env"), env_prefix="MODEL_", extra="ignore"
     )
 
     base_url: str

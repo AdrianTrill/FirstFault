@@ -1,14 +1,25 @@
 import { parts } from '../../format.ts'
 import type { GraphNode, Replay } from '../../types.ts'
+import { type Line, linesBetween } from './lines.ts'
 import { routeOf } from './script.ts'
 
-// Below this width, the names of the links would not fit between the cards.
-const WIDE = 1060
-const GAP = 44
-const LINK = 80
+// Below this width, there is no room for the clock next to the cards.
+const WIDE = 900
+const SMALLEST = 205
 const LARGEST = 228
+// Room for the name of a link, if possible.
+const LINK = 80
+const SHORTEST_LINK = 36
+const LONGEST_LINK = 280
+const GAP = 44
+const NARROW_GAP = 32
+const MOST_BESIDE = 3
+const FLOOR = { height: 56, gap: 12 }
+const CLOCK_HEIGHT = 84
+// The library's credit sits in the lower right corner.
+const CREDIT = 22
 
-interface Place {
+export interface Place {
   node: GraphNode
   x: number
   y: number
@@ -16,58 +27,97 @@ interface Place {
   height: number
 }
 
-export interface Layout {
-  places: Place[]
+interface Arrangement {
+  cards: Place[]
   /** Where the incident's clock has room. */
   clock: { x: number; y: number }
+}
+
+export interface Layout extends Arrangement {
+  lines: Line[]
+  machines: Place[]
   height: number
   isWide: boolean
 }
 
-export const isMachine = (id: string): boolean => parts(id).kind === 'Node'
+/** A machine lies under what runs on it, unless everything started with it. */
+const isFloor = ({ id, role }: GraphNode): boolean =>
+  parts(id).kind === 'Node' && role !== 'root cause'
 
 /**
- * The failure's way is a straight line from cause to effect. The other suspects sit next to it, and
- * the machine lies under everything. On a phone, the line runs from top to bottom.
+ * The failure's way runs from left to right, and the other suspects sit below it. On a phone, it
+ * runs from top to bottom, and they sit next to it.
  */
 export function arrange(replay: Replay, width: number): Layout {
-  const route = routeOf(replay).map(({ id }) => id)
-  const onRoute = route.flatMap((id) => replay.nodes.find((node) => node.id === id) ?? [])
-  const beside = replay.nodes.filter(({ id }) => !route.includes(id) && !isMachine(id))
-  const machines = replay.nodes.filter(({ id }) => isMachine(id))
-  const isWide = width >= WIDE
-  const roomy = (width - (onRoute.length - 1) * LINK) / onRoute.length
-  const card = isWide
-    ? { width: Math.min(LARGEST, roomy), height: 148 }
-    : { width: (width - 16) / 2, height: 136 }
-  const pitch = isWide ? (width - card.width) / (onRoute.length - 1) : card.height + 32
-  const cards = [
-    ...onRoute.map((node, index) => ({
-      node,
-      x: isWide ? index * pitch : 0,
-      y: isWide ? 0 : index * pitch,
-    })),
-    // Between the columns, so the lines from the machine to the first row stay free.
-    ...beside.map((node, index) => ({
-      node,
-      x: isWide ? (index + 1.5) * pitch : card.width + 16,
-      y: isWide ? card.height + GAP : index * pitch,
-    })),
-  ].map((place) => ({ ...place, ...card }))
-  const bottom = Math.max(...cards.map(({ y }) => y + card.height)) + (isWide ? GAP : 32)
-  const floor = machines.map((node, index) => ({
-    node,
-    x: 0,
-    y: bottom + index * 60,
-    width,
-    height: 48,
-  }))
+  const { nodes, edges } = replay
+  const standing = nodes.filter((node) => !isFloor(node))
+  const ids = routeOf(replay).map(({ id }) => id)
+  const route = standing
+    .filter(({ id }) => ids.includes(id))
+    .toSorted((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
+  // Next to what they are connected with, so that the lines don't cross.
+  const nextTo = ({ id }: GraphNode) =>
+    route.findLastIndex(({ id: effect }) =>
+      edges.some(({ source, target }) => source === effect && target === id),
+    )
+  const beside = standing
+    .filter(({ id }) => !ids.includes(id))
+    .toSorted((a, b) => nextTo(a) - nextTo(b))
+
+  const columns = [...new Set(route.map(({ column }) => column))].map((chosen) =>
+    route.filter(({ column }) => column === chosen),
+  )
+  const gaps = Math.max(columns.length - 1, Math.min(beside.length, MOST_BESIDE))
+  const isWide = width >= WIDE && (gaps + 1) * SMALLEST + gaps * SHORTEST_LINK <= width
+  const { cards, clock } = isWide
+    ? fromLeftToRight(columns, beside, gaps, width)
+    : fromTopToBottom(route, beside, width)
+
+  const lowest = Math.max(clock.y + CLOCK_HEIGHT, ...cards.map(({ y, height }) => y + height))
+  const floor = lowest + (isWide ? GAP : NARROW_GAP)
+  const { height, gap } = FLOOR
+  const machines = nodes
+    .filter(isFloor)
+    .map((node, index) => ({ node, x: 0, y: floor + index * (height + gap), width, height }))
   return {
-    places: [...cards, ...floor],
-    clock: isWide
-      ? { x: 0, y: card.height + GAP + 24 }
-      : { x: card.width + 16, y: beside.length * pitch + 24 },
-    height: bottom + machines.length * 60,
+    cards,
+    clock,
+    machines,
+    lines: linesBetween(cards, ids, edges, isWide),
+    height: Math.max(lowest, ...machines.map((place) => place.y + height)) + CREDIT,
     isWide,
   }
+}
+
+function fromLeftToRight(
+  columns: GraphNode[][],
+  beside: GraphNode[],
+  gaps: number,
+  width: number,
+): Arrangement {
+  const roomy = (width - gaps * LINK) / (gaps + 1)
+  const card = { width: Math.max(SMALLEST, Math.min(LARGEST, roomy)), height: 148 }
+  const pitch = gaps ? Math.min(card.width + LONGEST_LINK, (width - card.width) / gaps) : 0
+  const row = card.height + GAP
+  const tallest = Math.max(...columns.map((nodes) => nodes.length))
+  const onRoute = columns.flatMap((nodes, column) =>
+    nodes.map((node, index) => {
+      const y = ((tallest - nodes.length) / 2 + index) * row
+      return { node, x: column * pitch, y, ...card }
+    }),
+  )
+  const others = beside.map((node, index) => {
+    const y = (tallest + Math.floor(index / gaps)) * row
+    return { node, x: (1 + (index % gaps)) * pitch, y, ...card }
+  })
+  return { cards: [...onRoute, ...others], clock: { x: 0, y: tallest * row + 24 } }
+}
+
+function fromTopToBottom(route: GraphNode[], beside: GraphNode[], width: number): Arrangement {
+  const card = { width: Math.min(400, (width - 16) / 2), height: 136 }
+  const row = card.height + NARROW_GAP
+  const right = card.width + 16
+  const onRoute = route.map((node, index) => ({ node, x: 0, y: index * row, ...card }))
+  const others = beside.map((node, index) => ({ node, x: right, y: index * row, ...card }))
+  return { cards: [...onRoute, ...others], clock: { x: right, y: beside.length * row + 24 } }
 }

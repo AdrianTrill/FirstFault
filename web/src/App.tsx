@@ -1,5 +1,6 @@
+import { useEffect } from 'react'
 import { Hero } from './components/Hero.tsx'
-import { LiveCluster } from './components/LiveCluster.tsx'
+import { TryIt } from './components/TryIt.tsx'
 import { Method } from './components/Method.tsx'
 import { ReplayPlayer } from './components/ReplayPlayer.tsx'
 import { ResultsSection } from './components/ResultsSection.tsx'
@@ -13,7 +14,19 @@ const replay = replayJson as Replay
 const results = resultsJson as Results
 const players = rcaevalJson as unknown as Player[]
 
+/** The browser looks for the part of the page in a link before React has drawn it. */
+function useLinkedPart() {
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const id = window.location.hash.slice(1)
+      document.getElementById(id)?.scrollIntoView({ behavior: 'instant' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+}
+
 export default function App() {
+  useLinkedPart()
   return (
     <>
       <a
@@ -27,7 +40,7 @@ export default function App() {
         <ReplayPlayer replay={replay} />
         <ResultsSection results={results} />
         <SecondBenchmark players={players} />
-        <LiveCluster />
+        <TryIt />
         <Method />
       </main>
     </>

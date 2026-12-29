@@ -56,8 +56,11 @@ class Kubectl:
         command = ["kubectl", verb, *arguments, *context]
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=SECONDS)
-        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
-            raise ClusterError(f"kubectl {verb} did not work: {error}") from error
+        except FileNotFoundError as error:
+            raise ClusterError("kubectl is not installed") from error
+        except subprocess.TimeoutExpired as error:
+            raise ClusterError(f"kubectl {verb} took more than {SECONDS} seconds") from error
         if result.returncode:
-            raise ClusterError(result.stderr.strip())
+            # The lines before the last one only repeat it for every attempt.
+            raise ClusterError((result.stderr.strip() or f"kubectl {verb} failed").splitlines()[-1])
         return result.stdout

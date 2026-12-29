@@ -1,25 +1,29 @@
-import { Handle, type Node, type NodeProps, Position } from '@xyflow/react'
+import type { Node, NodeProps } from '@xyflow/react'
 import { parts } from '../../format.ts'
 import { Icon } from '../Icon.tsx'
 import { Chip } from './Chip.tsx'
+import type { Guess } from './guess.ts'
+import { Pick } from './Pick.tsx'
 import type { Look } from './script.ts'
+import { listed } from './text.ts'
 
 export interface MachineData extends Record<string, unknown> {
   id: string
   look: Look
   number: number | undefined
-  /** What runs on it, and where that sits above it. */
-  guests: { id: string; x: number }[]
+  /** The names of what runs on it. */
+  guests: string[]
+  guess: Guess
 }
 
 /** The machine lies under everything that runs on it. */
 export function Machine({ data }: NodeProps<Node<MachineData, 'machine'>>) {
-  const { id, look, number, guests } = data
+  const { id, look, number, guests, guess } = data
   const { kind, name } = parts(id)
   const isSuspect = look === 'suspect'
   return (
     <div
-      className={`relative flex size-full items-center gap-2 rounded-xl border px-3 text-xs transition-[background-color,border-color,color] duration-500 ${
+      className={`relative flex size-full items-center gap-3 rounded-xl border px-3 text-xs transition-[background-color,border-color,color] duration-500 ${
         isSuspect
           ? 'border-amber-300/80 bg-amber-300/10 text-amber-300'
           : 'border-dashed border-white/20 text-slate-400'
@@ -33,26 +37,25 @@ export function Machine({ data }: NodeProps<Node<MachineData, 'machine'>>) {
         </span>
       )}
       <Icon name="server" />
-      {kind}
-      <b
-        translate="no"
-        className={`truncate text-sm font-semibold ${isSuspect ? 'text-white' : 'text-slate-300'}`}
-      >
-        {name}
-      </b>
-      <span className="ml-auto">
-        <Chip look={look} />
-      </span>
-      {guests.map((guest) => (
-        <Handle
-          key={guest.id}
-          id={guest.id}
-          type="source"
-          position={Position.Top}
-          style={{ left: guest.x }}
-          className="invisible"
-        />
-      ))}
+      <div className="min-w-0 flex-1">
+        <p
+          translate="no"
+          className={`truncate text-sm font-semibold ${isSuspect ? 'text-white' : 'text-slate-300'}`}
+        >
+          {name}
+        </p>
+        <p className="truncate">
+          {kind}
+          {guests.length > 0 && (
+            <>
+              {' '}
+              that runs <span translate="no">{listed(guests)}</span>
+            </>
+          )}
+        </p>
+      </div>
+      <Chip look={look} />
+      <Pick id={id} guess={guess} />
     </div>
   )
 }

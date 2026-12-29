@@ -1,8 +1,10 @@
 import { Handle, type Node, type NodeProps, Position } from '@xyflow/react'
 import { parts } from '../../format.ts'
-import type { GraphNode } from '../../types.ts'
+import type { GraphNode, Vitals } from '../../types.ts'
 import { Icon, type IconName } from '../Icon.tsx'
 import { Chip } from './Chip.tsx'
+import type { Guess } from './guess.ts'
+import { Pick } from './Pick.tsx'
 import { readingAt } from './reading.ts'
 import type { Look, Scene } from './script.ts'
 import { Sparkline } from './Sparkline.tsx'
@@ -17,6 +19,7 @@ export interface EntityData extends Record<string, unknown> {
   hitAt: string | undefined
   scene: Scene
   span: Span
+  guess: Guess
 }
 
 const LOOKS: Record<Look, string> = {
@@ -26,13 +29,24 @@ const LOOKS: Record<Look, string> = {
   unrelated: 'border-dashed border-white/20 bg-transparent text-slate-400',
   symptom: 'border-dashed border-white/30 bg-transparent text-slate-400',
   root_cause: 'border-rose-300 bg-rose-600 text-rose-50 shadow-glow',
+  lead: 'border-dashed border-rose-300 bg-rose-600/40 text-rose-100',
   hit: 'border-rose-400 bg-rose-500/20 text-rose-200',
 }
 
-const ICONS: Record<string, IconName> = { StressChaos: 'bolt', Node: 'server' }
+const ICONS: Record<string, IconName> = {
+  StressChaos: 'bolt',
+  Node: 'server',
+  ConfigMap: 'file',
+  Service: 'network',
+}
+
+function measureOf({ signal, edits, events }: Vitals): string {
+  if (signal) return signal.measure
+  return edits.length ? 'Edited' : events.length ? 'Events' : 'Nothing measured'
+}
 
 export function EntityCard({ data }: NodeProps<Node<EntityData, 'entity'>>) {
-  const { node, look, number, hitAt, scene, span } = data
+  const { node, look, number, hitAt, scene, span, guess } = data
   const { kind, name } = parts(node.id)
   const { signal } = node.vitals
   const isFaded = look === 'unrelated' || look === 'symptom'
@@ -51,9 +65,13 @@ export function EntityCard({ data }: NodeProps<Node<EntityData, 'entity'>>) {
         </span>
       )}
       <div className="flex h-5 items-center justify-between gap-2 text-xs">
-        <span className="flex items-center gap-1.5">
+        <span className="flex min-w-0 items-center gap-1.5">
           <Icon name={ICONS[kind] ?? 'box'} />
-          <span className={look === 'quiet' ? '' : 'sr-only @min-[180px]:not-sr-only'}>{kind}</span>
+          <span
+            className={`truncate ${look === 'quiet' ? '' : 'sr-only @min-[180px]:not-sr-only'}`}
+          >
+            {kind}
+          </span>
         </span>
         <Chip look={look} detail={hitAt} />
       </div>
@@ -66,13 +84,14 @@ export function EntityCard({ data }: NodeProps<Node<EntityData, 'entity'>>) {
       <div className="mt-auto">
         <Sparkline vitals={node.vitals} span={span} now={scene.now} />
         <p className="mt-1 flex justify-between text-xs tabular-nums">
-          <span>{signal?.measure ?? 'Events'}</span>
+          <span>{measureOf(node.vitals)}</span>
           <span>{signal && readingAt(signal, scene.now)}</span>
         </p>
       </div>
       {[Position.Left, Position.Right, Position.Top, Position.Bottom].map((side) => (
         <Handle key={side} id={side} type="source" position={side} className="invisible" />
       ))}
+      <Pick id={node.id} guess={guess} />
     </div>
   )
 }

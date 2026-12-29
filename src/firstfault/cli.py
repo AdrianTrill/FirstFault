@@ -36,6 +36,7 @@ The other agents' runs are from the final test."""
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 app.add_typer(rcaeval, name="rcaeval")
+app.command()(live.demo)
 app.command()(live.investigate)
 app.command()(live.record)
 

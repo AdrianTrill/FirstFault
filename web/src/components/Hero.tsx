@@ -1,13 +1,13 @@
-import { percent, signed } from '../format.ts'
+import { percent, REPOSITORY, signed } from '../format.ts'
 import type { Results } from '../types.ts'
+import { Film } from './Film.tsx'
+import { Icon } from './Icon.tsx'
 import { Outage } from './Outage.tsx'
-
-const REPOSITORY = 'https://github.com/AdrianTrill/FirstFault'
 
 const SECTIONS = [
   { href: '#replay', label: 'Replay' },
   { href: '#results', label: 'Results' },
-  { href: '#live', label: 'Your cluster' },
+  { href: '#try', label: 'Try it' },
 ]
 
 export function Hero({ results }: { results: Results }) {
@@ -39,31 +39,47 @@ export function Hero({ results }: { results: Results }) {
             </a>
           </nav>
         </div>
-        <div className="grid items-center gap-x-12 pt-12 lg:grid-cols-[1.35fr_1fr] lg:pt-16">
+        <div className="grid items-center gap-x-12 pt-6 lg:grid-cols-[1.35fr_1fr] lg:pt-12">
           <div>
             <h1 className="text-4xl font-bold tracking-tight text-balance text-white sm:text-5xl lg:text-6xl">
               When a cluster breaks, everything looks guilty. Find what broke first.
             </h1>
             <p className="mt-6 max-w-2xl text-lg text-pretty">
-              An AI agent that finds the root cause of Kubernetes incidents. Code gathers the facts,
-              and the model only interprets them. It was measured against the ITBench-AA benchmark’s
-              standard agent, with the same model on both sides.
+              FirstFault is an AI agent that finds the root cause of Kubernetes incidents. Code
+              gathers the facts, the model only interprets them, and a public benchmark checks the
+              answers.
             </p>
+            <div className="mt-8 flex flex-wrap gap-3 text-sm font-semibold">
+              <a
+                href="#play"
+                className="inline-flex min-h-12 items-center gap-2 rounded-full bg-white pr-6 pl-5 text-slate-950 transition-[background-color,scale] duration-150 hover:bg-indigo-100 active:scale-97"
+              >
+                <Icon name="play" className="size-5 text-indigo-600" />
+                Start the replay
+              </a>
+              <a
+                href="#film"
+                className="inline-flex min-h-12 items-center rounded-full border border-white/20 px-6 text-white transition-[background-color,border-color,scale] duration-150 hover:border-white/40 hover:bg-white/10 active:scale-97"
+              >
+                Watch the film
+              </a>
+            </div>
+            <Film />
           </div>
-          <Outage className="hidden w-full lg:block" />
+          <Outage className="mx-auto mt-10 w-full max-w-sm lg:mt-0 lg:max-w-none" />
         </div>
-        <dl className="mt-14 grid gap-8 border-t border-white/10 pt-8 sm:grid-cols-3">
+        <dl className="mt-10 grid grid-cols-3 gap-4 border-t border-white/10 pt-8 sm:gap-8 lg:mt-14">
           <Figure label="Standard agent" value={scoreOf('baseline')} />
           <Figure label="FirstFault" value={scoreOf('firstfault')} strong />
           <Figure
-            label={`Difference (95% interval: ${signed(difference.low)} to ${signed(difference.high)})`}
-            value={`${signed(difference.mean)} points`}
+            label={`points ahead (95% interval: ${signed(difference.low)} to ${signed(difference.high)})`}
+            value={signed(difference.mean)}
           />
         </dl>
         <p className="mt-8 max-w-3xl text-pretty">
           <span className="text-slate-400">
-            Average score on {results.incidents.length} incidents that stayed locked until the code
-            was frozen, three runs each.
+            Average score on {results.incidents.length} incidents of ITBench-AA that stayed locked
+            until the code was frozen, with the same model on both sides and three runs each.
           </span>{' '}
           Most of this lead comes from{' '}
           <a className="text-white underline underline-offset-4" href="#results">
@@ -79,9 +95,9 @@ export function Hero({ results }: { results: Results }) {
 function Figure({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className="flex flex-col-reverse justify-end">
-      <dt className="mt-1 text-sm text-slate-400">{label}</dt>
+      <dt className="mt-1 text-xs text-slate-400 sm:text-sm">{label}</dt>
       <dd
-        className={`text-5xl font-bold tracking-tight tabular-nums ${strong ? 'text-indigo-300' : 'text-white'}`}
+        className={`text-4xl font-bold tracking-tight tabular-nums sm:text-5xl ${strong ? 'text-indigo-300' : 'text-white'}`}
       >
         {value}
       </dd>

@@ -2,6 +2,7 @@
 
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Self
 
@@ -13,20 +14,24 @@ from stirrup.utils.logging import AgentLoggerBase
 class Transcript(AgentLoggerBase):
     """Counts turns too."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, clock: Callable[[], float] = time.monotonic) -> None:
         self.depth = 0
         self.turns = 0
-        self._path = path
-        self._start = time.monotonic()
+        self.path = path
+        self._clock = clock
+        self._start = clock()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("")
+
+    @property
+    def seconds(self) -> float:
+        return round(self._clock() - self._start, 1)
 
     def _write(self, kind: str, content: object) -> None:
         if isinstance(content, BaseModel):
             content = content.model_dump(mode="json", exclude_none=True)
-        seconds = round(time.monotonic() - self._start, 1)
-        line = {"seconds": seconds, "kind": kind, "content": content}
-        with self._path.open("a") as file:
+        line = {"seconds": self.seconds, "kind": kind, "content": content}
+        with self.path.open("a") as file:
             file.write(json.dumps(line) + "\n")
 
     def assistant_message(

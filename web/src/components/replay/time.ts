@@ -1,6 +1,6 @@
 import type { Replay } from '../../types.ts'
 
-const MINUTE = 60_000
+const DAY = 86_400_000
 
 export interface Span {
   start: number
@@ -12,18 +12,22 @@ export const toMoment = (time: string): number => Date.parse(`${time}Z`)
 
 export const clock = (moment: number): string => new Date(moment).toISOString().slice(11, 19)
 
-/** The part of the recording that the replay shows: from the first alert to the last measurement. */
-export function recordedSpan({ timeline, nodes }: Replay): Span {
-  const alerts = timeline.filter(({ source }) => source === 'alert').map(({ start }) => start)
-  const measured = nodes.flatMap(({ vitals }) => vitals.signal?.points.map(([time]) => time) ?? [])
-  const start = Math.min(...alerts.map(toMoment))
-  return {
-    start: Math.floor(start / MINUTE) * MINUTE,
-    end: Math.max(...measured.map(toMoment)),
-  }
-}
+export const day = (moment: number): string =>
+  new Date(moment).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+export const spanOf = ({ start, end }: Replay): Span => ({
+  start: toMoment(start),
+  end: toMoment(end),
+})
+
+export const isEarlierDay = (moment: number, { end }: Span): boolean =>
+  Math.floor(moment / DAY) < Math.floor(end / DAY)
+
+/** An edit can be days older than the recording, and then the time alone would mislead. */
+export const timeIn = (moment: number, span: Span): string =>
+  isEarlierDay(moment, span) ? day(moment) : clock(moment)
 
 /** Where a moment lies in a span, in percent. */
 export function percentOf(moment: number, { start, end }: Span): number {
-  return Math.min(100, Math.max(0, (100 * (moment - start)) / (end - start)))
+  return Math.min(100, Math.max(0, (100 * (moment - start)) / (end - start || 1)))
 }

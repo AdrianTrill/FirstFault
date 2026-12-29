@@ -1,6 +1,7 @@
 """Investigates one collected incident, and shows what the model asks on the way."""
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import typer
@@ -14,6 +15,7 @@ from firstfault.agent.timeline import build_timeline
 from firstfault.data.load import load_incident
 from firstfault.live.report import WIDTH, write_report
 from firstfault.model import Conversations
+from firstfault.report.replay import Replay, build_replay
 from firstfault.sandbox.database import open_locked
 from firstfault.transcript import Transcript
 
@@ -30,10 +32,17 @@ class Narrator(Transcript):
                 typer.echo(typer.style(f"  {_question(block)}", dim=True))
 
 
+@dataclass(frozen=True)
+class Answer:
+    report: str
+    # Missing if it ran out of turns, because then the suspects have no verdicts.
+    replay: Replay | None
+
+
 async def investigate(
     incident: Path, problem: str, client: Conversations, transcript: Transcript, max_turns: int
-) -> str:
-    """Work on one collected incident, and return the report."""
+) -> Answer:
+    """Work on one collected incident."""
     with open_locked(load_incident(incident, incident / "databases")) as connection:
         briefing = write_briefing(build_timeline(connection), with_edits_rule=False)
         if problem:
@@ -47,7 +56,13 @@ async def investigate(
             max_turns=max_turns,
         )
         task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS)
-        return write_report(connection, await tick_off(case, task, Checklist(connection)))
+        result = await tick_off(case, task, Checklist(connection))
+        return Answer(
+            report=write_report(connection, result),
+            replay=build_replay(incident.name, transcript.path, connection)
+            if result.finished
+            else None,
+        )
 
 
 def _question(call: ToolCall) -> str:
@@ -56,8 +71,9 @@ def _question(call: ToolCall) -> str:
     except ValueError:
         return call.name
     text = arguments.get("sql") or arguments.get("entity")
-    if call.name == "list_suspects":
-        text = ", ".join(str(suspect.get("name")) for suspect in arguments.get("suspects", []))
+    named = arguments.get("suspects") or arguments.get("root_causes")
+    if isinstance(named, list):
+        text = ", ".join(str(finding.get("name")) for finding in named)
     return _cut(" ".join(f"{call.name}: {text or ''}".split()), WIDTH - len("  ..."))
 
 

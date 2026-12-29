@@ -20,15 +20,15 @@ interface Props {
   onOpen: () => void
 }
 
-export function Facts({ replay: { timeline }, scene, onOpen }: Props) {
+export function Facts({ replay: { timeline, raw_rows }, scene, onOpen }: Props) {
   const seen = timeline.filter(({ start }) => toMoment(start) <= scene.now)
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_1.6fr]">
       <div>
         <h3 className="text-xl font-semibold text-white">Code collects the facts</h3>
         <p className="mt-2 text-pretty">
-          Plain code turns gigabytes of raw data into {timeline.length} dated facts and a graph of
-          what depends on what. The model hasn’t been asked anything yet.
+          Plain code turns {raw_rows.toLocaleString('en')} rows of raw data into {timeline.length}{' '}
+          dated facts and a graph of what depends on what. The model hasn’t been asked anything yet.
         </p>
         <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3">
           {Object.entries(SOURCES).map(([source, { label, icon, tone }]) => {

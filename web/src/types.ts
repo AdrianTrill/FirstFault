@@ -24,12 +24,14 @@ export type Verdict = 'root_cause' | 'symptom' | 'unrelated'
 
 export interface JudgedSuspect {
   finding: Finding
+  /** Its place in the graph. */
+  node: string
   verdict: Verdict
   reason: string
 }
 
 export interface Signal {
-  measure: 'p95 latency' | 'CPU'
+  measure: 'p95 latency' | 'CPU' | 'errors logged'
   points: [time: string, value: number][]
   /** When it first rose above twice of anything measured before the fault. */
   jumped: string | null
@@ -40,6 +42,8 @@ export interface Vitals {
   signal: Signal | null
   /** Every minute with an event about it. */
   events: string[]
+  /** Every time that someone changed it. */
+  edits: string[]
   first_warning: string | null
 }
 
@@ -57,16 +61,33 @@ export interface GraphEdge {
   carried_failure: boolean
 }
 
+/** A change that the root cause cites. */
+export interface Edit {
+  time: string
+  entity: string
+  field: string
+  old: string
+  new: string
+}
+
 export interface Replay {
   incident: string
   seconds: number
+  /** How much recorded data the timeline sums up. */
+  raw_rows: number
+  /** The part of the recording that is worth watching. */
+  start: string
+  end: string
   timeline: Entry[]
   before_list: Step
   after_list: Step
   suspects: JudgedSuspect[]
   root_causes: Finding[]
+  /** False if the answer is only the best lead. */
+  proven: boolean
   /** When the root cause set in. */
   began: string | null
+  edits: Edit[]
   nodes: GraphNode[]
   edges: GraphEdge[]
   rows: Record<string, string>
@@ -115,4 +136,13 @@ export interface Player {
   minutes: number
   public_cost_usd: number
   lead: Interval | null
+}
+
+/** One investigation of a user's own cluster. */
+export interface Page {
+  /** What the person on call said, if anything. */
+  problem: string
+  /** Where the data comes from, such as the name of the cluster. */
+  source: string
+  replay: Replay
 }

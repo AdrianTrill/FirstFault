@@ -114,10 +114,10 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
     earlier = earlier_versions(first.values(), map(hide_confidential, objects), events)
     folder.mkdir(parents=True)
     counts = {
-        "objects": _write(
+        "objects": write_rows(
             folder / "k8s_objects_raw.tsv", OBJECT_COLUMNS, _objects([*earlier, *recorded], start)
         ),
-        "events": _write(
+        "events": write_rows(
             folder / "k8s_events_raw.tsv",
             OBJECT_COLUMNS,
             (
@@ -126,17 +126,17 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
                 if event_time(event) >= _format(start)
             ),
         ),
-        "log lines": _write(
+        "log lines": write_rows(
             folder / "otel_logs_raw.tsv", LOG_COLUMNS, _logs(kubectl, scope, objects)
         ),
-        "spans": _write(
+        "spans": write_rows(
             folder / "otel_traces_raw.tsv",
             SPAN_COLUMNS,
             read_spans(scope.jaeger, start, end) if scope.jaeger else (),
         ),
     }
     (folder / "metrics").mkdir()
-    counts["metric values"] = _write(
+    counts["metric values"] = write_rows(
         folder / "metrics" / "prometheus.tsv",
         METRIC_COLUMNS,
         read_metrics(scope.prometheus, start, end) if scope.prometheus else (),
@@ -204,7 +204,8 @@ def _workload(body: Json, owners: dict[str, Json]) -> str:
     return str(body["metadata"]["name"])
 
 
-def _write(path: Path, columns: tuple[str, ...], rows: Iterable[Row]) -> int:
+def write_rows(path: Path, columns: tuple[str, ...], rows: Iterable[Row]) -> int:
+    """Write a table in the benchmark's format, and return how many rows it has."""
     count = 0
     with path.open("w", newline="") as file:
         writer = csv.writer(file, delimiter="\t", lineterminator="\n")

@@ -116,14 +116,17 @@ def test_logs_belong_to_the_deployment_behind_the_pod(
     assert rows == [(EDIT, "web", "web-2-abc12", "ERROR", "ERROR cannot reach cart:81")]
 
 
-def test_a_cluster_that_cannot_be_read_is_reported(
+def test_a_cluster_that_cannot_be_read_is_reported_in_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "kubectl").write_text("#!/bin/sh\necho no such context >&2\nexit 1\n")
-    (tmp_path / "kubectl").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/bin")
+    with pytest.raises(ClusterError, match="kubectl is not installed"):
+        Kubectl().objects()
 
-    with pytest.raises(ClusterError, match="no such context"):
+    script = "#!/bin/sh\necho trying again >&2\necho no such context >&2\nexit 1\n"
+    (tmp_path / "kubectl").write_text(script)
+    (tmp_path / "kubectl").chmod(0o755)
+    with pytest.raises(ClusterError, match=r"^no such context$"):
         Kubectl("missing").objects()
 
 
@@ -143,14 +146,20 @@ async def test_the_report_names_the_cause_with_its_evidence(
         ),
     )
 
-    report = await investigate(
+    answer = await investigate(
         tmp_path / "incident", "The shop is down", model, Transcript(tmp_path / "run.jsonl"), 40
     )
 
+    report = answer.report
     assert report.startswith(f"ROOT CAUSE\n\n  {WEB}\n    It calls a closed port.")
     assert "env[CART_ADDR].value: cart:80 -> cart:81" in " ".join(report.split())
     assert f"  {FLAGS} (unrelated)\n    No service reads it." in report
     assert "The person on call says: The shop is down" in str(model.calls[0][0][1].content)
+    assert answer.replay
+    assert answer.replay.proven
+    assert [(edit.old, edit.new) for edit in answer.replay.edits] == [("cart:80", "cart:81")]
+    signals = [node.vitals.signal for node in answer.replay.nodes if node.id == WEB]
+    assert [signal and signal.measure for signal in signals] == ["errors logged"]
 
 
 def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,10 +1,18 @@
+// Rows in brackets, such as (alerts:5, objects:26). The evidence shows them.
+const ROWS = /\s*\([a-z_]+:\d+[^)]*\)/g
+// A sentence can start with the name of a service, which is in small letters.
+const NEXT_SENTENCE = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|vs|approx)\.)\s+(?=[A-Za-z])/
+
 /** Cut a fact down to its headline. The details follow after the first colon. */
 export const headline = (text: string): string => (text.split(': ')[0] ?? text).replace('->', '→')
+
+export const listed = (names: string[]): string => new Intl.ListFormat('en-GB').format(names)
 
 /** The model writes long paragraphs. Its first sentence says what matters. */
 export function firstSentence(text: string): string {
   const [sentence = ''] = text
     .replace(/^Alternative explanation: /, '')
-    .split(/(?<=[.!?])\s+(?=[A-Z])/)
+    .replace(ROWS, '')
+    .split(NEXT_SENTENCE)
   return sentence.charAt(0).toUpperCase() + sentence.slice(1)
 }

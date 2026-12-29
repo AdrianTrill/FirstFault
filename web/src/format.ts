@@ -1,3 +1,9 @@
+export const REPOSITORY = 'https://github.com/AdrianTrill/FirstFault'
+
+/** Such as "1 turn" or "3 turns". */
+export const count = (number: number, thing: string): string =>
+  `${number} ${thing}${number === 1 ? '' : 's'}`
+
 export const percent = (value: number): string => `${Math.round(value * 100)}%`
 
 /** A difference in percentage points, with its sign. */

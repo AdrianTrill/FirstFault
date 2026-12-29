@@ -15,6 +15,7 @@ from firstfault.report.replay import build_replay
 from firstfault.runs import Outcome, RunRecord
 from firstfault.scoring.score import Score
 from firstfault.transcript import Transcript
+from shop import POD
 from test_checklist import DROPPED, LIST, conclude
 from test_investigation import BANK, PAYMENT, ROOT_CAUSE, SUSPECTS
 
@@ -63,6 +64,7 @@ async def test_replay_shows_how_a_run_reached_its_answer(
         (BANK, "symptom", DROPPED["reason"]),
     ]
     assert [cause.name for cause in replay.root_causes] == [PAYMENT]
+    assert replay.proven
     assert (replay.before_list.queries, replay.after_list.queries) == (1, 2)
     roles = {node.id: node.role for node in replay.nodes}
     assert (roles[PAYMENT], roles[BANK]) == ("root cause", "suspect")
@@ -70,9 +72,25 @@ async def test_replay_shows_how_a_run_reached_its_answer(
     assert all(columns[edge.target] < columns[edge.source] for edge in replay.edges)
     assert "new_value=http://bank:1" in replay.rows["changes:1"]
     assert replay.began == datetime(2025, 1, 1, 10, 5)
+    assert [(edit.entity, edit.old, edit.new) for edit in replay.edits] == [
+        (PAYMENT, "http://bank:8080", "http://bank:1")
+    ]
     assert {node.id: node.vitals.events for node in replay.nodes}[PAYMENT] == [
         datetime(2025, 1, 1, 10, 6)
     ]
+
+
+async def test_a_pod_is_shown_as_the_deployment_it_belongs_to(
+    shop: Incident, shop_db: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    pod = {**ROOT_CAUSE, "name": f"shop/Pod/{POD}"}
+    transcript = await record(shop, tmp_path / "run.jsonl", pod, DROPPED)
+
+    replay = build_replay("Shop", transcript, shop_db, baseline=[])
+
+    [suspect] = [suspect for suspect in replay.suspects if suspect.verdict == "root_cause"]
+    assert (suspect.finding.name, suspect.node) == (pod["name"], PAYMENT)
+    assert {node.id: node.role for node in replay.nodes}[PAYMENT] == "root cause"
 
 
 async def test_replay_quotes_what_the_standard_agent_answered(

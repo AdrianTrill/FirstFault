@@ -17,6 +17,11 @@ const PATHS = {
   pulse: 'M2.5 10.5H6l2-5.5 3.5 10 2-4.5h4',
   flag: 'M5.5 17V3.5M5.5 4h9l-2 3 2 3h-9',
   bell: 'M5 13.5V9a5 5 0 0 1 10 0v4.5l1 1H4zM8.5 16.8h3',
+  file: 'M5.5 3h6l3.5 3.5V17h-9.5zM11.5 3v3.5H15M8 10.5h4M8 13.5h4',
+  network:
+    'M10 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4M4.5 17a2 2 0 1 0 0-4 2 2 0 0 0 0 4M15.5 17a2 2 0 1 0 0-4 2 2 0 0 0 0 4M10 7v3M4.5 13v-3h11v3',
+  copy: 'M7 7h9v9H7zM4 13V4h9',
+  check: 'M4 10.5l4 4 8-9',
 } as const
 
 export type IconName = keyof typeof PATHS

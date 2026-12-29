@@ -46,7 +46,7 @@ def write_report(connection: duckdb.DuckDBPyConnection, result: Result) -> str:
         lines += ["", "NOT THE CAUSE"]
         for other in dropped:
             lines += ["", f"  {other.name} ({other.verdict})", *_paragraph(other.reason, "    ")]
-    return "\n".join(lines)
+    return "\n".join([*lines, "", "All times are in UTC."])
 
 
 def describe(connection: duckdb.DuckDBPyConnection, citation: str) -> str:

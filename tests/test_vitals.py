@@ -6,7 +6,7 @@ from datetime import datetime
 import duckdb
 import pytest
 
-from firstfault.report.vitals import read_vitals
+from firstfault.report.vitals import logged_errors_jumped, read_vitals
 
 CPU = "node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate"
 BEGAN = datetime(2030, 1, 1, 12, 5)
@@ -24,6 +24,9 @@ def outage() -> Iterator[duckdb.DuckDBPyConnection]:
             CREATE TABLE service_health (service TEXT, time TIMESTAMP, p95_ms DOUBLE);
             CREATE TABLE metrics (metric TEXT, pod TEXT, time TIMESTAMP, value DOUBLE);
             CREATE TABLE events (type TEXT, name TEXT, time TIMESTAMP);
+            CREATE TABLE changes (
+                action TEXT, namespace TEXT, kind TEXT, name TEXT, time TIMESTAMP);
+            CREATE TABLE logs (row_id BIGINT, service TEXT, severity TEXT, time TIMESTAMP);
             CREATE TABLE alerts (severity TEXT, subject TEXT, started TIMESTAMP)""")
         for minute in range(10):
             broken = minute >= 6
@@ -53,6 +56,24 @@ def outage() -> Iterator[duckdb.DuckDBPyConnection]:
             "INSERT INTO alerts VALUES (?, ?, ?)",
             [("none", "web", at(1)), ("warning", "web", at(8)), ("info", "api", at(9))],
         )
+        connection.executemany(
+            "INSERT INTO changes VALUES (?, ?, ?, ?, ?)",
+            [
+                ("created", "shop", "Deployment", "web", at(0)),
+                ("updated", "shop", "Deployment", "web", at(5)),
+                ("updated", "test", "Deployment", "web", at(3)),
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO logs VALUES (?, ?, ?, ?)",
+            [
+                (1, "worker", "INFO", at(0)),
+                (2, "worker", "error", at(5).replace(second=20)),
+                (3, "worker", "ERROR", at(5).replace(second=40)),
+                (4, "worker", "FATAL", at(7)),
+                (5, "other", "INFO", at(8)),
+            ],
+        )
         yield connection
 
 
@@ -65,6 +86,7 @@ def test_a_service_shows_its_latency_and_when_it_jumped(
     assert (vitals.signal.measure, vitals.signal.jumped) == ("p95 latency", at(6))
     assert vitals.signal.points[0] == (at(0), 100)
     assert vitals.first_warning == at(8)
+    assert vitals.edits == [at(5)]
 
 
 def test_a_service_that_is_no_longer_called_shows_the_cpu_of_its_own_pods(
@@ -84,6 +106,24 @@ def test_an_experiment_has_events_from_its_runs_but_no_signal(
     vitals = read_vitals(outage, "chaos-mesh/StressChaos/stress", BEGAN)
 
     assert (vitals.signal, vitals.events, vitals.first_warning) == (None, [at(5), at(6)], None)
+
+
+def test_without_metrics_the_errors_in_the_logs_have_to_tell(
+    outage: duckdb.DuckDBPyConnection,
+) -> None:
+    began = BEGAN.replace(second=10)
+
+    signal = read_vitals(outage, "shop/Deployment/worker", began).signal
+
+    assert signal
+    assert (signal.measure, [int(value) for _, value in signal.points]) == (
+        "errors logged",
+        [0, 0, 0, 0, 0, 2, 0, 1, 0],
+    )
+    # The errors are counted by the minute, but none of them came before the fault.
+    assert signal.jumped == began
+    assert logged_errors_jumped(outage, "worker", began)
+    assert not logged_errors_jumped(outage, "other", began)
 
 
 def test_nothing_jumped_if_the_start_of_the_fault_is_unknown(

@@ -1,16 +1,14 @@
+import { count } from '../../format.ts'
 import type { Replay } from '../../types.ts'
-
-const LONGEST = 420
 
 /** The rows that a claim cites, as they are in the database. */
 export function Rows({ replay, refs }: { replay: Replay; refs: string[] }) {
   return (
     <section>
-      <h4 className="font-semibold text-white">{refs.length} cited rows</h4>
+      <h4 className="font-semibold text-white">{count(refs.length, 'cited row')}</h4>
       <ul className="mt-2 space-y-2" translate="no">
         {refs.map((ref) => {
-          const row = replay.rows[ref] ?? ''
-          const fields = row.slice(0, LONGEST).split(/ (?=[a-z_0-9]+=)/)
+          const fields = (replay.rows[ref] ?? '').split(/ (?=[a-z_0-9]+=)/)
           return (
             <li key={ref} className="rounded-lg bg-slate-950 p-3 font-mono text-xs wrap-anywhere">
               <b className="mr-3 text-indigo-300">{ref}</b>
@@ -23,7 +21,6 @@ export function Rows({ replay, refs }: { replay: Replay; refs: string[] }) {
                   </span>
                 )
               })}
-              {row.length > LONGEST && '…'}
             </li>
           )
         })}

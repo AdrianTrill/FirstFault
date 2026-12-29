@@ -1,4 +1,4 @@
-import { duration, parts } from '../../format.ts'
+import { count, duration, parts } from '../../format.ts'
 import type { JudgedSuspect, Replay, Step, Verdict } from '../../types.ts'
 import { Details } from '../Details.tsx'
 import { Rows } from './Rows.tsx'
@@ -20,22 +20,27 @@ interface Props {
 export function LineUp({ replay, scene, onOpen }: Props) {
   const isJudging = scene.step === 2
   const effort: Step = isJudging ? replay.after_list : replay.before_list
+  const kept = replay.root_causes.length
   return (
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <h3 className="text-xl font-semibold text-white">
-          {isJudging ? 'It rules out all but one' : 'The model lists its suspects'}
+          {isJudging
+            ? `It rules out all but ${kept === 1 ? 'one' : kept}`
+            : 'The model lists its suspects'}
         </h3>
         <p className="text-sm text-slate-400 tabular-nums">
-          {effort.turns} turns, {effort.queries} SQL queries, {duration(effort.seconds)}
+          {count(effort.turns, 'turn')}, {effort.queries} SQL queries, {duration(effort.seconds)}
         </p>
       </div>
       <p className="mt-2 text-pretty">
-        {isJudging
-          ? 'It tries to prove each suspect wrong. It can’t finish before it has said what became of every one.'
-          : 'After following the evidence, it names up to five. The strongest alternative explanation must be among them.'}
+        {!isJudging
+          ? 'After following the evidence, it names up to five. The strongest alternative explanation must be among them.'
+          : effort.queries
+            ? 'It tries to prove each suspect wrong. It can’t finish before it has said what became of every one.'
+            : 'It had tested them before it made the list. It can’t finish before it has said what became of every one.'}
       </p>
-      <ol className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <ol className="mt-6 grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3">
         {replay.suspects.map((suspect, index) => (
           <Suspect
             key={suspect.finding.name}
@@ -70,9 +75,11 @@ function Suspect({
   onOpen,
 }: SuspectProps) {
   const { kind, name } = parts(finding.name)
-  const isCleared = isJudged && verdict !== 'root_cause'
-  const isGuilty = isJudged && verdict === 'root_cause'
-  const stamp = STAMPS[verdict]
+  const isCause = verdict === 'root_cause'
+  const isCleared = isJudged && !isCause
+  const isGuilty = isJudged && isCause
+  const { label, tone } = STAMPS[verdict]
+  const stamp = isCause && !replay.proven ? 'Best lead' : label
   return (
     <li
       className={`flex min-w-0 flex-col rounded-xl border p-4 transition-[opacity,translate,background-color,border-color] duration-500 ease-settle ${
@@ -96,9 +103,9 @@ function Suspect({
         </span>
         {isJudged && (
           <span
-            className={`-my-1 -rotate-3 animate-stamp rounded-md border-2 px-1.5 py-0.5 font-bold whitespace-nowrap ${stamp.tone}`}
+            className={`-my-1 -rotate-3 animate-stamp rounded-md border-2 px-1.5 py-0.5 font-bold whitespace-nowrap ${tone}`}
           >
-            {stamp.label}
+            {stamp}
           </span>
         )}
       </div>
@@ -121,7 +128,7 @@ function Suspect({
             <p className="mt-1">{finding.claim}</p>
           </section>
           <section>
-            <h4 className="font-semibold text-white">What became of it: {stamp.label}</h4>
+            <h4 className="font-semibold text-white">What became of it: {stamp}</h4>
             <p className="mt-1">{reason}</p>
           </section>
           <Rows replay={replay} refs={finding.citations} />
