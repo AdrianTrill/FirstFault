@@ -14,11 +14,10 @@ from firstfault.data.load import load_incident
 from firstfault.live import telemetry
 from firstfault.live.collect import Scope, collect, record_objects
 from firstfault.live.history import REVISION, earlier_versions
-from firstfault.live.investigate import investigate
+from firstfault.live.investigate import Narrator, investigate
 from firstfault.live.kubectl import ClusterError, Kubectl
 from firstfault.live.report import SENTENCES, describe
 from firstfault.sandbox.database import open_locked
-from firstfault.transcript import Transcript
 
 SCOPE = Scope(minutes=60)
 WEB, FLAGS = "shop/Deployment/web", "shop/ConfigMap/flags"
@@ -74,8 +73,8 @@ def test_a_recording_supplies_the_old_value_and_invents_no_changes(
 ) -> None:
     recording = tmp_path / "recording.jsonl"
     cluster.show([config_map("off", version="1")])
-    assert record_objects(Kubectl(), recording) == 2
-    assert record_objects(Kubectl(), recording) == 0
+    assert record_objects(Kubectl().objects(), recording) == 2
+    assert record_objects(Kubectl().objects(), recording) == 0
     edited = f"{datetime.now(UTC) + timedelta(seconds=30):%Y-%m-%dT%H:%M:%SZ}"
     cluster.show([config_map("on", version="2", edited=edited)])
 
@@ -83,6 +82,40 @@ def test_a_recording_supplies_the_old_value_and_invents_no_changes(
 
     with open_locked(load_incident(tmp_path / "incident", tmp_path)) as connection:
         assert _edits(connection) == [(edited, "flags", "data.checkout", "off", "on")]
+
+
+def test_what_an_earlier_investigation_saw_is_forgotten_once_it_is_gone(
+    cluster: Cluster, tmp_path: Path
+) -> None:
+    recording = tmp_path / "recording.jsonl"
+    collect(Kubectl(), SCOPE, tmp_path / "before", recording)
+    old, now = recording.read_text(), f"{datetime.now(UTC):%Y-%m-%d}"
+    recording.write_text(old.replace(f'["{now}', '["2020-01-01'))
+    cluster.show([config_map("off", version="1")])
+
+    collect(Kubectl(), SCOPE, tmp_path / "after", recording)
+
+    with open_locked(load_incident(tmp_path / "after", tmp_path)) as connection:
+        kinds = connection.execute("SELECT DISTINCT kind FROM objects ORDER BY kind").fetchall()
+    assert kinds == [("ConfigMap",), ("Pod",)]
+
+
+@pytest.mark.parametrize("off_limits", ["nodes", "everything"])
+def test_a_cluster_can_be_read_with_limited_access(off_limits: str, cluster: Cluster) -> None:
+    cluster.refuse(off_limits)
+    kubectl = Kubectl(namespaces=("shop",))
+
+    kinds = {body["kind"] for body in kubectl.objects()}
+
+    assert kinds == {"ConfigMap", "Deployment", "Pod", "ReplicaSet"}
+    assert kubectl.refused == {off_limits}
+
+
+def test_a_cluster_without_any_access_is_an_error(cluster: Cluster) -> None:
+    cluster.refuse("everything")
+
+    with pytest.raises(ClusterError, match="everything is forbidden"):
+        Kubectl().objects()
 
 
 def test_confidential_values_are_never_written_down(
@@ -137,8 +170,10 @@ async def test_the_report_names_the_cause_with_its_evidence(
     [row] = connection.execute("SELECT row_id FROM changes WHERE field LIKE '%CART%'").fetchall()
     cause = {"name": WEB, "claim": "It calls a closed port.", "citations": [f"changes:{row[0]}"]}
     other = {"name": FLAGS, "claim": "It was edited.", "citations": ["events:1", "changes:1"]}
+    guessed = other | {"citations": [*other["citations"], "objects:1"]}
     model = FakeModel(
-        use("list_suspects", suspects=[cause, other]),
+        use("list_suspects", suspects=[WEB, FLAGS]),
+        use("list_suspects", suspects=[cause, guessed]),
         use(
             "name_root_causes",
             root_causes=[cause],
@@ -147,7 +182,7 @@ async def test_the_report_names_the_cause_with_its_evidence(
     )
 
     answer = await investigate(
-        tmp_path / "incident", "The shop is down", model, Transcript(tmp_path / "run.jsonl"), 40
+        tmp_path / "incident", "The shop is down", model, Narrator(tmp_path / "run.jsonl"), 40
     )
 
     report = answer.report
@@ -158,6 +193,8 @@ async def test_the_report_names_the_cause_with_its_evidence(
     assert answer.replay
     assert answer.replay.proven
     assert [(edit.old, edit.new) for edit in answer.replay.edits] == [("cart:80", "cart:81")]
+    assert "changes:1" in answer.replay.rows
+    assert "objects:1" not in answer.replay.rows
     signals = [node.vitals.signal for node in answer.replay.nodes if node.id == WEB]
     assert [signal and signal.measure for signal in signals] == ["errors logged"]
 

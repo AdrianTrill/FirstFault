@@ -71,6 +71,7 @@ async def test_firstfault_ranks_its_root_cause_before_its_other_suspects(
 ) -> None:
     cause, other = suspect("payment", "logs:21"), suspect("web", "spans:1")
     model = FakeModel(
+        use("run_sql", sql="SELECT row_id FROM spans"),
         use("list_suspects", suspects=[other, cause]),
         use(
             "name_root_causes",

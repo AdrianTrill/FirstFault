@@ -6,7 +6,7 @@ import duckdb
 import networkx as nx
 import pytest
 
-from firstfault.agent.evidence import problems, quote, read_citation
+from firstfault.agent.evidence import problems, quote, read_citation, shown_by
 from firstfault.agent.graph import build_graph
 from firstfault.agent.timeline import build_timeline
 
@@ -92,6 +92,21 @@ def test_root_causes_need_rows_that_exist_and_name_them(
     found = problems(shop_db, name, citations)
 
     assert (complaint is None and not found) or (complaint and complaint in found[0])
+
+
+@pytest.mark.parametrize(
+    ("sql", "row", "shown"),
+    [
+        ("SELECT row_id AS r, body FROM logs", ["7", "took 12 ms"], {"logs:7"}),
+        ("SELECT min(row_id), list(row_id) FROM spans", ["3", "[3, 5]"], {"spans:3", "spans:5"}),
+        ("SELECT c.row_id FROM changes c, events e", ["2"], {"changes:2", "events:2"}),
+        ("SELECT avg(duration_ms), max(time) FROM spans", ["4.5", "2026-01-01 10:00:00"], set()),
+    ],
+)
+def test_a_query_shows_the_rows_whose_numbers_it_returns(
+    sql: str, row: list[str], shown: set[str]
+) -> None:
+    assert shown_by(sql, [row]) == shown
 
 
 def test_quoted_evidence_contains_the_row_itself(shop_db: duckdb.DuckDBPyConnection) -> None:

@@ -47,7 +47,7 @@ async def investigate(incident: Incident, client: Conversations, transcript: Tra
             transcript=transcript,
             tools=PROMPTS["tools"].format(example=services[0]),
         )
-        checklist = Checklist(connection, candidates=frozenset(services))
+        checklist = Checklist(connection, case.shown, candidates=frozenset(services))
         task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS)
         result = await tick_off(case, task, checklist)
     ranks = rank(result)

@@ -4,7 +4,7 @@ import json
 from typing import Annotated, Any
 
 import duckdb
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 from stirrup.core.models import Tool, ToolResult
 
 from firstfault.agent.evidence import CITATION, problems, quote
@@ -31,10 +31,20 @@ class Finding(BaseModel):
         return data
 
 
+def unwrap(given: Any) -> Any:
+    """The model often sends a whole list as text."""
+    return json.loads(given) if isinstance(given, str) else given
+
+
+Findings = Annotated[
+    list[Finding], Field(min_length=1, max_length=MAX_SUSPECTS), BeforeValidator(unwrap)
+]
+
+
 class Suspects(BaseModel):
     """The suspects, most likely first."""
 
-    suspects: Annotated[list[Finding], Field(min_length=1, max_length=MAX_SUSPECTS)]
+    suspects: Findings
 
 
 class Diagnosis(BaseModel):

@@ -1,4 +1,4 @@
-"""Citations: every claim points to rows that exist and that name the entity."""
+"""Citations: every claim points to rows that exist, that name the entity and that were read."""
 
 import re
 
@@ -6,8 +6,22 @@ import duckdb
 
 TABLES = ("alerts", "changes", "events", "logs", "metrics", "objects", "service_health", "spans")
 CITATION = re.compile(rf"({'|'.join(TABLES)}):(\d+)")
+# Queries rename and combine row numbers, so they can be in any column, alone or as a list.
+NUMBERS = re.compile(r"\[?\d+(?:, ?\d+)*\]?")
 ENTITY = re.compile(r"[^/\s]+/[A-Z][A-Za-z]+/[^/\s]+")
 SHOWN = 300
+
+
+def cited_in(text: str) -> set[str]:
+    return {match.group() for match in CITATION.finditer(text)}
+
+
+def shown_by(sql: str, rows: list[list[str]]) -> set[str]:
+    """The rows that the result of a query may have shown to the model."""
+    tables = [table for table in TABLES if re.search(rf"\b{table}\b", sql)]
+    lists = [cell for row in rows for cell in row if NUMBERS.fullmatch(cell)]
+    numbers = {number for cell in lists for number in re.findall(r"\d+", cell)}
+    return {f"{table}:{number}" for table in tables for number in numbers}
 
 
 def read_citation(connection: duckdb.DuckDBPyConnection, citation: str) -> str | None:

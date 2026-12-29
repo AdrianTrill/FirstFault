@@ -5,7 +5,7 @@ conversation, so it now only lives under the tag `frozen`.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,7 @@ from firstfault.agent.answers import (
     to_official_answer,
 )
 from firstfault.agent.checklist import Checklist, Conclusion
+from firstfault.agent.evidence import cited_in
 from firstfault.agent.graph import Graph, build_graph
 from firstfault.agent.timeline import build_timeline
 from firstfault.agent.toolbox import make_tools
@@ -35,7 +36,9 @@ from firstfault.runs import Outcome
 from firstfault.sandbox.database import open_locked
 from firstfault.transcript import Transcript
 
-PROMPTS = {path.stem: path.read_text() for path in Path(__file__).parent.glob("prompts/*.txt")}
+PROMPTS = {
+    path.stem: path.read_text("utf-8") for path in Path(__file__).parent.glob("prompts/*.txt")
+}
 
 # Both agents get the same rules, word for word.
 RULES = (
@@ -75,6 +78,11 @@ class Case:
     transcript: Transcript
     tools: str = PROMPTS["tools"]
     max_turns: int = MAX_TURNS
+    # The rows that the model has seen, such as changes:12.
+    shown: set[str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.shown = cited_in(self.briefing)
 
     async def ask[Answer: BaseModel](
         self, task: str, answer: Tool[Answer, None], also: Sequence[Tool[Any, None]] = ()
@@ -84,7 +92,7 @@ class Case:
             self.client.new_conversation(),
             "firstfault",
             max_turns=self.max_turns,
-            tools=[*make_tools(self.connection, self.graph), *also],
+            tools=[*make_tools(self.connection, self.graph, self.shown), *also],
             finish_tool=answer,
             logger=self.transcript,
         )
@@ -147,7 +155,7 @@ def write_briefing(timeline: str, *, with_edits_rule: bool) -> str:
 
 async def _tick_off(case: Case) -> Outcome:
     task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS)
-    result = await tick_off(case, task, Checklist(case.connection))
+    result = await tick_off(case, task, Checklist(case.connection, case.shown))
     listed = to_official_answer(case.connection, result.suspects)
     answer = to_official_answer(case.connection, result.root_causes)
     return Outcome(

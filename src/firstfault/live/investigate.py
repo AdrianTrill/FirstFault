@@ -7,7 +7,7 @@ from pathlib import Path
 import typer
 from stirrup.core.models import AssistantMessage, ToolCall
 
-from firstfault.agent.answers import MAX_SUSPECTS
+from firstfault.agent.answers import MAX_SUSPECTS, unwrap
 from firstfault.agent.checklist import Checklist
 from firstfault.agent.graph import build_graph
 from firstfault.agent.investigation import PROMPTS, Case, tick_off, write_briefing
@@ -56,10 +56,12 @@ async def investigate(
             max_turns=max_turns,
         )
         task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS)
-        result = await tick_off(case, task, Checklist(connection))
+        result = await tick_off(case, task, Checklist(connection, case.shown))
         return Answer(
             report=write_report(connection, result),
-            replay=build_replay(incident.name, transcript.path, connection)
+            replay=build_replay(
+                incident.name, transcript.path, connection, suspects=result.suspects
+            )
             if result.finished
             else None,
         )
@@ -67,14 +69,13 @@ async def investigate(
 
 def _question(call: ToolCall) -> str:
     try:
-        arguments = json.loads(call.arguments or "{}")
-    except ValueError:
+        given = json.loads(call.arguments or "{}")
+        named = unwrap(given.get("suspects") or given.get("root_causes") or [])
+        text = given.get("sql") or given.get("entity") or ", ".join(who["name"] for who in named)
+    # The tool itself tells the model what is wrong.
+    except (AttributeError, KeyError, TypeError, ValueError):
         return call.name
-    text = arguments.get("sql") or arguments.get("entity")
-    named = arguments.get("suspects") or arguments.get("root_causes")
-    if isinstance(named, list):
-        text = ", ".join(str(finding.get("name")) for finding in named)
-    return _cut(" ".join(f"{call.name}: {text or ''}".split()), WIDTH - len("  ..."))
+    return _cut(" ".join(f"{call.name}: {text}".split()), WIDTH - len("  ..."))
 
 
 def _cut(text: str, length: int) -> str:

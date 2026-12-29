@@ -8,6 +8,7 @@ import duckdb
 from pydantic import AliasChoices, BaseModel, Field
 from stirrup.core.models import Tool, ToolResult
 
+from firstfault.agent.evidence import shown_by
 from firstfault.agent.graph import Graph
 
 MAX_ROWS = 50
@@ -64,12 +65,18 @@ class DependencyOutput(BaseModel):
         )
 
 
-def make_tools(connection: duckdb.DuckDBPyConnection, graph: Graph) -> list[Tool[Any, None]]:
+def make_tools(
+    connection: duckdb.DuckDBPyConnection, graph: Graph, shown: set[str]
+) -> list[Tool[Any, None]]:
+    """The tools add every row that they show to `shown`, so that only these can be cited."""
+
     async def run_sql(params: SqlInput) -> ToolResult[None]:
         try:
-            return ToolResult(content=(await _query(connection, params.sql)).render())
+            output = await _query(connection, params.sql)
         except duckdb.Error as error:
             return ToolResult(content=f"SQL error: {error}", success=False)
+        shown.update(shown_by(params.sql, output.rows))
+        return ToolResult(content=output.render())
 
     def show_dependencies(params: DependencyInput) -> ToolResult[None]:
         node = find_node(graph, params.entity)

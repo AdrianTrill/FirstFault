@@ -1,17 +1,18 @@
 """Version 2 of the workflow: the steps are a checklist inside one conversation.
 
 The model lists suspects, tries to prove each one wrong and weighs them against each other. Code
-makes sure that no suspect is dropped without a reason and that a run never ends without a lead.
+makes sure that no suspect is dropped without a reason, that the model has read every row that it
+cites, and that a run never ends without a lead.
 """
 
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
 import duckdb
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 from stirrup.core.models import Tool, ToolResult
 
-from firstfault.agent.answers import MAX_SUSPECTS, Finding, Suspects
+from firstfault.agent.answers import Finding, Findings, Suspects, unwrap
 from firstfault.agent.evidence import problems
 
 
@@ -29,8 +30,12 @@ class Dropped(BaseModel):
 class Conclusion(BaseModel):
     """The smallest set of root causes that explains the incident."""
 
-    root_causes: Annotated[list[Finding], Field(min_length=1, max_length=MAX_SUSPECTS)]
-    dropped: Annotated[list[Dropped], Field(description="Every other suspect you listed.")] = []
+    root_causes: Findings
+    dropped: Annotated[
+        list[Dropped],
+        Field(description="Every other suspect you listed."),
+        BeforeValidator(unwrap),
+    ] = []
     proven: Annotated[
         bool, Field(description="False if the evidence is thin and this is only the best lead.")
     ] = True
@@ -41,6 +46,8 @@ class Checklist:
     """Keeps what the model has listed and concluded so far, so nothing valid is ever lost."""
 
     connection: duckdb.DuckDBPyConnection
+    # The rows that the model has seen. The tools add to it.
+    shown: set[str]
     # The only names that can be right, if the benchmark gives them.
     candidates: frozenset[str] = frozenset()
     suspects: list[Finding] = field(default_factory=list)
@@ -92,12 +99,21 @@ class Checklist:
         )
 
     def _sort_out(self, findings: list[Finding]) -> tuple[list[Finding], list[str]]:
-        found = {f.name: self._problems(f) for f in findings}
-        valid = [finding for finding in findings if not found[finding.name]]
-        return valid, [problem for own in found.values() for problem in own]
+        """Return what can be used, without rows that the model never read, and all problems."""
+        valid, found = [], []
+        for finding in findings:
+            read = [row for row in finding.citations if row.strip() in self.shown]
+            if not self._problems(finding.name, read):
+                valid.append(finding.model_copy(update={"citations": read}))
+            own = self._problems(finding.name, finding.citations)
+            if not own and len(read) < len(finding.citations):
+                unread = ", ".join(row for row in finding.citations if row not in read)
+                own = [f"{finding.name}: you haven't read {unread}. Only cite rows you have seen."]
+            found += own
+        return valid, found
 
-    def _problems(self, finding: Finding) -> list[str]:
-        name = finding.name.rsplit("/", 1)[-1]
-        if self.candidates and name not in self.candidates:
-            return [f"{name!r} is not one of the candidates."]
-        return problems(self.connection, finding.name, finding.citations)
+    def _problems(self, name: str, citations: list[str]) -> list[str]:
+        candidate = name.rsplit("/", 1)[-1]
+        if self.candidates and candidate not in self.candidates:
+            return [f"{candidate!r} is not one of the candidates."]
+        return problems(self.connection, name, citations)

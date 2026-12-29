@@ -1,5 +1,6 @@
 """Version 2 of the workflow, played by a scripted model on the made-up shop."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,8 @@ from test_investigation import BANK, PAYMENT, ROOT_CAUSE, SUSPECTS, names
 
 pytestmark = pytest.mark.anyio
 
+# The bank's citation isn't in the timeline, so the model has to look it up first.
+READ = use("run_sql", sql="SELECT row_id, service, status FROM spans")
 LIST = use("list_suspects", suspects=SUSPECTS)
 DROPPED = {"name": BANK, "verdict": "symptom", "reason": "Payment stopped calling it."}
 
@@ -28,7 +31,7 @@ def anyio_backend() -> str:
 async def play(
     shop: Incident, tmp_path: Path, *replies: AssistantMessage
 ) -> tuple[Outcome, FakeModel]:
-    model = FakeModel(*replies)
+    model = FakeModel(READ, *replies)
     transcript = Transcript(tmp_path / "run.jsonl")
     outcome = await investigator(Design.CHECKLIST)(shop, model, transcript)
     assert transcript.turns <= MAX_TURNS
@@ -47,13 +50,25 @@ async def test_a_run_lists_weighs_and_concludes(shop: Incident, tmp_path: Path) 
     assert names(outcome.drafts["suspects"]) == [PAYMENT, BANK]
 
 
+async def test_lists_that_are_sent_as_text_are_accepted(shop: Incident, tmp_path: Path) -> None:
+    listed = use("list_suspects", suspects=json.dumps(SUSPECTS))
+    concluded = use(
+        "name_root_causes", root_causes=json.dumps([ROOT_CAUSE]), dropped=json.dumps([DROPPED])
+    )
+
+    outcome, _ = await play(shop, tmp_path, listed, concluded)
+
+    assert outcome.finished
+    assert names(outcome.answer) == [PAYMENT]
+
+
 async def test_one_bad_entry_does_not_sink_the_list(shop: Incident, tmp_path: Path) -> None:
     bad = {"name": "bank-pod-1", "claim": "It is down.", "citations": ["spans:4"]}
 
     outcome, model = await play(shop, tmp_path, use("list_suspects", suspects=[bad, *SUSPECTS]))
 
-    assert "'bank-pod-1' is not in the form" in model.heard(1)
-    assert f"Kept: {PAYMENT}, {BANK}." in model.heard(1)
+    assert "'bank-pod-1' is not in the form" in model.heard(2)
+    assert f"Kept: {PAYMENT}, {BANK}." in model.heard(2)
     assert names(outcome.drafts["suspects"]) == [PAYMENT, BANK]
 
 
@@ -62,7 +77,7 @@ async def test_no_suspect_is_dropped_without_a_reason(shop: Incident, tmp_path: 
 
     outcome, model = await play(shop, tmp_path, LIST, silent, complete)
 
-    assert f"Say what became of {BANK}." in model.heard(2)
+    assert f"Say what became of {BANK}." in model.heard(3)
     assert outcome.finished
 
 
@@ -73,14 +88,37 @@ async def test_a_suspect_cannot_be_named_and_dropped_at_once(
 
     outcome, model = await play(shop, tmp_path, LIST, torn)
 
-    assert f"You named {BANK} as a root cause and also dropped it." in model.heard(2)
+    assert f"You named {BANK} as a root cause and also dropped it." in model.heard(3)
     assert names(outcome.answer) == [PAYMENT]
+
+
+async def test_rows_that_the_model_never_read_are_no_evidence(
+    shop: Incident, tmp_path: Path
+) -> None:
+    guessed = conclude(ROOT_CAUSE | {"citations": ["changes:1", "metrics:2"]}, dropped=[DROPPED])
+
+    outcome, model = await play(shop, tmp_path, LIST, guessed)
+
+    assert f"{PAYMENT}: you haven't read metrics:2." in model.heard(3)
+    assert not outcome.finished
+    assert "[changes:1]" in (outcome.answer or "")
+    assert "metrics:2" not in (outcome.answer or "")
+
+
+async def test_a_row_counts_once_the_model_has_read_it(shop: Incident, tmp_path: Path) -> None:
+    look = use("run_sql", sql="SELECT max(row_id) AS latest FROM metrics WHERE row_id < 3")
+    read = conclude(ROOT_CAUSE | {"citations": ["changes:1", "metrics:2"]}, dropped=[DROPPED])
+
+    outcome, _ = await play(shop, tmp_path, LIST, look, read)
+
+    assert outcome.finished
+    assert "[metrics:2]" in (outcome.answer or "")
 
 
 async def test_concluding_without_a_list_is_sent_back(shop: Incident, tmp_path: Path) -> None:
     _, model = await play(shop, tmp_path, conclude(ROOT_CAUSE))
 
-    assert "List your suspects" in model.heard(1)
+    assert "List your suspects" in model.heard(2)
 
 
 @pytest.mark.parametrize(
