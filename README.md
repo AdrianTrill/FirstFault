@@ -2,9 +2,9 @@
 
 **When a cluster breaks, everything looks guilty. FirstFault finds what broke first.**
 
-It is an AI agent that finds the root cause of Kubernetes incidents. Plain code gathers the facts, the model only interprets them, and every answer cites the rows that support it. It was measured on two public benchmarks, and it works on your own cluster.
+It is an AI agent that finds the root cause of Kubernetes incidents. Plain code gathers the facts, the model only interprets them, and every answer cites the rows that support it. It was measured on two public benchmarks, one of which [turned out to be partly wrong](#what-is-wrong-with-some-of-the-answers), and it works on your own cluster.
 
-[Play an investigation](https://adriantrill.github.io/FirstFault/#play) · [Watch the film](https://adriantrill.github.io/FirstFault/#film) (80 seconds) · [See the page it makes](https://adriantrill.github.io/FirstFault/example.html) · [Read the results](#results-on-itbench-aa)
+[Play an investigation](https://adriantrill.github.io/FirstFault/#play) · [Watch the film](https://adriantrill.github.io/FirstFault/#film) (98 seconds, with sound) · [See the page it makes](https://adriantrill.github.io/FirstFault/example.html) · [Read the results](#results-on-itbench-aa)
 
 [![CI](https://github.com/AdrianTrill/FirstFault/actions/workflows/ci.yml/badge.svg)](https://github.com/AdrianTrill/FirstFault/actions/workflows/ci.yml)
 
@@ -31,7 +31,8 @@ ITBench-AA is a public benchmark of Kubernetes incidents that comes with its own
   <img src="docs/lead-light.svg" width="840" alt="The standard agent scores 32.8%. One rule about edits adds 36.8 points, FirstFault's tools, timeline and other instructions add 9.9, and its four separate steps cost 6.9. That leaves 72.6%.">
 </picture>
 
-- **FirstFault scores 72.6%, the standard agent 32.8%.** But most of that lead is a single rule in the instructions, which teaches the model to name what was done, not what suffered. With the same rule, the standard agent scores 69.6%.
+- **FirstFault scores 72.6%, the standard agent 32.8%.** But most of that lead is a single rule in the instructions: blame what was edited, not what was restarted. With the same rule, the standard agent scores 69.6%.
+- **Part of the benchmark is wrong, and its own agent noticed.** In 8 of the 28 incidents, the expected cause never took effect. The standard agent worked that out in 5 runs, and got 0 points. With these answers corrected, FirstFault's lead is gone. On the 15 incidents whose answers fit the data, it scores 83.3% against 49.3%. [How this was found](#what-is-wrong-with-some-of-the-answers)
 - **Better tools help.** SQL, a dependency graph and a timeline add about 10 points and need less time.
 - **More steps hurt.** Testing every suspect in a conversation of its own sounded better, but it cost 7 points. So version 2 works in one conversation.
 - **A second benchmark ends in a tie.** On [RCAEval](#results-on-rcaeval), every agent with a language model finds every fault. It is too easy to tell them apart.
@@ -52,7 +53,7 @@ flowchart LR
     list --> judge["Says what became<br>of each one"]
   end
   code --> model
-  model --> check{"Do the cited<br>rows exist?"}
+  model --> check{"Has it read the<br>rows it cites?"}
   check -- "no: try again" --> model
   check -- yes --> answer["Root cause,<br>evidence, replay"]
 ```
@@ -60,7 +61,7 @@ flowchart LR
 1. **Code collects the facts.** Each incident is loaded into DuckDB. Plain code lists every change to the cluster field by field, works out calls, errors and latency per minute, and builds a graph of what depends on what.
 2. **The model investigates.** It starts from a timeline of these facts, and finds out more with SQL and the graph.
 3. **It lists its suspects.** Up to five, including the strongest alternative explanation. It tries to prove each one wrong.
-4. **It names the root cause.** It must also say why it dropped every other suspect, and cite rows that exist and that name the entity. Code checks this and sends the answer back if anything is missing.
+4. **It names the root cause.** It must also say why it dropped every other suspect, and cite rows that it has read and that name the entity. Code checks this and sends the answer back if anything is missing.
 
 All of this is one conversation of at most 100 turns, the same as for the standard agent. In practice, the model does most of its checking before it writes the list. So the checklist doesn't make it more accurate. It makes it say what it ruled out and why.
 
@@ -68,7 +69,7 @@ All of this is one conversation of at most 100 turns, the same as for the standa
 
 - **Facts before opinions.** An incident can hold more than a gigabyte of data, which no model can read. Whatever can be computed is computed: which setting changed, when errors jumped, who calls whom. The model starts from a few dozen dated facts instead of raw files.
 - **SQL instead of a shell.** The standard agent searches the files with Python. FirstFault asks a database. In one conversation, that takes 5.3 minutes per run instead of 8.9. The database is read-only, can't open files and can't change its own settings, so the model can't reach anything else, such as the benchmark's answers.
-- **Evidence that can be checked.** A cited row doesn't prove an answer right. But a person can check it quickly, and an answer without rows is never accepted.
+- **Evidence that can be checked.** A cited row doesn't prove an answer right. But a person can check it quickly, and an answer without rows is never accepted. In the tests, the model had read every one of the 4,338 rows that it cited. Later, in a quick run, it made two up. Since then, code refuses rows that the model hasn't seen.
 - **One conversation instead of a pipeline.** The separate steps looked harmless on the development incidents. Only the locked ones showed their cost: judged on its own, the right suspect was dismissed in 8 runs.
 - **Nothing between the agents but their design.** Both run on [Stirrup](https://github.com/ArtificialAnalysis/Stirrup), the benchmark's own framework, with the same model, settings and turn limit. Otherwise, the difference could come from anywhere.
 
@@ -112,8 +113,19 @@ In this recording, someone has given the cart service of Google's [demo shop](ht
 
 - **It knows what was edited.** Kubernetes only shows how things are now. FirstFault rebuilds earlier versions from old replica sets, events and edit records. For some edits, such as those of config maps, only the time is known. To know the old values too, leave `firstfault record` running.
 - **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces.
+- **It works with limited access.** Whatever you may not read is left out, and it tells you so. If you can only read some namespaces, name them with `--namespace`.
 - **It takes minutes.** `--thorough` gives it the benchmark's 100 turns and more thinking.
+- **It was only tried with one model,** DeepSeek V4.1 Flash. If another server refuses a setting, such as the reasoning effort, FirstFault does without it. If your model can't read 262,144 tokens at once, also set `MODEL_CONTEXT_WINDOW`.
 - **What the model gets to see.** Objects, events and logs of the last hour. Secrets are never read, and values with confidential names, such as `DB_PASSWORD`, are hidden. Logs are sent as they are, so use a model that you trust with them.
+
+### How it differs from HolmesGPT and K8sGPT
+
+Two much bigger projects help with the same work:
+
+- [HolmesGPT](https://github.com/HolmesGPT/holmesgpt) is also an agent that investigates incidents. It connects to dozens of sources, such as Grafana, Datadog and AWS, and can keep watch around the clock.
+- [K8sGPT](https://github.com/k8sgpt-ai/k8sgpt) scans a cluster for known problems with fixed rules. A model explains what the rules found.
+
+If you want an established tool with many integrations, use one of them. FirstFault is small and asks one question: what broke first? It rebuilds what was edited, puts the edits on one timeline with the failures, and has to account for every suspect. It was never compared with either of them.
 
 ## Results on ITBench-AA
 
@@ -135,7 +147,7 @@ FirstFault leads the standard agent by 39.8 points. This is where they come from
 | The four separate steps | -6.9 (-13 to -2) | -10.5 (-19 to -4) |
 | **Together** | **+39.8 (23 to 56)** | +27.9 (13 to 43) |
 
-- **The rule** says that when a setting is edited and services are restarted within the same minute, the edited object is the root cause, not the services. It was written after seeing what the development answers expect. FirstFault is only 3.0 points ahead of a standard agent that has the rule (-6 to 12), which could be chance.
+- **The rule** says that when a setting is edited and services are restarted within the same minute, the edited object is the root cause, not the services. It was written after seeing what the development answers expect, and [some of these answers are wrong](#what-is-wrong-with-some-of-the-answers). FirstFault is only 3.0 points ahead of a standard agent that has the rule (-6 to 12), which could be chance.
 - **The tools** are SQL, a dependency graph and a timeline. Some of their points may come from other instructions, such as to name "the experiment or schedule instead of one of its runs". This comparison was not in the plan.
 - **The four steps** tested each suspect in a conversation of its own. In 8 runs, FirstFault dismissed the right suspect that way, and in 2 more a format check refused the whole list. One conversation did at least as well on every incident.
 
@@ -143,18 +155,56 @@ The model is DeepSeek V4.1 Flash (1017) at maximum reasoning effort. It runs on 
 
 ### Why one rule matters so much
 
-The standard agent often understands an incident but names the wrong thing. In ten incidents, the cause is a chaos experiment that shows up in the data. The standard agent was wrong in 15 of these 30 runs, but in 14 of them its own explanation blames the experiment. It just names the damaged service as the root cause. With the rule, it was wrong in 7 runs, and FirstFault's tools in one conversation in none.
+The rule does two different things:
 
-So the rule helps even where nothing was edited, because it teaches the model to name what was done, not what suffered. It also means that a good part of this benchmark tests naming, not investigating.
+- **It repeats the benchmark's mistake.** In 8 incidents, the benchmark blames a feature flag that never took effect. The standard agent mostly blames the restarted service instead, and gets no points. With the rule, it blames the flag.
+- **It teaches the model to name what was done, not what suffered.** In ten incidents, the cause is a chaos experiment that shows up in the data. The standard agent was wrong in 15 of these 30 runs, but in 14 of them its own explanation blames the experiment. It just names the damaged service as the root cause. With the rule, it was wrong in 7 runs, and FirstFault's tools in one conversation in none.
 
-Before the test, the plan was to show the rule's effect by splitting the incidents. That split was too kind to FirstFault, because the rule helps on both sides:
+About 22 of the 39.8 points come from the flags, and 18 from the other incidents:
 
-| Agent | The rule applies (8 incidents) | All others (20) |
+| Agent | Feature flags (8 incidents) | All others (20) |
 | --- | --- | --- |
 | Standard agent | 14.2% | 40.3% |
 | Standard agent, given the rule | 100.0% | 57.5% |
 | FirstFault | 91.7% | 65.0% |
 | FirstFault's tools and rule, in one conversation | 100.0% | 71.4% |
+
+### What is wrong with some of the answers
+
+Code compares every expected answer with the recorded data, without looking at any run or score: `uv run firstfault check-answers`. Of the 40 public answers, 17 don't fit. 13 of them are among the 28 locked ones.
+
+| What is wrong | Scenarios |
+| --- | --- |
+| **The cause never took effect.** Somebody switches on a feature flag, such as "every payment fails". But the flag server copies its settings only when it starts, and it wasn't restarted. The outage came from restarting the service that uses the flag. | 2, 4 to 9, 11 to 15 |
+| **The cause was never recorded.** The recording ends first. | 3, 26, 27 |
+| **The cause does nothing.** A network policy called `frontend-block-all-ports` has one empty rule, which in Kubernetes [allows all traffic](https://kubernetes.io/docs/concepts/services-networking/network-policies/#allow-all-ingress-traffic). | 31 |
+| **Half of the answer is missing.** `cart` got the same broken setting as `ad`, eight seconds later. All agents named both in every run, and got 50%. | 33 |
+
+The standard agent had noticed. In Scenario-7, the flag that makes every payment fail was switched on at 17:48. From 17:54 on, the payment service handled 175 calls, and none failed. The standard agent wrote:
+
+> A concurrent flagd-config ConfigMap edit (paymentFailure defaultVariant off->100%) had no runtime effect (flagd was not restarted and all charges succeed from 17:50 onward), so it is not a cause of the observed failures.
+
+It got 0 points, because the benchmark expects `flagd-config`. This happened in 13 of its 36 runs on these 12 incidents. In some runs, FirstFault noticed too, but its rule made it blame the flag anyway.
+
+The mistake came with [a change to the benchmark's scenarios](https://github.com/itbench-hub/ITBench-Scenarios/commit/502ada9aceed04889dbdb60d28a71fe63878f8cf) in October 2025. Since then, only the services that use a flag are restarted, not the flag server. The incidents were recorded in December.
+
+This is what it leaves of the lead:
+
+| Incidents | Standard agent | FirstFault | Lead |
+| --- | --- | --- | --- |
+| All 28, as scored | 32.8% | 72.6% | +39.8 (23 to 56) |
+| All 28, with the restarted services as the answer to the 8 flags | 50.1% | 46.4% | -3.7 (-25 to 18) |
+| Only the 15 whose answers fit the data | 49.3% | 83.3% | +34.1 (11 to 57) |
+
+FirstFault's rule was learned from the benchmark's answers, so it learned their mistake too. With the mistake corrected, the lead is gone. Where the answers fit the data, it is almost as large as before. This comparison was made after the results were known, and on your own cluster FirstFault works without the rule.
+
+Three more things are off. They aren't counted above:
+
+- **The traces are cut off.** In 24 of the 40 incidents, their file has an exact multiple of 10,000 rows. In 23 of them, it ends before the fault begins, so no agent can see the failure in the traces.
+- **Two names can hardly be matched.** Scenario-29 expects a name that isn't in the data, and Scenario-38 has a name pattern that isn't valid.
+- **One answer contradicts the prompt.** Scenario-102 expects the namespace, but the official prompt's own example says to name the resource quota. Both agents name the quota and score 0.
+
+Others had already reported [31 and 102](https://github.com/itbench-hub/ITBench/issues/1339) and [33](https://github.com/itbench-hub/ITBench/issues/1657).
 
 ### FirstFault 2
 
@@ -167,12 +217,12 @@ A model decides whether a named entity is one of the expected ones. As a check, 
 ### Where it fails
 
 - **Nothing to find (9 runs of every agent).** In Scenario-3, Scenario-26 and Scenario-27, the expected cause isn't in the recorded data. The experiment appears nowhere, or the recording ends before the flag is switched on.
-- **The data contradicts the expected answer (5 runs of FirstFault, 2 of the version with one conversation).** These are Scenario-12 and Scenario-31, see [below](#doubts-about-some-of-itbench-aas-answers).
+- **The expected answer is wrong (5 runs of FirstFault, 2 of the version with one conversation).** These are Scenario-12 and Scenario-31, see [above](#what-is-wrong-with-some-of-the-answers).
 - **Dismissed by its own test (4 runs of FirstFault).** Three are Scenario-80, a network fault between two services.
 - **The victim instead of the cause (1 run each).** In Scenario-38, both named the Kafka deployment that had far too many replicas, not the autoscaler that had added them.
 - **Rejected by the matcher (1 run of FirstFault).** In Scenario-29, it refused a name that it accepted in another run.
 
-The version with one conversation also loses points by naming too much. In Scenario-33, Scenario-38, Scenario-40 and Scenario-80, it adds a second, unrelated problem to the right cause.
+The version with one conversation also loses points by naming too much. In Scenario-38, Scenario-40 and Scenario-80, it adds a second, unrelated problem to the right cause.
 
 ## Results on RCAEval
 
@@ -191,14 +241,6 @@ The version with one conversation also loses points by naming too much. In Scena
 - **Is the answer hidden in the data?** No trace of it was found. The cases are numbered, the candidates are sorted by name, and no column or log mentions an experiment. In some runs, the model recognised the public dataset and recalled what kinds of faults it contains. No run was found that recalled an answer, but that can't be ruled out.
 
 The agents with a language model all use the one from above, with the same settings and at most 100 turns. Names are compared exactly, so no model judges the answers, and RCAEval's own evaluator agrees on every case. Its second measure, Avg@5, shows the same picture. Every run is in [results/rcaeval/final](results/rcaeval/final).
-
-## Doubts about some of ITBench-AA's answers
-
-- **Scenario-13** expects a feature flag that was edited to make every payment fail. But once the payment service is back up, it shows no errors. The flag server copies its settings from the config map only when it starts, and no restart of it was recorded. The outage fits the restart of the payment service better. The rule about edits follows the benchmark anyway.
-- **Scenario-31** expects a network policy called `frontend-block-all-ports`. But its only rule is empty, which in Kubernetes [allows all traffic](https://kubernetes.io/docs/concepts/services-networking/network-policies/#allow-all-ingress-traffic). Before and after it was created, the front end served about 2,900 calls a minute without errors.
-- **Scenario-12** expects two feature flags. The only alert about the application ended two and a half minutes before they were switched on. Afterwards, the two services they should break failed 1 of 16,405 calls.
-- **Scenario-1 and Scenario-9** have an edit to the same flag, but expect different answers: the load generator in one, the config map in the other.
-- **Scenario-102** expects the namespace, while the official prompt's own example says to name the resource quota. Both agents name the quota and score 0.
 
 ## Where this differs from ITBench-AA's official setup
 
@@ -237,6 +279,7 @@ uv run firstfault baseline  # 36 runs; continues where it stopped
 uv run firstfault run       # the same for FirstFault 2
 uv run firstfault score
 uv run firstfault report
+uv run firstfault check-answers  # compares the benchmark's answers with its data
 uv run pytest               # needs Docker running, but no API
 ```
 
