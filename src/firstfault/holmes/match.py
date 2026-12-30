@@ -1,4 +1,4 @@
-"""Lets both tools investigate the same broken cluster at the same time."""
+"""Lets the tools investigate the same broken cluster."""
 
 import os
 import shutil
@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from firstfault.holmes.cases import Case
-from firstfault.holmes.cluster import Cluster, SetupError
+from firstfault.holmes.cluster import Cluster, OverloadError, SetupError
 from firstfault.holmes.meter import Meter
 from firstfault.holmes.tools import Tool
 from firstfault.model import public_cost
@@ -30,47 +30,59 @@ class ModelServerError(RuntimeError):
 class Match:
     cluster: Cluster
     meter: Meter
-    tools: Sequence[Tool]
+    # The tools of one round play at the same time. The next round finds the same broken cluster.
+    rounds: Sequence[Sequence[Tool]]
     results: RunStore
     # What the cluster showed and what every tool did, to find out later why an answer was wrong.
     records: Path
 
     def play(self, case: Case) -> None:
         """Play the missing runs of one case. A setup failure is logged, and never scored."""
-        missing = [
-            (tool, repeat)
-            for tool in self.tools
-            for _, repeat in self.results.missing(tool.name, [case.name])
+        rounds = [
+            [
+                (tool, repeat)
+                for tool in tools
+                for _, repeat in self.results.missing(tool.name, [case.name])
+            ]
+            for tools in self.rounds
         ]
-        if not missing:
+        if not any(rounds):
             return
         try:
             self.cluster.break_it(case)
             self.records.mkdir(parents=True, exist_ok=True)
             (self.records / f"{case.name}.txt").write_text(self.cluster.describe(), "utf-8")
-            with ThreadPoolExecutor(len(missing)) as pool:
-                attempts = [pool.submit(self._attempt, tool, case, n) for tool, n in missing]
-            for attempt in attempts:
-                attempt.result()
-        except SetupError as error:
+            records = [record for missing in rounds for record in self._play_round(missing, case)]
+            self.cluster.check_health()
+            for record in records:
+                self.results.save(record)
+        except (SetupError, OverloadError) as error:
             print(error, flush=True)
             self.results.log_setup_failure("cluster", case.name, 0, error)
+            # The restarts would also show in every later case.
+            if isinstance(error, OverloadError):
+                raise
         finally:
             self.cluster.clean(case)
 
-    def _attempt(self, tool: Tool, case: Case, repeat: int) -> None:
+    def _play_round(self, missing: Sequence[tuple[Tool, int]], case: Case) -> list[RunRecord]:
+        with ThreadPoolExecutor(len(missing) or 1) as pool:
+            attempts = [pool.submit(self._attempt, tool, case, repeat) for tool, repeat in missing]
+        return [record for attempt in attempts if (record := attempt.result())]
+
+    def _attempt(self, tool: Tool, case: Case, repeat: int) -> RunRecord | None:
         try:
             record = self._run(tool, case, repeat)
         except ModelServerError as error:
             self.results.log_setup_failure(tool.name, case.name, repeat, error)
-            return
-        self.results.save(record)
+            return None
         ending = "answered" if record.outcome.finished else "no answer"
         print(
             f"{tool.name} {case.name} #{repeat}: {ending}, {record.turns} calls, "
             f"{record.seconds:.0f} s",
             flush=True,
         )
+        return record
 
     def _run(self, tool: Tool, case: Case, repeat: int) -> RunRecord:
         run = f"{tool.name}-{case.name}-{repeat}"

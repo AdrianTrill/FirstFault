@@ -17,11 +17,11 @@ from pydantic import SecretStr
 from fakes import FakeModel, say, use
 from firstfault.holmes import cases, judge, tools
 from firstfault.holmes.cases import Case, load_case, load_selection
-from firstfault.holmes.cluster import MARK, Cluster, SetupError
+from firstfault.holmes.cluster import MARK, Cluster, OverloadError, SetupError
 from firstfault.holmes.judge import JudgedRun, JudgedStore, JudgeError, judge_runs
 from firstfault.holmes.match import Match
 from firstfault.holmes.meter import Meter
-from firstfault.holmes.results import FIRSTFAULT, HOLMESGPT, compare, to_markdown
+from firstfault.holmes.results import FIRSTFAULT, HOLMESGPT, SUCCESSOR, compare, to_markdown
 from firstfault.holmes.tools import Start
 from firstfault.runs import Outcome
 from firstfault.scoring.score import Score
@@ -38,6 +38,11 @@ with (here / "calls.txt").open("a") as calls:
 spaces = here / "namespaces"
 if sys.argv[1:3] == ["get", "namespaces"]:
     print(json.dumps({{"items": [{{"metadata": {{"name": p.name}}}} for p in spaces.iterdir()]}}))
+elif sys.argv[1:3] == ["get", "pods"] and "--output=json" in sys.argv:
+    restarts = len(list(here.glob("overloaded")))
+    status = {{"containerStatuses": [{{"restartCount": restarts}}]}}
+    metadata = {{"name": "scheduler", "namespace": "throwaway"}}
+    print(json.dumps({{"items": [{{"metadata": metadata, "status": status}}]}}))
 elif sys.argv[1] == "get":
     print("the", sys.argv[2])
 elif sys.argv[1:3] == ["create", "namespace"]:
@@ -226,7 +231,7 @@ def test_both_tools_play_on_the_same_broken_cluster(
     results = JudgedStore(tmp_path / "results", repeats=2)
     with Meter(model_server) as meter:
         players = (Script(FIRSTFAULT, SOLVES), Script(HOLMESGPT, leaks))
-        Match(Cluster(), meter, players, results, tmp_path / "records").play(case)
+        Match(Cluster(), meter, [players], results, tmp_path / "records").play(case)
 
     ours = [run for run in results.load() if run.agent == FIRSTFAULT]
     theirs = [run for run in results.load() if run.agent == HOLMESGPT]
@@ -246,7 +251,7 @@ def test_only_the_setup_is_excused(case: Case, model_server: ModelSettings, tmp_
     impossible = case.model_copy(update={"name": "03_impossible", "setup": "exit 1"})
     crashes, asks = Script(FIRSTFAULT, "raise SystemExit(1)"), Script(HOLMESGPT, SOLVES)
     with Meter(model_server) as meter:
-        match = Match(Cluster(), meter, (crashes, asks), results, tmp_path / "records")
+        match = Match(Cluster(), meter, [[crashes, asks]], results, tmp_path / "records")
         for each in (during_outage, impossible):
             match.play(each)
 
@@ -256,6 +261,51 @@ def test_only_the_setup_is_excused(case: Case, model_server: ModelSettings, tmp_
     log = (results.root / "setup-failures.jsonl").read_text()
     assert "ModelServerError" in log
     assert "SetupError" in log
+
+
+def test_the_next_round_finds_the_same_broken_cluster(
+    machine: Path, case: Case, model_server: ModelSettings, tmp_path: Path
+) -> None:
+    seen = machine / "seen.txt"
+    look = f"""
+import pathlib, time
+time.sleep({{}})
+spaces = sorted(p.name for p in pathlib.Path({str(machine / "namespaces")!r}).iterdir())
+open({str(seen)!r}, "a").write(f"{{}} {{{{spaces}}}}\\n")
+open("answer.txt", "w").write("done")
+"""
+    rounds = [
+        [Script(FIRSTFAULT, look.format(0.5, "first"))],
+        [Script("next", look.format(0, "second"))],
+    ]
+    results = JudgedStore(tmp_path / "results", repeats=1)
+
+    with Meter(model_server) as meter:
+        Match(Cluster(), meter, rounds, results, tmp_path / "records").play(case)
+
+    broken = "['bank', 'extra', 'throwaway']"
+    assert seen.read_text() == f"first {broken}\nsecond {broken}\n"
+    assert {run.agent for run in results.load()} == {FIRSTFAULT, "next"}
+
+
+def test_a_case_does_not_count_if_the_computer_was_overloaded(
+    machine: Path, case: Case, model_server: ModelSettings, tmp_path: Path
+) -> None:
+    overloads = f'open({str(machine / "overloaded")!r}, "w"); open("answer.txt", "w").write("Yes")'
+    results = JudgedStore(tmp_path / "results", repeats=1)
+
+    with Meter(model_server) as meter:
+        rounds = [[Script(FIRSTFAULT, overloads)]]
+        match = Match(Cluster(), meter, rounds, results, tmp_path / "records")
+        with pytest.raises(OverloadError, match="scheduler restarted"):
+            match.play(case)
+
+    assert not results.load()
+    assert "OverloadError" in (results.root / "setup-failures.jsonl").read_text()
+    assert [path.name for path in (machine / "namespaces").iterdir()] == [MARK]
+    # The restarts stay visible, so the match can only go on with a new cluster.
+    with pytest.raises(OverloadError):
+        Cluster()
 
 
 def test_holmesgpt_starts_with_the_settings_of_its_own_tests(case: Case, tmp_path: Path) -> None:
@@ -276,9 +326,11 @@ def test_firstfaults_answer_is_its_report(tmp_path: Path) -> None:
     folder = tmp_path / ".firstfault" / "kind-kind" / "2025-01-01-100000"
     folder.mkdir(parents=True)
 
-    assert tools.FirstFault().answer(tmp_path) is None
+    firstfault = tools.FirstFault(FIRSTFAULT, "v0.1.0")
+
+    assert firstfault.answer(tmp_path) is None
     (folder / "report.txt").write_text("ROOT CAUSE")
-    assert tools.FirstFault().answer(tmp_path) == "ROOT CAUSE"
+    assert firstfault.answer(tmp_path) == "ROOT CAUSE"
 
 
 def played(tool: str, case: str, answer: str | None, score: float | None = None) -> JudgedRun:
@@ -344,6 +396,10 @@ def test_the_report_pairs_both_tools_by_case() -> None:
     assert (only_cause.firstfault, only_cause.holmesgpt) == (1, 0)
     assert (with_wording.firstfault, with_wording.holmesgpt) == (0, 1)
     assert f"| {cause} | 100% | 0% |" in to_markdown(runs, selection)
+
+    later = [played(SUCCESSOR, case, "Yes", 1.0) for case in (cause, wording)]
+    assert compare([*runs, *later], selection, SUCCESSOR)[0].lead.mean == 0.5
+    assert f"| {cause} | 100% | 0% | 100% |" in to_markdown([*runs, *later], selection)
 
 
 @pytest.fixture

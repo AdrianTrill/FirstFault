@@ -1,4 +1,4 @@
-"""Compares both tools: how often each answer has everything that the case's makers expect."""
+"""Compares the tools: how often an answer has everything that the case's makers expect."""
 
 from collections.abc import Collection, Mapping, Sequence
 from statistics import mean
@@ -9,8 +9,12 @@ from firstfault.holmes.cases import Selection
 from firstfault.holmes.judge import JudgedRun
 from firstfault.report.statistics import Interval, confidence_interval, paired_difference
 
-FIRSTFAULT, HOLMESGPT = "firstfault", "holmesgpt"
-LABELS = {FIRSTFAULT: "FirstFault 0.1.0", HOLMESGPT: "HolmesGPT 0.50.0"}
+FIRSTFAULT, HOLMESGPT, SUCCESSOR = "firstfault", "holmesgpt", "firstfault-next"
+LABELS = {
+    FIRSTFAULT: "FirstFault 0.1.0",
+    HOLMESGPT: "HolmesGPT 0.50.0",
+    SUCCESSOR: "FirstFault 0.2.0, made after seeing these cases",
+}
 
 
 class Standing(BaseModel, frozen=True):
@@ -28,7 +32,7 @@ class Standing(BaseModel, frozen=True):
 
 
 class Comparison(BaseModel, frozen=True):
-    """Both tools on some of the cases, and how far FirstFault is ahead, paired by case."""
+    """FirstFault and HolmesGPT on some of the cases, and FirstFault's lead, paired by case."""
 
     label: str
     cases: int
@@ -63,9 +67,11 @@ def standing(runs: Sequence[JudgedRun], tool: str) -> Standing:
     )
 
 
-def compare(runs: Sequence[JudgedRun], selection: Selection) -> list[Comparison]:
+def compare(
+    runs: Sequence[JudgedRun], selection: Selection, version: str = FIRSTFAULT
+) -> list[Comparison]:
     """The first comparison is the result. The other two split it."""
-    ours, theirs = by_case(runs, FIRSTFAULT), by_case(runs, HOLMESGPT)
+    ours, theirs = by_case(runs, version), by_case(runs, HOLMESGPT)
     wording = selection.graded_for_wording
     groups = [
         ("All cases", ours.keys()),
@@ -91,47 +97,53 @@ def _compare(
 
 
 def to_markdown(runs: Sequence[JudgedRun], selection: Selection) -> str:
-    standings = [standing(runs, tool) for tool in LABELS]
-    ours, theirs = by_case(runs, FIRSTFAULT), by_case(runs, HOLMESGPT)
+    played = [tool for tool in LABELS if by_case(runs, tool)]
+    scores = {tool: by_case(runs, tool) for tool in played}
     parts = [
         _table(
             ["Tool", "Passed (95% interval)", "Always", "Never", "Seconds", "Calls", "Cost"],
-            [
-                [
-                    found.label,
-                    str(found.passed),
-                    str(found.always),
-                    str(found.never),
-                    f"{found.seconds:.0f}",
-                    f"{found.calls:.0f}",
-                    f"${found.public_cost_usd:.3f}",
-                ]
-                for found in standings
-            ],
+            [_describe(standing(runs, tool)) for tool in played],
+        ),
+        *(
+            _table(
+                ["Cases", "Number", LABELS[tool], LABELS[HOLMESGPT], "FirstFault's lead"],
+                [_weigh(found) for found in compare(runs, selection, tool)],
+            )
+            for tool in played
+            if tool != HOLMESGPT
         ),
         _table(
-            ["Cases", "Number", "FirstFault", "HolmesGPT", "FirstFault's lead"],
+            ["Case", *(LABELS[tool] for tool in played)],
             [
-                [
-                    found.label,
-                    str(found.cases),
-                    f"{found.firstfault:.1%}",
-                    f"{found.holmesgpt:.1%}",
-                    found.lead.in_points(),
-                ]
-                for found in compare(runs, selection)
-            ],
-        ),
-        _table(
-            ["Case", "FirstFault", "HolmesGPT"],
-            [
-                [case, f"{ours[case]:.0%}", f"{theirs[case]:.0%}"]
+                [case, *(f"{scores[tool][case]:.0%}" for tool in played)]
                 for case in selection.chosen
-                if case in ours
+                if all(case in scores[tool] for tool in played)
             ],
         ),
     ]
     return "\n".join(parts)
+
+
+def _describe(found: Standing) -> list[str]:
+    return [
+        found.label,
+        str(found.passed),
+        str(found.always),
+        str(found.never),
+        f"{found.seconds:.0f}",
+        f"{found.calls:.0f}",
+        f"${found.public_cost_usd:.3f}",
+    ]
+
+
+def _weigh(found: Comparison) -> list[str]:
+    return [
+        found.label,
+        str(found.cases),
+        f"{found.firstfault:.1%}",
+        f"{found.holmesgpt:.1%}",
+        found.lead.in_points(),
+    ]
 
 
 def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:

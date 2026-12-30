@@ -23,6 +23,10 @@ class SetupError(RuntimeError):
     """The cluster can't be used, or a case couldn't be set up. No tool is to blame."""
 
 
+class OverloadError(RuntimeError):
+    """The computer was too busy for the cluster, and the tools may have noticed."""
+
+
 @dataclass
 class Cluster:
     own_namespaces: frozenset[str] = field(init=False)
@@ -35,7 +39,24 @@ class Cluster:
                 "The cases create and delete namespaces. If nothing in this cluster matters, "
                 f"run: kubectl create namespace {MARK}"
             )
+        self.check_health()
         self._empty_logs()
+
+    def check_health(self) -> None:
+        """Only an overloaded computer makes the cluster's own programs restart.
+
+        A tool then finds a second problem that has nothing to do with the case.
+        """
+        pods = json.loads(_kubectl("get", "pods", "--all-namespaces", "--output=json").stdout)
+        restarted = [
+            pod["metadata"]["name"]
+            for pod in pods["items"]
+            # One of the cases uses the namespace "default".
+            if pod["metadata"]["namespace"] in self.own_namespaces - {"default"}
+            and any(each["restartCount"] for each in pod["status"].get("containerStatuses", []))
+        ]
+        if restarted:
+            raise OverloadError(f"{', '.join(restarted)} restarted. Create a new cluster.")
 
     def break_it(self, case: Case) -> None:
         """Set up the case, and give its fault the time to show."""

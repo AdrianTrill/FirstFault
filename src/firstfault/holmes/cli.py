@@ -7,11 +7,11 @@ import typer
 
 from firstfault.data.download import is_frozen
 from firstfault.holmes.cases import FOLDER, download_cases, load_case, load_selection
-from firstfault.holmes.cluster import Cluster, SetupError
+from firstfault.holmes.cluster import Cluster, OverloadError, SetupError
 from firstfault.holmes.judge import JudgedStore, judge_runs
 from firstfault.holmes.match import Match
 from firstfault.holmes.meter import Meter
-from firstfault.holmes.results import to_markdown
+from firstfault.holmes.results import FIRSTFAULT, SUCCESSOR, to_markdown
 from firstfault.holmes.tools import FirstFault, HolmesGPT, install
 from firstfault.model import ModelClient
 from firstfault.settings import REPOSITORY, ModelSettings
@@ -21,15 +21,18 @@ app = typer.Typer(
 )
 RESULTS = JudgedStore(REPOSITORY / "results" / "holmesgpt")
 TRIAL = JudgedStore(FOLDER / "trial", repeats=1)
+PLAYER = FirstFault(FIRSTFAULT, "v0.1.0")
+# It was made after seeing answers to these cases, so its result is no fair comparison.
+IMPROVED = FirstFault(SUCCESSOR, "v0.2.0rc1")
 
 Trial = Annotated[bool, typer.Option("--trial", help="Use the three cases that don't count.")]
 
 
 @app.command()
 def download() -> None:
-    """Get HolmesGPT's test cases, and both tools in the versions that are compared."""
+    """Get HolmesGPT's test cases, and the tools in the versions that are compared."""
     download_cases()
-    for tool in (FirstFault(), HolmesGPT(0)):
+    for tool in (PLAYER, HolmesGPT(0), IMPROVED):
         install(tool)
 
 
@@ -38,18 +41,18 @@ def play(
     trial: Trial = False,
     only: Annotated[list[str] | None, typer.Option(help="Just this case. Repeatable.")] = None,
 ) -> None:
-    """Break the current cluster in 47 ways, and let both tools find the cause three times each."""
+    """Break the current cluster in 47 ways, and let the tools find the cause three times each."""
     if not trial and not is_frozen(REPOSITORY):
         raise typer.BadParameter("Only frozen code may play the cases that count")
     selection, settings = load_selection(), ModelSettings()
     try:
         cluster = Cluster()
-    except SetupError as error:
+    except (SetupError, OverloadError) as error:
         typer.echo(error, err=True)
         raise typer.Exit(1) from error
     with Meter(settings) as meter:
-        tools = (FirstFault(), HolmesGPT(settings.context_window))
-        match = Match(cluster, meter, tools, TRIAL if trial else RESULTS, FOLDER / "records")
+        rounds = ((PLAYER, HolmesGPT(settings.context_window)), (IMPROVED,))
+        match = Match(cluster, meter, rounds, TRIAL if trial else RESULTS, FOLDER / "records")
         for name in only or (selection.trial if trial else selection.chosen):
             match.play(load_case(name))
 

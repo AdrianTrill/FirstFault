@@ -15,6 +15,7 @@ import yaml
 from firstfault.holmes.cases import FOLDER, VERSION, Case
 from firstfault.model import MAX_OUTPUT_TOKENS
 
+# Every tool gets a folder of its own, because two of them are versions of the same package.
 PROGRAMS = FOLDER / "programs"
 PYTHON = "3.12"
 # The tools that HolmesGPT's own tests switch on, but for the one that needs an account.
@@ -41,14 +42,19 @@ class Tool(Protocol):
     def answer(self, home: Path) -> str | None: ...
 
 
+@dataclass(frozen=True)
 class FirstFault:
-    name = "firstfault"
-    package = "git+https://github.com/AdrianTrill/FirstFault@v0.1.0"
+    name: str
+    version: str
     trace = ".firstfault/*/*/transcript.jsonl"
+
+    @property
+    def package(self) -> str:
+        return f"git+https://github.com/AdrianTrill/FirstFault@{self.version}"
 
     def start(self, case: Case, url: str, model: str, home: Path) -> Start:
         return Start(
-            [str(PROGRAMS / "firstfault"), "investigate", case.question],
+            [str(PROGRAMS / self.name / "firstfault"), "investigate", case.question],
             {"MODEL_BASE_URL": url, "MODEL_API_KEY": "none", "MODEL_NAME": model},
         )
 
@@ -71,7 +77,7 @@ class HolmesGPT:
         (home / ".holmes" / "config.yaml").write_text(yaml.safe_dump(config), "utf-8")
         options = ["--no-interactive", f"--model=openai/{model}", "--json-output-file=answer.json"]
         return Start(
-            [str(PROGRAMS / "holmes"), "ask", case.question, *options],
+            [str(PROGRAMS / self.name / "holmes"), "ask", case.question, *options],
             {
                 "OPENAI_API_BASE": url,
                 "OPENAI_API_KEY": "none",
@@ -87,7 +93,8 @@ class HolmesGPT:
 
 
 def install(tool: Tool) -> None:
-    places = {"UV_TOOL_DIR": str(PROGRAMS / "environments"), "UV_TOOL_BIN_DIR": str(PROGRAMS)}
+    folder = PROGRAMS / tool.name
+    places = {"UV_TOOL_DIR": str(folder / "environments"), "UV_TOOL_BIN_DIR": str(folder)}
     subprocess.run(
         ["uv", "tool", "install", "--quiet", f"--python={PYTHON}", tool.package],
         env=os.environ | places,
