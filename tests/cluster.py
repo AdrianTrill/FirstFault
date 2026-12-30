@@ -19,7 +19,11 @@ name = "logs.txt" if sys.argv[1] == "logs" else sys.argv[2].split(",")[0] + ".js
 off_limits = (here / "off-limits.txt").read_text().split()
 if "everything" in off_limits and "--all-namespaces" in sys.argv:
     name = "nothing.json"
-print((here / name).read_text(), end="")
+text = (here / name).read_text()
+for option in sys.argv:
+    if option.startswith("--tail="):
+        text = "".join(text.splitlines(keepends=True)[-int(option.removeprefix("--tail=")) :])
+print(text, end="")
 if sys.argv[1] == "get" and off_limits:
     # Like kubectl, it lists what it may, and then fails.
     for kind in off_limits:

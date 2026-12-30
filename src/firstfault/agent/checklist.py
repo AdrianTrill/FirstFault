@@ -5,15 +5,23 @@ makes sure that no suspect is dropped without a reason, that the model has read 
 cites, and that a run never ends without a lead.
 """
 
+import json
 from dataclasses import dataclass, field
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import duckdb
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 from stirrup.core.models import Tool, ToolResult
 
-from firstfault.agent.answers import Finding, Findings, Suspects, unwrap
-from firstfault.agent.evidence import problems
+from firstfault.agent.answers import (
+    MAX_SUSPECTS,
+    Explained,
+    Finding,
+    Findings,
+    Suspects,
+    unwrap,
+)
+from firstfault.agent.evidence import cited_in, problems
 
 
 class Dropped(BaseModel):
@@ -27,7 +35,7 @@ class Dropped(BaseModel):
     reason: Annotated[str, Field(description="What the evidence shows, in 1-2 sentences.")]
 
 
-class Conclusion(BaseModel):
+class Conclusion(Explained, BaseModel):
     """The smallest set of root causes that explains the incident."""
 
     root_causes: Findings
@@ -40,6 +48,42 @@ class Conclusion(BaseModel):
         bool, Field(description="False if the evidence is thin and this is only the best lead.")
     ] = True
 
+    @model_validator(mode="before")
+    @classmethod
+    def _unpack(cls, data: Any) -> Any:
+        """The model often packs its whole answer into the first field: '[...], "dropped": ...'."""
+        if not isinstance(data, dict) or not isinstance(text := data.get("root_causes"), str):
+            return data
+        for end in ("", "}"):
+            try:
+                packed = json.loads(f'{{"root_causes": {text}{end}')
+            except ValueError:
+                continue
+            return {**data, **packed}
+        return data
+
+
+class OpenConclusion(Conclusion):
+    """The root causes, unless nothing in this cluster is to blame."""
+
+    root_causes: Annotated[
+        list[Finding], Field(max_length=MAX_SUSPECTS), BeforeValidator(unwrap)
+    ] = []
+    instead: Annotated[
+        str,
+        Field(
+            description="Only if root_causes is empty: what works, or what failed outside this "
+            "cluster, in 1-3 sentences that cite rows, such as objects:12."
+        ),
+    ] = ""
+    not_found: Annotated[
+        list[str],
+        Field(
+            description="Names from the person on call that no recorded object has. Usually empty."
+        ),
+        BeforeValidator(unwrap),
+    ] = []
+
 
 @dataclass
 class Checklist:
@@ -50,6 +94,7 @@ class Checklist:
     shown: set[str]
     # The only names that can be right, if the benchmark gives them.
     candidates: frozenset[str] = frozenset()
+    form: type[Conclusion] = Conclusion
     suspects: list[Finding] = field(default_factory=list)
     leads: list[Finding] = field(default_factory=list)
 
@@ -59,6 +104,8 @@ class Checklist:
 
     def list_suspects(self) -> Tool[Suspects, None]:
         def record(listed: Suspects) -> ToolResult[None]:
+            if listed.problem:
+                return ToolResult(content=listed.problem, success=False)
             valid, found = self._sort_out(listed.suspects)
             self.suspects = valid
             if found:
@@ -76,12 +123,17 @@ class Checklist:
 
     def name_root_causes(self) -> Tool[Conclusion, None]:
         def check(conclusion: Conclusion) -> ToolResult[None]:
+            if conclusion.problem:
+                return ToolResult(content=conclusion.problem, success=False)
             valid, found = self._sort_out(conclusion.root_causes)
             named = {cause.name for cause in conclusion.root_causes}
             dropped = {suspect.name for suspect in conclusion.dropped}
             self.leads = [cause for cause in valid if cause.name not in dropped] or self.leads
             if not self.suspects:
                 found.append("List your suspects with list_suspects first.")
+            if isinstance(conclusion, OpenConclusion) and not conclusion.root_causes:
+                read = cited_in(conclusion.instead) & self.shown
+                found += [] if read else ["Name a root cause, or say in instead what rows show."]
             if both := sorted(named & dropped):
                 found.append(f"You named {', '.join(both)} as a root cause and also dropped it.")
             open_cases = [s.name for s in self.suspects if s.name not in named | dropped]
@@ -94,7 +146,7 @@ class Checklist:
         return Tool[Conclusion, None](
             name="name_root_causes",
             description="Finish the investigation with its root causes.",
-            parameters=Conclusion,
+            parameters=self.form,
             executor=check,
         )
 

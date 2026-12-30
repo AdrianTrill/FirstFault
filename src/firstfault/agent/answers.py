@@ -1,10 +1,18 @@
 """The structured answers, and the check that every claim cites rows that prove it."""
 
 import json
-from typing import Annotated, Any
+from typing import Annotated, Any, Self, cast
 
 import duckdb
-from pydantic import BaseModel, BeforeValidator, Field, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    ValidationError,
+    model_validator,
+)
 from stirrup.core.models import Tool, ToolResult
 
 from firstfault.agent.evidence import CITATION, problems, quote
@@ -41,7 +49,35 @@ Findings = Annotated[
 ]
 
 
-class Suspects(BaseModel):
+class Explained(BaseModel):
+    """Arguments that know what is wrong with them.
+
+    Stirrup only tells the model that its arguments are not valid. Without the reason, it often
+    sends the same ones again.
+    """
+
+    _problem: str = PrivateAttr("")
+
+    @property
+    def problem(self) -> str:
+        return self._problem
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _keep_the_reason(cls, data: Any, read: ModelWrapValidatorHandler[Self]) -> Self:
+        try:
+            return read(data)
+        except ValidationError as error:
+            reasons = (
+                f"{'.'.join(map(str, each['loc']))}: {each['msg']}"
+                for each in error.errors(include_url=False)
+            )
+            invalid = cast("Self", cls.model_construct())
+            invalid._problem = f"Not valid. {'; '.join(reasons)}."
+            return invalid
+
+
+class Suspects(Explained):
     """The suspects, most likely first."""
 
     suspects: Findings
