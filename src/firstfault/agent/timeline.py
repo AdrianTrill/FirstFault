@@ -38,6 +38,21 @@ EVENTS = """
     WHERE type = 'Warning' OR kind NOT IN (SELECT DISTINCT kind FROM objects)
     GROUP BY namespace, kind, base, reason
 """
+# Lines that report a problem, by kind. Without a severity, their words have to say so.
+PROBLEMS = """
+    SELECT patterns.first, patterns.last, patterns.lines, patterns.example, patterns.namespace,
+        patterns.service, logs.body, patterns.total
+    FROM (SELECT *, sum(lines) OVER (PARTITION BY namespace, service) AS total FROM log_patterns)
+        AS patterns JOIN logs ON logs.row_id = patterns.example
+    WHERE upper(patterns.severity) IN ('ERROR', 'FATAL', 'PANIC') OR patterns.status >= 500
+        OR (patterns.severity = '' AND regexp_matches(patterns.pattern,
+            '(?i)exception|refused|denied|time(d )?out|failed|cannot|can''t|unable|not found'))
+    QUALIFY row_number() OVER (
+        PARTITION BY patterns.namespace, patterns.service ORDER BY patterns.lines DESC, example
+    ) <= 4
+    ORDER BY patterns.first, example LIMIT 40
+"""
+LOG_CELL = 500
 
 
 class Entry(BaseModel, frozen=True):
@@ -60,13 +75,15 @@ def collect_entries(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
     return sorted(entries, key=lambda entry: entry.start)
 
 
-def build_timeline(connection: duckdb.DuckDBPyConnection) -> str:
+def build_timeline(connection: duckdb.DuckDBPyConnection, *, with_logs: bool = False) -> str:
     coverage = connection.execute(COVERAGE).fetchall()
     recording_start = min(
         (start for name, start, *_ in coverage if start and name in ("metrics", "logs")),
         default=datetime.min,
     )
     entries = collect_entries(connection)
+    if with_logs:
+        entries = sorted([*entries, *_problems(connection)], key=lambda entry: entry.start)
     early = [e for e in entries if e.start < recording_start + timedelta(minutes=1)]
     later = [e for e in entries if e.start >= recording_start + timedelta(minutes=1)]
     return "\n".join(
@@ -173,6 +190,24 @@ def _events(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
     ]
 
 
+def _problems(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
+    """Point at the kinds of errors in the logs, even if there is one among very many lines."""
+    return [
+        Entry(
+            start=first,
+            end=last,
+            source="log",
+            ref=f"logs:{example}",
+            text=f"{namespace}/{service} wrote {count:,} of its {total:,} lines like this: "
+            f"{_cut(body, LOG_CELL)}",
+        )
+        for first, last, count, example, namespace, service, body, total in connection.execute(
+            PROBLEMS
+        ).fetchall()
+        if first
+    ]
+
+
 def _health(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
     """Find the minute in which each service's errors, latency or traffic shifted the most."""
     rows = connection.execute("""
@@ -218,9 +253,9 @@ def _entity(namespace: str, kind: str, name: str) -> str:
     return f"{namespace or 'cluster'}/{kind}/{name}"
 
 
-def _cut(text: str) -> str:
+def _cut(text: str, length: int = CELL) -> str:
     text = " ".join(text.split())
-    return text if len(text) <= CELL else f"{text[:CELL]}..."
+    return text if len(text) <= length else f"{text[:length]}..."
 
 
 def _span(start: datetime | None, end: datetime | None) -> str:

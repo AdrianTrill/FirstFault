@@ -1,9 +1,11 @@
 """Writes the result of an investigation for people to read in a terminal."""
 
+from collections.abc import Iterable
 from textwrap import wrap
 
 import duckdb
 
+from firstfault.agent.checklist import OpenConclusion
 from firstfault.agent.evidence import CITATION
 from firstfault.agent.investigation import Result
 
@@ -31,22 +33,47 @@ SENTENCES = {
 }
 
 
-def write_report(connection: duckdb.DuckDBPyConnection, result: Result) -> str:
-    if not result.root_causes:
+def write_report(connection: duckdb.DuckDBPyConnection, result: Result, problem: str) -> str:
+    conclusion = result.conclusion
+    instead = conclusion.instead if isinstance(conclusion, OpenConclusion) else ""
+    named = conclusion.not_found if isinstance(conclusion, OpenConclusion) else []
+    if not result.root_causes and not instead:
         return "No suspect found. Try a longer period with --minutes."
-    proven = result.conclusion is not None and result.conclusion.proven
-    lines = ["ROOT CAUSE" if proven else "BEST LEAD, not proven by the evidence"]
+    lines = []
+    if unknown := [name for name in named if name in problem and not _exists(connection, name)]:
+        note = f"There is no {' or '.join(unknown)} in this cluster. This is what comes closest."
+        lines += [*_paragraph(note, ""), ""]
+    if result.root_causes:
+        proven = conclusion is not None and conclusion.proven
+        lines.append("ROOT CAUSE" if proven else "BEST LEAD, not proven by the evidence")
+    else:
+        lines += ["NOTHING IN THIS CLUSTER IS TO BLAME", "", *_paragraph(instead, "  ")]
+        lines += _evidence(connection, [match.group() for match in CITATION.finditer(instead)])
     for cause in result.root_causes:
         lines += ["", f"  {cause.name}", *_paragraph(cause.claim, "    ")]
-        lines += ["", "  Evidence"]
-        for citation in dict.fromkeys(cause.citations):
-            lines += _paragraph(f"[{citation}] {describe(connection, citation)}", "    ")
+        lines += _evidence(connection, cause.citations)
     dropped = result.conclusion.dropped if result.conclusion else []
     if dropped:
         lines += ["", "NOT THE CAUSE"]
         for other in dropped:
             lines += ["", f"  {other.name} ({other.verdict})", *_paragraph(other.reason, "    ")]
     return "\n".join([*lines, "", "All times are in UTC."])
+
+
+def _exists(connection: duckdb.DuckDBPyConnection, name: str) -> bool:
+    """Whether an object, one of its pods or a namespace has this name."""
+    row = connection.execute(
+        "SELECT 1 FROM objects WHERE $1 IN (name, namespace) OR starts_with(name, $1 || '-')",
+        [name],
+    ).fetchone()
+    return row is not None
+
+
+def _evidence(connection: duckdb.DuckDBPyConnection, citations: Iterable[str]) -> list[str]:
+    lines = ["", "  Evidence"]
+    for citation in dict.fromkeys(citations):
+        lines += _paragraph(f"[{citation}] {describe(connection, citation)}", "    ")
+    return lines
 
 
 def describe(connection: duckdb.DuckDBPyConnection, citation: str) -> str:

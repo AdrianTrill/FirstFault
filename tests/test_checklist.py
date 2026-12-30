@@ -62,6 +62,29 @@ async def test_lists_that_are_sent_as_text_are_accepted(shop: Incident, tmp_path
     assert names(outcome.answer) == [PAYMENT]
 
 
+@pytest.mark.parametrize("rest", [{}, {"proven": False}])
+async def test_an_answer_packed_into_its_first_field_is_accepted(
+    shop: Incident, tmp_path: Path, rest: dict[str, bool]
+) -> None:
+    packed = f'{json.dumps([ROOT_CAUSE])}, "dropped": {json.dumps([DROPPED])}'
+    concluded = use("name_root_causes", root_causes=packed + ("" if rest else "}"), **rest)
+
+    outcome, _ = await play(shop, tmp_path, LIST, concluded)
+
+    assert outcome.finished
+    assert names(outcome.answer) == [PAYMENT]
+
+
+async def test_the_model_is_told_what_is_wrong_with_its_arguments(
+    shop: Incident, tmp_path: Path
+) -> None:
+    nameless = {key: value for key, value in ROOT_CAUSE.items() if key != "name"}
+
+    _, model = await play(shop, tmp_path, LIST, conclude(nameless, dropped=[DROPPED]))
+
+    assert model.heard(3) == "Not valid. root_causes.0.name: Field required."
+
+
 async def test_one_bad_entry_does_not_sink_the_list(shop: Incident, tmp_path: Path) -> None:
     bad = {"name": "bank-pod-1", "claim": "It is down.", "citations": ["spans:4"]}
 

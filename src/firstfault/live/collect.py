@@ -5,13 +5,9 @@ So the loader, the graph and the agent work on a live cluster exactly as on the 
 
 import csv
 import json
-import re
 from collections.abc import Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +16,9 @@ from firstfault.live.history import (
     earlier_versions,
     event_time,
     hide_confidential,
-    plain_time,
 )
-from firstfault.live.kubectl import ClusterError, Json, Kubectl
+from firstfault.live.kubectl import Json, Kubectl
+from firstfault.live.logs import read_logs
 from firstfault.live.telemetry import Row, read_alerts, read_metrics, read_spans
 
 OBJECT_COLUMNS = ("Timestamp", "Body")
@@ -59,10 +55,8 @@ METRIC_COLUMNS = (
     "bucket_le",
     "tags",
 )
-LINES_PER_POD = 3000
-# How many logs to read at once.
-READERS = 8
-SEVERITY = re.compile(r"\b(fatal|panic|error|warn|info|debug)", re.IGNORECASE)
+# Says which logs are missing their beginning.
+CUT_LOGS = "cut_logs.json"
 SYSTEM_NAMESPACES = ("kube-system", "kube-public", "kube-node-lease", "local-path-storage")
 
 
@@ -109,6 +103,7 @@ def read_recording(recording: Path) -> list[Version]:
 
 def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> dict[str, int]:
     """Write one incident folder, and return how much of everything it holds."""
+    cut: dict[str, str] = {}
     end = datetime.now(UTC)
     start = end - timedelta(minutes=scope.minutes)
     objects = kubectl.objects()
@@ -134,7 +129,7 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
             ),
         ),
         "log lines": write_rows(
-            folder / "otel_logs_raw.tsv", LOG_COLUMNS, _logs(kubectl, scope, objects)
+            folder / "otel_logs_raw.tsv", LOG_COLUMNS, _log_rows(kubectl, scope, objects, cut)
         ),
         "spans": write_rows(
             folder / "otel_traces_raw.tsv",
@@ -142,6 +137,8 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
             read_spans(scope.jaeger, start, end) if scope.jaeger else (),
         ),
     }
+    if cut:
+        (folder / CUT_LOGS).write_text(json.dumps(cut), "utf-8")
     (folder / "metrics").mkdir()
     counts["metric values"] = write_rows(
         folder / "metrics" / "prometheus.tsv",
@@ -183,7 +180,10 @@ def _objects(versions: Iterable[Version], start: datetime) -> Iterator[Row]:
     yield from newest_old.values()
 
 
-def _logs(kubectl: Kubectl, scope: Scope, objects: Iterable[Json]) -> Iterator[Row]:
+def _log_rows(
+    kubectl: Kubectl, scope: Scope, objects: Iterable[Json], cut: dict[str, str]
+) -> Iterator[Row]:
+    """Return every line, and note in `cut` from when on a log was read if it has no beginning."""
     bodies = [*objects]
     owners = {body["metadata"].get("uid"): body for body in bodies}
     pods = [
@@ -191,40 +191,10 @@ def _logs(kubectl: Kubectl, scope: Scope, objects: Iterable[Json]) -> Iterator[R
         for body in bodies
         if body["kind"] == "Pod" and scope.covers(body["metadata"].get("namespace", ""))
     ]
-    with ThreadPoolExecutor(READERS) as readers:
-        for pod, lines in zip(
-            pods, readers.map(partial(_log_lines, kubectl, scope), pods), strict=True
-        ):
-            for line in lines:
-                time, _, message = line.partition(" ")
-                severity = SEVERITY.search(message[:200])
-                yield {
-                    "Timestamp": plain_time(time),
-                    "ServiceName": _workload(pod, owners),
-                    "k8s_namespace": pod["metadata"].get("namespace", ""),
-                    "k8s_pod_name": pod["metadata"]["name"],
-                    "SeverityText": severity.group().upper() if severity else "",
-                    "Body": message,
-                    "TraceId": "",
-                }
-
-
-def _log_lines(kubectl: Kubectl, scope: Scope, pod: Json) -> list[str]:
-    metadata = pod["metadata"]
-    statuses = pod.get("status", {}).get("containerStatuses") or []
-    restarted = any(status.get("restartCount") for status in statuses)
-    lines = []
-    for previous in (True, False) if restarted else (False,):
-        # A container that never started has no log. Its events say why.
-        with suppress(ClusterError):
-            lines += kubectl.logs(
-                metadata.get("namespace", ""),
-                metadata["name"],
-                minutes=scope.minutes,
-                lines=LINES_PER_POD,
-                previous=previous,
-            ).splitlines()
-    return lines
+    for log in read_logs(kubectl, pods, scope.minutes):
+        if log.cut:
+            cut[log.name] = log.start
+        yield from log.rows(_workload(log.pod, owners))
 
 
 def _workload(body: Json, owners: dict[str, Json]) -> str:

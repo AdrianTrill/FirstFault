@@ -10,9 +10,10 @@ import pytest
 from cluster import EDIT, Cluster, config_map, deployment, replica_sets
 from fakes import FakeModel, use
 from firstfault.agent.evidence import TABLES
+from firstfault.agent.timeline import build_timeline
 from firstfault.data.load import load_incident
-from firstfault.live import telemetry
-from firstfault.live.collect import Scope, collect, record_objects
+from firstfault.live import logs, telemetry
+from firstfault.live.collect import CUT_LOGS, Scope, collect, record_objects
 from firstfault.live.history import REVISION, earlier_versions
 from firstfault.live.investigate import Narrator, investigate
 from firstfault.live.kubectl import ClusterError, Kubectl
@@ -149,6 +150,41 @@ def test_logs_belong_to_the_deployment_behind_the_pod(
     assert rows == [(EDIT, "web", "web-2-abc12", "ERROR", "ERROR cannot reach cart:81")]
 
 
+def test_one_odd_line_among_thousands_is_pointed_out(cluster: Cluster, tmp_path: Path) -> None:
+    lines = [f"{EDIT} INFO GET /cart/{number} took {number} ms" for number in range(9000)]
+    lines[4000] = f"{EDIT} ERROR No free connection after 30s"
+    (cluster.folder / "logs.txt").write_text("\n".join(lines))
+
+    collect(Kubectl(), SCOPE, tmp_path / "incident", tmp_path / "recording.jsonl")
+
+    with open_locked(load_incident(tmp_path / "incident", tmp_path)) as connection:
+        patterns = connection.execute("SELECT lines, pattern FROM log_patterns ORDER BY lines")
+        assert patterns.fetchall() == [
+            (1, "ERROR No free connection after #"),
+            (8999, "INFO GET /cart/# took # ms"),
+        ]
+        odd = "shop/web wrote 1 of its 9,000 lines like this: ERROR No free connection after 30s"
+        assert f"[logs:4001] log: {odd}" in build_timeline(connection, with_logs=True)
+    assert not (tmp_path / "incident" / CUT_LOGS).exists()
+
+
+@pytest.mark.anyio
+async def test_the_model_is_told_which_logs_are_missing_their_beginning(
+    cluster: Cluster, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logs, "LINES_PER_POD", 2)
+    monkeypatch.setattr(logs, "SHARED_LINES", 5)
+    lines = [f"2025-01-01T10:00:0{second}Z INFO tick" for second in range(9)]
+    (cluster.folder / "logs.txt").write_text("\n".join(lines))
+    model = FakeModel()
+
+    counts = collect(Kubectl(), SCOPE, tmp_path / "incident", tmp_path / "recording.jsonl")
+    await investigate(tmp_path / "incident", "", model, Narrator(tmp_path / "run.jsonl"), 1)
+
+    assert counts["log lines"] == 5
+    assert "shop/web-2-abc12, before 2025-01-01 10:00:04" in str(model.calls[0][0][1].content)
+
+
 def test_a_cluster_that_cannot_be_read_is_reported_in_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -197,6 +233,38 @@ async def test_the_report_names_the_cause_with_its_evidence(
     assert "objects:1" not in answer.replay.rows
     signals = [node.vitals.signal for node in answer.replay.nodes if node.id == WEB]
     assert [signal and signal.measure for signal in signals] == ["errors logged"]
+
+
+@pytest.mark.anyio
+async def test_nothing_is_blamed_if_everything_works(
+    connection: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    [row] = connection.execute("SELECT row_id FROM changes WHERE field LIKE '%CART%'").fetchall()
+    suspect = {"name": WEB, "claim": "It was edited.", "citations": [f"changes:{row[0]}"]}
+    dropped = [{"name": WEB, "verdict": "unrelated", "reason": "It works."}]
+    model = FakeModel(
+        use("list_suspects", suspects=[suspect]),
+        use("name_root_causes", dropped=dropped, instead="It works."),
+        use(
+            "name_root_causes",
+            dropped=dropped,
+            instead=f"The new address answers, see changes:{row[0]}.",
+            not_found=["cart", "web", "bank"],
+        ),
+    )
+
+    answer = await investigate(
+        tmp_path / "incident", "web can't reach cart", model, Narrator(tmp_path / "run.jsonl"), 40
+    )
+
+    assert "say in instead what rows show" in model.heard(2)
+    assert answer.report.startswith(
+        "There is no cart in this cluster. This is what comes closest.\n\n"
+        "NOTHING IN THIS CLUSTER IS TO BLAME\n\n"
+        "  The new address answers"
+    )
+    assert "env[CART_ADDR].value: cart:80 -> cart:81" in " ".join(answer.report.split())
+    assert answer.replay is None
 
 
 def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> None:

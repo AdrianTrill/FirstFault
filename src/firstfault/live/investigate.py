@@ -8,16 +8,23 @@ import typer
 from stirrup.core.models import AssistantMessage, ToolCall
 
 from firstfault.agent.answers import MAX_SUSPECTS, unwrap
-from firstfault.agent.checklist import Checklist
+from firstfault.agent.checklist import Checklist, OpenConclusion
 from firstfault.agent.graph import build_graph
 from firstfault.agent.investigation import PROMPTS, Case, tick_off, write_briefing
 from firstfault.agent.timeline import build_timeline
 from firstfault.data.load import load_incident
+from firstfault.live.collect import CUT_LOGS
 from firstfault.live.report import WIDTH, write_report
 from firstfault.model import Conversations
 from firstfault.report.replay import Replay, build_replay
 from firstfault.sandbox.database import open_locked
 from firstfault.transcript import Transcript
+
+ADVICE = Path(__file__).with_name("live.txt").read_text("utf-8")
+CUT = """These logs are longer than what could be read. What is missing may still have happened:
+{logs}
+
+"""
 
 
 class Narrator(Transcript):
@@ -35,7 +42,8 @@ class Narrator(Transcript):
 @dataclass(frozen=True)
 class Answer:
     report: str
-    # Missing if it ran out of turns, because then the suspects have no verdicts.
+    # Missing if nothing is to blame, or if it ran out of turns, because then the suspects have no
+    # verdicts.
     replay: Replay | None
 
 
@@ -44,7 +52,8 @@ async def investigate(
 ) -> Answer:
     """Work on one collected incident."""
     with open_locked(load_incident(incident, incident / "databases")) as connection:
-        briefing = write_briefing(build_timeline(connection), with_edits_rule=False)
+        timeline = build_timeline(connection, with_logs=True)
+        briefing = write_briefing(timeline, with_edits_rule=False) + _missing_logs(incident)
         if problem:
             briefing += f"The person on call says: {problem}\n\n"
         case = Case(
@@ -55,16 +64,25 @@ async def investigate(
             transcript=transcript,
             max_turns=max_turns,
         )
-        task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS)
-        result = await tick_off(case, task, Checklist(connection, case.shown))
+        task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS) + ADVICE
+        checklist = Checklist(connection, case.shown, form=OpenConclusion)
+        result = await tick_off(case, task, checklist)
         return Answer(
-            report=write_report(connection, result),
+            report=write_report(connection, result, problem),
             replay=build_replay(
                 incident.name, transcript.path, connection, suspects=result.suspects
             )
-            if result.finished
+            if result.finished and result.root_causes
             else None,
         )
+
+
+def _missing_logs(incident: Path) -> str:
+    path = incident / CUT_LOGS
+    if not path.exists():
+        return ""
+    starts = json.loads(path.read_text("utf-8"))
+    return CUT.format(logs="\n".join(f"{pod}, before {start}" for pod, start in starts.items()))
 
 
 def _question(call: ToolCall) -> str:
