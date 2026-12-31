@@ -48,8 +48,19 @@ def unwrap(given: Any) -> Any:
     return json.loads(given) if isinstance(given, str) else given
 
 
+def once(findings: list[Finding]) -> list[Finding]:
+    """The model sometimes names the same entity twice."""
+    first: dict[str, Finding] = {}
+    for finding in findings:
+        first.setdefault(finding.name, finding)
+    return [*first.values()]
+
+
 Findings = Annotated[
-    list[Finding], Field(min_length=1, max_length=MAX_SUSPECTS), BeforeValidator(unwrap)
+    list[Finding],
+    Field(min_length=1, max_length=MAX_SUSPECTS),
+    BeforeValidator(unwrap),
+    AfterValidator(once),
 ]
 
 

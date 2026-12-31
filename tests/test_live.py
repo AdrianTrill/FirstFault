@@ -7,6 +7,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from stirrup.core.models import AssistantMessage, ToolCall
 
 from cluster import EDIT, Cluster, config_map, deployment, plain, replica_sets
 from fakes import FakeModel, use
@@ -350,6 +351,31 @@ async def test_a_conclusion_that_forgets_a_suspect_counts_if_the_turns_run_out(
 
     assert answer.report.startswith("NO FAULT FOUND IN THIS CLUSTER\n\n  The new address answers")
     assert 'It logs "ready".' in answer.report
+
+
+@pytest.mark.anyio
+async def test_the_page_shows_the_same_answer_as_the_terminal(
+    connection: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    [row] = connection.execute("SELECT row_id FROM changes WHERE field LIKE '%CART%'").fetchall()
+    web = {"name": WEB, "claim": "It was edited.", "citations": [f"changes:{row[0]}"]}
+    flags = {"name": FLAGS, "claim": "It was edited.", "citations": ["changes:1"]}
+    broken = ToolCall.from_provider(provider_id="1", name="name_root_causes", arguments="{web")
+    model = FakeModel(
+        use("run_sql", sql="SELECT row_id FROM changes"),
+        use("list_suspects", suspects=[web, flags]),
+        AssistantMessage(blocks=[broken]),
+        use("name_root_causes", root_causes=[web]),
+        use("name_root_causes", root_causes=[flags | {"citations": ["events:999"]}]),
+    )
+
+    answer = await investigate(
+        tmp_path / "incident", "", model, Narrator(tmp_path / "run.jsonl"), max_turns=5
+    )
+
+    assert f"ROOT CAUSE\n\n  {WEB}" in answer.report
+    assert answer.replay
+    assert [cause.name for cause in answer.replay.root_causes] == [WEB]
 
 
 def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> None:

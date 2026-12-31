@@ -75,6 +75,15 @@ async def test_an_answer_packed_into_its_first_field_is_accepted(
     assert names(outcome.answer) == [PAYMENT]
 
 
+async def test_a_cause_that_is_named_twice_counts_once(shop: Incident, tmp_path: Path) -> None:
+    again = ROOT_CAUSE | {"claim": "The same, in other words."}
+
+    outcome, _ = await play(shop, tmp_path, LIST, conclude(ROOT_CAUSE, again, dropped=[DROPPED]))
+
+    assert names(outcome.answer) == [PAYMENT]
+    assert "in other words" not in str(outcome.answer)
+
+
 async def test_the_model_is_told_what_is_wrong_with_its_arguments(
     shop: Incident, tmp_path: Path
 ) -> None:

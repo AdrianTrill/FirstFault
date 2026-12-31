@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 import duckdb
-from pydantic import BaseModel, BeforeValidator, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
 from stirrup.core.models import Tool, ToolResult
 
 from firstfault.agent.answers import (
@@ -20,6 +20,7 @@ from firstfault.agent.answers import (
     Findings,
     Suspects,
     Text,
+    once,
     unwrap,
 )
 from firstfault.agent.evidence import cited_in, problems
@@ -68,7 +69,10 @@ class OpenConclusion(Conclusion):
     """The root causes, unless nothing in this cluster is to blame."""
 
     root_causes: Annotated[
-        list[Finding], Field(max_length=MAX_SUSPECTS), BeforeValidator(unwrap)
+        list[Finding],
+        Field(max_length=MAX_SUSPECTS),
+        BeforeValidator(unwrap),
+        AfterValidator(once),
     ] = []
     instead: Annotated[
         Text,

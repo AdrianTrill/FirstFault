@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterator, Sequence
+from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -121,14 +122,15 @@ def build_replay(
     connection: duckdb.DuckDBPyConnection,
     baseline: Sequence[RunRecord] = (),
     suspects: Sequence[Finding] = (),
+    conclusion: OpenConclusion | None = None,
 ) -> Replay:
-    """Without given suspects, take them as the model listed them."""
+    """Without given suspects and conclusion, take them as the model wrote them."""
     lines = [json.loads(line) for line in transcript.read_text("utf-8").splitlines()]
     # Earlier lists and conclusions were sent back or replaced.
     listed_at, listed = [*_calls(lines, "list_suspects")][-1]
     concluded = [OpenConclusion.model_validate(it) for _, it in _calls(lines, "name_root_causes")]
     suspects = suspects or Suspects.model_validate(listed).suspects
-    conclusion = [each for each in concluded if not each.problem][-1]
+    conclusion = conclusion or [each for each in concluded if not each.problem][-1]
     graph = build_graph(connection)
     causes = [cause.name for cause in conclusion.root_causes]
     named = [*causes, *(suspect.name for suspect in suspects)]
@@ -193,7 +195,9 @@ def _calls(lines: Sequence[Line], tool: str) -> Iterator[tuple[int, Any]]:
     for number, line in enumerate(lines):
         for block in line["content"]["blocks"] if line["kind"] == "assistant" else ():
             if "arguments" in block and block["name"] == tool:
-                yield number, json.loads(block["arguments"])
+                # The model may have sent something else than JSON, and then tried again.
+                with suppress(json.JSONDecodeError):
+                    yield number, json.loads(block["arguments"])
 
 
 def _judge(

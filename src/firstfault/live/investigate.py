@@ -75,12 +75,17 @@ async def investigate(
         task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS) + advice
         checklist = Checklist(connection, case.shown, form=OpenConclusion)
         result = await tick_off(case, task, checklist)
+        concluded = result.conclusion
         return Answer(
             report=write_report(connection, result, problem, gaps.logs),
             replay=build_replay(
-                incident.name, transcript.path, connection, suspects=result.suspects
+                incident.name,
+                transcript.path,
+                connection,
+                suspects=result.suspects,
+                conclusion=concluded,
             )
-            if result.finished and result.root_causes
+            if isinstance(concluded, OpenConclusion) and concluded.root_causes
             else None,
         )
 
