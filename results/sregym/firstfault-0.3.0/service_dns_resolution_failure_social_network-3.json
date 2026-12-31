@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "service_dns_resolution_failure_social_network",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The Social Network compose path is broken: kube-system/ConfigMap/coredns's Corefile was edited at\n  20:32:51 to insert a template that answers NXDOMAIN for user-service.social-\n  network.svc.cluster.local, so clients cannot resolve user-service. compose-post-service and nginx-\n  thrift therefore fail to resolve the host (HTTP 500 on /wrk2-api/post/compose from 20:33:10) and\n  the user-service blackbox probe drops to 0, even though the user-service pod and its Service\n  endpoint are healthy.\n\nROOT CAUSE\n\n  kube-system/ConfigMap/coredns\n    At 20:32:51 the CoreDNS Corefile was edited to add `template ANY ANY user-service.social-\n    network.svc.cluster.local { match \"^user-service.social-network.svc.cluster.local\\.$\" rcode\n    NXDOMAIN fallthrough }` ahead of the `kubernetes cluster.local` plugin, so CoreDNS now answers\n    NXDOMAIN for the user-service name. As a result compose-post-service gets 'getaddrinfo() <Host:\n    user-service Port: 9090> Temporary failure in name resolution' and 'Failed to connect user-\n    service-client', nginx-thrift logs 'Could not resolve host for client socket',\n    /wrk2-api/post/compose returns HTTP 500, and the blackbox probe of user-service.social-\n    network:9090 drops to 0 although the user-service pod and endpoint are healthy.\n\n  Evidence\n    [changes:117] 20:32:51 kube-system/ConfigMap/coredns updated data.Corefile: (not recorded) ->\n    .:53 { errors health { lameduck 5s } ready template ANY ANY user-service.social-\n    network.svc.cluster.local { match \"^user-service.social-network.svc.cluster.loca...\n    [objects:47] kube-system/ConfigMap/coredns as it was at 20:32:51\n    [objects:48] kube-system/ConfigMap/coredns as it was at 20:34:51\n    [logs:2] 20:33:05 compose-post-service logged: Thrift: Thu Dec 31 20:33:05 2026 TSocket::open()\n    getaddrinfo() <Host: user-service Port: 9090>Temporary failure in name resolution\n    [logs:3] 20:33:05 compose-post-service logged: [2026-Dec-31 20:33:05.350466] <error>:\n    (ClientPool.h:114:Pop) Failed to connect user-service-client\n    [logs:2265] 20:33:05 nginx-thrift logged: 2026/12/31 20:33:05 [error] 16#16: *21 [lua]\n    compose.lua:62: ComposePost(): compost_post failure: Could not resolve host for client socket.,\n    client: 10.244.162.150, server: localhost, request: \"POST http://loca...\n    [metrics:4318] 20:34:00 probe_success of = 0.0\n    [spans:175] 20:33:10 nginx-web-server /wrk2-api/post/compose: Error after 5.0 ms\n    [spans:117] 20:32:56 nginx-web-server /wrk2-api/post/compose: Unset after 6.0 ms\n\nPOSSIBLE FIX, not tried\n\n  Remove the `template ANY ANY user-service.social-network.svc.cluster.local { match \"^user-\n  service.social-network.svc.cluster.local\\.$\" rcode NXDOMAIN fallthrough }` block from kube-\n  system/ConfigMap/coredns data.Corefile, restoring the standard plugin set (errors, health, ready,\n  kubernetes cluster.local ..., prometheus, forward, cache, loop, reload, loadbalance). CoreDNS's\n  `reload` plugin will pick the corrected Corefile up within a minute, or restart kube-\n  system/Deployment/coredns; user-service then resolves again to 10.96.87.162 and the probe and\n  compose requests recover.\n\nNOT THE CAUSE\n\n  kube-system/Deployment/coredns (symptom)\n    It was only restarted at 20:32:51 (changes:118) so the edited Corefile would be loaded; its two\n    pods are Ready (objects:272, objects:273) and resolve every other name correctly (all other\n    probes are 1 at 20:34). The bad configuration is in the ConfigMap it mounts.\n\n  social-network/Deployment/user-service (symptom)\n    Its pod user-service-7b68c97449-cl2ch is Ready with 0 restarts (objects:335) and started its\n    server at 20:32:32 (logs:3658) after user-mongodb came up; it served Composer successfully at\n    20:32:56 (spans:117, HTTP 200) and never receives a request after 20:33 because its name no\n    longer resolves.\n\n  social-network/Service/user-service (symptom)\n    Its EndpointSlice still has a ready endpoint 10.244.195.203:9090 (objects:229), so only name\n    resolution is broken; the probe fails because it resolves user-service.social-network to an\n    NXDOMAIN answer (metrics:4318).\n\n  social-network/Deployment/compose-post-service (symptom)\n    Its 'Failed to connect user-service-client' and getaddrinfo errors (logs:2, logs:3) start at\n    20:33:05, right after the CoreDNS edit, and are a direct consequence of user-service not\n    resolving; the pod is Ready and its other calls (media, text, unique-id, url-shorten) succeed\n    (spans:175).\n\nRead: 520 objects, 714 events and 3,722 log lines, from 20:32:16 to 20:34:54. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 175.4,
+  "input_tokens": 382292,
+  "output_tokens": 15799,
+  "public_cost_usd": 0.0215,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

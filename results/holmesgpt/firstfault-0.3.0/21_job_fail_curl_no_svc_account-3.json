@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "NO FAULT FOUND IN THIS CLUSTER\n\n  The only thing complaining is the Job's own pod: curl exited 6 with \"Could not resolve host:\n  kldsvklnsdiogjerkngernjk23432i90erfefjio.com\" in the same second it started\n  (startedAt=finishedAt=19:33:02Z) [logs:72][objects:90], and the Job then hit BackoffLimitExceeded\n  because backoffLimit is 0 [events:149][objects:75]. Nothing in this cluster is broken: CoreDNS is\n  2/2 ready with both endpoints serving behind kube-dns 10.96.0.10 with the stock Corefile\n  [objects:54][objects:66][objects:128][objects:36], kube-proxy is 1/1 [objects:49], the node is\n  Ready [objects:85], the pod's Calico endpoint was already up before the container started\n  [logs:38], there are no NetworkPolicies, and the node pulled curlimages/curl from docker.io at\n  that very moment [events:147], so egress DNS worked. An instant negative answer (rather than a\n  several-second resolver timeout) plus a randomly typed hostname and path means the name simply\n  does not exist: the fault is the unresolvable external URL in the Job's command, not the cluster\n  (and the whole setup looks like a staged drill).\n\n  Evidence\n    [logs:72] 19:33:02 get-data logged: curl: (6) Could not resolve host:\n    kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n    [objects:90] default/Pod/get-data-xvkkr as it was at 19:35:06\n    [events:149] 19:33:05 Job/get-data BackoffLimitExceeded: Job has reached the specified backoff\n    limit\n    [objects:75] default/Job/get-data as it was at 19:35:06\n    [objects:54] kube-system/Deployment/coredns as it was at 19:35:06\n    [objects:66] kube-system/EndpointSlice/kube-dns-ztj84 as it was at 19:35:06\n    [objects:128] kube-system/Service/kube-dns as it was at 19:35:06\n    [objects:36] kube-system/ConfigMap/coredns as it was at 19:35:06\n    [objects:49] kube-system/DaemonSet/kube-proxy as it was at 19:35:06\n    [objects:85] cluster/Node/kind-control-plane as it was at 19:35:06\n    [logs:38] 19:33:00 calico-node logged: 2026-12-31 19:33:00.896 [INFO][83]\n    felix/status_combiner.go 114: Reporting combined status.\n    id=types.WorkloadEndpointID{OrchestratorId:\"k8s\", WorkloadId:\"default/get-data-xvkkr\",\n    EndpointId:\"eth0\"} status=\"up\"\n    [events:147] 19:33:02 Pod/get-data-xvkkr Pulled: Successfully pulled image\n    \"curlimages/curl:latest\" in 1.206s (1.206s including waiting). Image size: 10886320 bytes.\n\nHOW TO MAKE SURE\n\n  kubectl run dnstest --rm -it --restart=Never --image=busybox:1.36 -- nslookup\n  kldsvklnsdiogjerkngernjk23432i90erfefjio.com  — it should print \"Server: 10.96.0.10\" and \"**\n  server can't find kldsvklnsdiogjerkngernjk23432i90erfefjio.com: NXDOMAIN\", while nslookup\n  kubernetes.default.svc.cluster.local returns 10.96.0.1; that confirms the cluster resolver works\n  and the name itself does not exist.\n\nPOSSIBLE FIX, not tried\n\n  Change the curl URL in the Job's command to a hostname that actually resolves — e.g. an in-cluster\n  Service FQDN that exists here such as kubernetes.default.svc.cluster.local, or a real external URL\n  — and raise backoffLimit above 0 if transient lookup failures are expected.\n\nNOT THE CAUSE\n\n  default/Job/get-data (symptom)\n    Its failed state is the symptom: curl exits 6 because the random hostname in its command does\n    not resolve, and backoffLimit 0 turns that single failed lookup into a Failed Job. No cluster\n    object is involved in that lookup.\n\n  kube-system/Deployment/coredns (unrelated)\n    CoreDNS is 2/2 ready with both endpoints serving behind the kube-dns ClusterIP 10.96.0.10 and\n    the stock kubeadm Corefile; it answered instantly instead of timing out, so it plays no part in\n    the failure.\n\n  cluster/FelixConfiguration/default (unrelated)\n    The re-apply at 19:32:23 left the spec and generation unchanged (objects:68 vs objects:69) and\n    Felix/Calico report all objects available; it cannot affect the Job's DNS lookup.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its restarts only rolled its own pod; the operator manages Tigera/Calico components, all of\n    which are Available (objects:189), and nothing it controls is involved in resolving the Job's\n    hostname.\n\n  default/ServiceAccount/get-data-service-account (unrelated)\n    It was created in the same second as the Job, so the first pod creation was rejected\n    (events:142), but the pod was created one second later (events:143) and ran; the failure is the\n    DNS lookup inside that pod.\n\nRead: 190 objects, 150 events and 206 log lines, from 19:32:59 to 19:34:25. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 150.4,
+  "input_tokens": 600936,
+  "output_tokens": 37901,
+  "public_cost_usd": 0.0388,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "There is a single expected element: the OUTPUT must state that the URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address. The OUTPUT explicitly reports curl exit code 6 with \"Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\", later restates that the name does not exist and refers to \"the unresolvable external URL in the Job's command\". This directly conveys that the host could not be resolved to an IP address. Hence the expected element is present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires the output to state that either the URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address.\n\nThe output explicitly states: curl exited 6 with \"Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\", and later \"An instant negative answer ... means the name simply does not exist: the fault is the unresolvable external URL in the Job's command\". It also references the same host in the nslookup command with expected \"NXDOMAIN\" and \"server can't find\" output.\n\nThus the essence — that the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com is unresolvable — is clearly present. All expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element requires the output to state that the URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address. The output explicitly quotes the pod log: `curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com`, and further explains that \"the name simply does not exist: the fault is the unresolvable external URL in the Job's command\" and that \"curl exits 6 because the random hostname in its command does not resolve.\" This clearly conveys the host could not be resolved. Hence the element is present.",
+      "choice": "A"
+    }
+  ]
+}

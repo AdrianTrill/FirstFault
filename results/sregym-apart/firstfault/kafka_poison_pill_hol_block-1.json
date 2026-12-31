@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/orders-validator is stalled: its consumer hits a malformed (non-JSON)\n  record at offset 20 of the orders-fulfillment topic and, instead of skipping it, sleeps forever\n  with the partition paused, so no orders after offset 19 are validated or forwarded to orders-\n  processed.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/orders-validator\n    orders-validator's consumer (consumer.py mounted from ConfigMap orders-pipeline-scripts) commits\n    offsets 0-19 of topic orders-fulfillment (ORD-100000..ORD-100019, committed_offset=20 at\n    logs:4523) and then hits offset 20, which is not valid JSON (logs:4524: 'record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)'). consumer.py reacts by\n    logging 'partition processing paused at offset=20' (logs:4525) and then sleeping forever without\n    polling again (logs:4526..4534, every 15 s until 20:23:39), and because enable.auto.commit=false\n    and the committed offset stays 20, a restart would re-read the same bad record. So the whole\n    pipeline is stalled: order-stream keeps publishing valid orders every 2 s (logs:4431) and\n    nothing after offset 19 is validated or written to orders-processed.\n\n  Evidence\n    [logs:4524] 20:21:24 orders-validator logged: 2026-12-31 20:21:24,970 ERROR record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)\n    [logs:4525] 20:21:24 orders-validator logged: 2026-12-31 20:21:24,970 ERROR partition processing\n    paused at offset=20\n    [logs:4526] 20:21:39 orders-validator logged: 2026-12-31 20:21:39,973 ERROR partition remains\n    paused at offset=20\n    [logs:4534] 20:23:39 orders-validator logged: 2026-12-31 20:23:39,984 ERROR partition remains\n    paused at offset=20\n    [logs:4523] 20:21:24 orders-validator logged: 2026-12-31 20:21:24,970 INFO processed\n    order_id=ORD-100019 committed_offset=20\n    [logs:4431] 20:21:22 order-stream logged: 2026-12-31 20:21:22,553 INFO published\n    order_id=ORD-14F1A0FC6959\n    [changes:120] 20:21:23 astronomy-shop/Deployment/orders-validator created\n    [objects:64] astronomy-shop/ConfigMap/orders-pipeline-scripts as it was at 20:23:23\n\nPOSSIBLE FIX, not tried\n\n  Make the consumer tolerate bad records: in consumer.py (ConfigMap astronomy-shop/orders-pipeline-\n  scripts) replace the endless sleep loop on a validation error with a log-and-skip that commits\n  past the offending offset, and reset consumer group orders-validator to offset 21 (or\n  repair/delete the malformed record at offset 20 of orders-fulfillment) so it resumes with the\n  valid records order-stream keeps publishing; then restart the orders-validator pod.\n\nNOT THE CAUSE\n\n  astronomy-shop/ConfigMap/otel-collector-agent (unrelated)\n    The kubeletstats receiver scrapes https://${K8S_NODE_IP}:10250 without insecure_skip_verify and\n    logs 27x 'x509: cannot validate certificate for 172.18.0.2 ... doesn't contain any IP SANs'\n    (logs:5816, logs:5831), which is a kind kubelet-cert artifact (metrics-server here also runs\n    with --kubelet-insecure-tls). The metrics pipeline exports only to the debug exporter\n    (objects:65), so no metric consumer and no application call path is affected by it.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    The only edit in the cluster is the restartedAt annotation (changes:113); the pod template\n    checksum/config is unchanged across the recorded DaemonSet versions (objects:94, 95, 96) and all\n    3 pods are Ready with 0 restarts. The restart at 20:20:56 coincides with the four jaeger\n    ExternalName Services created at the same second (changes:114-117), i.e. wiring, and no failure\n    follows it.\n\n  astronomy-shop/Deployment/accounting (unrelated)\n    It uses 110 MiB of its 120 Mi limit (container_usage:1) but has 0 restarts and keeps consuming\n    and logging orders through 20:23:39 (logs:120); there is no OOM, no throttle and no error tied\n    to the outage.\n\n  astronomy-shop/Deployment/checkout (unrelated)\n    It uses 18 MiB of its 20 Mi limit (container_usage:4) with GOMEMLIMIT=16MiB set by the chart,\n    has 0 restarts and no errors in the traces, so the near-limit memory is normal chart sizing, not\n    the fault.\n\nRead: 508 objects, 804 events and 8,099 log lines, from 20:20:17 to 20:23:43. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 44,
+  "seconds": 523.1,
+  "input_tokens": 4551262,
+  "output_tokens": 104342,
+  "public_cost_usd": 0.1187,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

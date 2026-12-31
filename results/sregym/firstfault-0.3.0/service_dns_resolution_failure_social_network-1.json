@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "service_dns_resolution_failure_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The user-service Service in social-network is unreachable because CoreDNS was changed to return\n  NXDOMAIN for user-service.social-network.svc.cluster.local: the kube-system/coredns Corefile got a\n  `template ... rcode NXDOMAIN` rule at 20:32:51, so compose-post-service (and the blackbox probe)\n  get name-resolution failures on user-service:9090, nginx-thrift's compose endpoint returns 500,\n  and user-service — which is running and ready — receives no traffic.\n\nROOT CAUSE\n\n  kube-system/ConfigMap/coredns\n    The Corefile was edited at 20:32:51 to add a `template ANY ANY user-service.social-\n    network.svc.cluster.local` rule whose `match` regex matches that exact FQDN and returns `rcode\n    NXDOMAIN` (no real fallthrough for a matched name), so CoreDNS refuses to resolve the user-\n    service Service name. Every resolver in the cluster gets NXDOMAIN: compose-post-service logs\n    `TSocket::open() getaddrinfo() <Host: user-service Port: 9090>Temporary failure in name\n    resolution` / `Failed to connect user-service-client` from 20:33:05 (logs:2, logs:3), nginx-\n    thrift logs `ComposePost(): compost_post failure: Could not resolve host for client socket`\n    (logs:2265), and the blackbox probe of user-service.social-network:9090 fails at the DNS step\n    with probe_ip_protocol=0 and probe_ip_addr_hash=0 (metrics:4318, metrics:4214, metrics:4266)\n    after passing at 20:33:00 (metrics:4305).\n\n  Evidence\n    [changes:117] 20:32:51 kube-system/ConfigMap/coredns updated data.Corefile: (not recorded) ->\n    .:53 { errors health { lameduck 5s } ready template ANY ANY user-service.social-\n    network.svc.cluster.local { match \"^user-service.social-network.svc.cluster.loca...\n    [objects:47] kube-system/ConfigMap/coredns as it was at 20:32:51\n    [objects:48] kube-system/ConfigMap/coredns as it was at 20:34:51\n    [logs:2] 20:33:05 compose-post-service logged: Thrift: Thu Dec 31 20:33:05 2026 TSocket::open()\n    getaddrinfo() <Host: user-service Port: 9090>Temporary failure in name resolution\n    [logs:3] 20:33:05 compose-post-service logged: [2026-Dec-31 20:33:05.350466] <error>:\n    (ClientPool.h:114:Pop) Failed to connect user-service-client\n    [logs:2265] 20:33:05 nginx-thrift logged: 2026/12/31 20:33:05 [error] 16#16: *21 [lua]\n    compose.lua:62: ComposePost(): compost_post failure: Could not resolve host for client socket.,\n    client: 10.244.162.150, server: localhost, request: \"POST http://loca...\n    [metrics:4318] 20:34:00 probe_success of = 0.0\n    [metrics:4214] 20:34:00 probe_ip_addr_hash of = 0.0\n    [metrics:4266] 20:34:00 probe_ip_protocol of = 0.0\n\n  kube-system/Deployment/coredns\n    The Deployment was restarted at 20:32:51 in the same minute as the Corefile edit so the new\n    template would be loaded (changes:118); the resulting pods are Ready with 0 restarts, so the\n    restart only applied the ConfigMap change and is not itself the fault.\n\n  Evidence\n    [changes:118] 20:32:51 kube-system/Deployment/coredns updated\n    spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt: (not set) ->\n    2026-12-31T20:32:51Z\n    [events:702] 20:32:51 ReplicaSet/coredns-7cf4b4bf66 SuccessfulCreate: Created pod:\n    coredns-7cf4b4bf66-p5cpg\n    [objects:272] kube-system/Pod/coredns-7cf4b4bf66-p5cpg as it was at 20:34:51\n\nPOSSIBLE FIX, not tried\n\n  Remove the `template ANY ANY user-service.social-network.svc.cluster.local { match ... rcode\n  NXDOMAIN fallthrough }` block from the kube-system/coredns ConfigMap Corefile (restore the\n  previous Corefile that had no template rule, as in objects:46), then restart/roll the coredns\n  Deployment so it reloads. After that user-service resolves again via the kubernetes plugin and its\n  EndpointSlice 10.244.195.203:9090 (objects:229), which is healthy, and the compose path recovers.\n\nNOT THE CAUSE\n\n  social-network/Deployment/user-service (symptom)\n    Its only errors are the 20:32:21-20:32:30 mongodb index retries while user-mongodb was still\n    starting; it then logged `Starting the user-service server ...` (logs:3658), its pod is ready\n    with 0 restarts, the probe passed at 20:33:00 (metrics:4305), and it logged nothing after\n    20:32:50 because no request can resolve its name. Its Service has a healthy endpoint\n    10.244.195.203:9090 (objects:229), so the process is fine and only DNS is broken.\n\n  social-network/Deployment/user-mongodb (unrelated)\n    It began listening at 20:32:30 (logs:3620) and then built the index for user-service (logs:3630)\n    and accepted its connections; the brief startup delay was already over before the outage began\n    at 20:33:05.\n\n  social-network/Deployment/nginx-thrift (symptom)\n    Its 1,089 HTTP 500s on /wrk2-api/post/compose and the ComposePost failure are downstream of\n    compose-post-service failing to resolve user-service; its own probe succeeds again at 20:34:00\n    (metrics:4311).\n\nRead: 520 objects, 714 events and 3,722 log lines, from 20:32:16 to 20:34:54. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 163.5,
+  "input_tokens": 266823,
+  "output_tokens": 9588,
+  "public_cost_usd": 0.0135,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

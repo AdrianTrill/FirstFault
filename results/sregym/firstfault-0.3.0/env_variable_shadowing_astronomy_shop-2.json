@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "env_variable_shadowing_astronomy_shop",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/frontend-proxy fails all requests with HTTP 503 \"no healthy upstream\"\n  because its FRONTEND_HOST env var was changed from frontend to frontend-v1 at 20:35:00 and no\n  Service called frontend-v1 exists, leaving Envoy's frontend cluster with no endpoints (which in\n  turn makes load-generator fail ~50% and fires HighRequestErrorRate alerts).\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/frontend-proxy\n    At 20:35:00 FRONTEND_HOST was changed from frontend to frontend-v1 and added as a second, last\n    entry in the container env list (objects:261), so the effective value becomes frontend-v1. No\n    Service named frontend-v1 exists (only astronomy-shop/Service/frontend at objects:389), so\n    Envoy's STRICT_DNS cluster 'frontend' has no endpoints: every request through frontend-proxy now\n    returns HTTP 503 with response_flags UH (no healthy upstream), e.g. spans:345 and spans:131,\n    starting after the last good request at 20:35:00.578 (spans:13). This drives frontend-proxy to\n    100% errors (service_health:17) and load-generator to ~50% failures (service_health:21), with\n    HighRequestErrorRate alerts on all frontend endpoints (alerts:1).\n\n  Evidence\n    [changes:126] 20:35:00 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].env[FRONTEND_HOST].value: frontend -> frontend-v1\n    [objects:261] astronomy-shop/Pod/frontend-proxy-8f6896489-xrdhw as it was at 20:37:00\n    [spans:13] 20:35:00 frontend-proxy GET: Unset after 35.0 ms\n    [spans:345] 20:37:04 frontend-proxy POST: Error after 0.0 ms\n    [spans:131] 20:37:03 frontend-proxy GET: Error after 0.0 ms\n    [service_health:17] 20:37 frontend-proxy: 111 calls, 111 errors, p95 5.0 ms\n    [service_health:21] 20:37 load-generator: 223 calls, 111 errors, p95 5.0 ms\n    [alerts:1] 20:34:26 alert HighRequestErrorRate: Endpoint GET /api/products/1YMWWN1N4O in\n    astronomy-shop has an elevated failure ratio (current: 1.00).\n\nPOSSIBLE FIX, not tried\n\n  In the frontend-proxy Deployment, remove the duplicate FRONTEND_HOST=frontend-v1 entry and set\n  FRONTEND_HOST back to frontend (the existing Service astronomy-shop/frontend, objects:389), then\n  roll the Deployment so the new pod re-renders envoy.yaml; Envoy's 'frontend' cluster will resolve\n  again and the 503 UH responses stop.\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    Restarted at 20:34:43 and all four pods are ready again (objects:268); it only produced\n    telemetry noise (logs:5465 kubeletstats TLS scrape errors, logs:6238 a product-catalog exporter\n    timeout). It is not on the frontend-proxy -> frontend request path, and the 503 UH failures\n    continue while it is healthy.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    The k8s-sidecar uses 91 MiB of its 100Mi limit (container_usage:19) and the grafana container\n    failed one readiness probe while starting at 20:34:26 (events:718), but the pod is Ready with 0\n    restarts and grafana does not serve the failing frontend routes.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    changes:2 only relaxed its livenessProbe timeout from 1s to 10s, and its pod is ready\n    (objects:315). It provisions local PVs and has nothing to do with the HTTP failures in\n    astronomy-shop.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    changes:1 just enabled the Calico IPPool during cluster bring-up at 20:28:24; the other 49\n    workloads are ready and networked, so pod networking is not the fault.\n\nRead: 506 objects, 761 events and 6,791 log lines, from 20:32:42 to 20:37:04. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 190.6,
+  "input_tokens": 463016,
+  "output_tokens": 12229,
+  "public_cost_usd": 0.018,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

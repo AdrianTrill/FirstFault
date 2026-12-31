@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "unschedulable_incorrect_port_assignment",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `Deployment astronomy-shop/checkout` (single pod, service `checkout` ClusterIP `10.96.63.39:8080`) — **both its current pod templates are unschedulable**, so the checkout Service has **no endpoints** and the frontend cannot reach it.\n\n### Root cause 1 (the outage): pod template pinned to a node that does not exist\n```\ndeployment/checkout  ->  spec.template.spec.nodeSelector:\n    kubernetes.io/hostname: extra-node\n```\nThe cluster has only 4 nodes: `kind-control-plane`, `kind-worker`, `kind-worker2`, `kind-worker3` (`kubectl get nodes -l kubernetes.io/hostname=extra-node` → *No resources found*).\n\nEvidence (own events for each pod):\n- `checkout-69cf9d5c57-d7hpf` → `FailedScheduling`: `0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match Pod's node affinity/selector` — status `Pending`, `PodScheduled=False`, no node assigned.\n- `checkout-5c76555f55-6v8pd` → identical `FailedScheduling` event, `Pending`.\n- `deployment/checkout` status: `replicas: 2`, `unavailableReplicas: 2`, Ready `none/1`, condition `Available=False` (`MinimumReplicasUnavailable`).\n- `Endpoints/checkout` → `<none>` (all other services populated).\n- Prometheus: `probe_success{job=\"blackbox-astronomy-shop\"}` = **0 only for `checkout.astronomy-shop:8080`**; all 15 other services = 1.\n- `frontend-6859c775df-sdcpb` logs (last ~2 min, `kubectl logs` + Loki) continuously: `Error: 14 UNAVAILABLE: No connection established. Last error: connect ECONNREFUSED 10.96.63.39:8080` — that IP is exactly `svc/checkout`. Errors start at 19:00:06, i.e. immediately after the old checkout pod was killed.\n\n### Root cause 2 (latent, in the same template — will break checkout as soon as it schedules)\n`checkout-5c76555f55` (current template, deployment revision 2, `observedGeneration: 2`) has:\n```\nPRODUCT_CATALOG_ADDR = product-catalog:8082\n```\nbut `product-catalog` only listens on **8080**: `svc/product-catalog 8080→8080`, endpoint `10.244.110.137:8080`, container port `8080`, `PRODUCT_CATALOG_PORT=8080`. Every other client uses 8080 (`frontend`, `product-reviews`, `recommendation` → `product-catalog:8080`). So `checkout`'s `GetProduct` calls would fail with connection-refused on 8082 even after scheduling is fixed.\n\n### Timeline (confirmed from events + traces)\n| Time | Fact |\n|---|---|\n| 18:59:42 | `checkout-fc4965767-vph52` started (original RS, no nodeSelector, `PRODUCT_CATALOG_ADDR=product-catalog:8080`) |\n| 18:59:54 | Trace `c04aed07…`: `PlaceOrder` succeeded, `rpc.grpc.status_code=0`, `ProductCatalogService/GetProduct` → `10.96.121.226:8080` OK — proves original config was correct |\n| 19:00:05 | `deployment/checkout` patched → RS `checkout-69cf9d5c57` (nodeSelector `extra-node`) scaled up; old pod `Killing`; new pod `FailedScheduling` |\n| 19:00:11 | Second patch → RS `checkout-5c76555f55` (nodeSelector `extra-node` **+** `PRODUCT_CATALOG_ADDR=product-catalog:8082`); also `FailedScheduling` |\n| 19:00:06 → now | frontend logs `ECONNREFUSED 10.96.63.39:8080` (checkout has 0 endpoints); blackbox probe for checkout = 0 |\n\n### Blast radius\n- **Affected:** `deployment/checkout` and its two pods `checkout-69cf9d5c57-d7hpf`, `checkout-5c76555f55-6v8pd` (`FailedScheduling`, `Pending`); `svc/checkout` (no endpoints); `frontend-6859c775df-sdcpb` (`ECONNREFUSED 10.96.63.39:8080` on every checkout call).\n- **Changed during the window for another reason:** `checkout-fc4965767-vph52` was terminated by its own ReplicaSet rollout (`Killing` emitted at 19:00:05 right after `ScalingReplicaSet … checkout-69cf9d5c57`), i.e. collateral of the config patch, not an eviction/OOM.\n- **Checked, healthy:** the other 15 blackbox-probed services (`ad, cart, currency, email, flagd, frontend, frontend-proxy, image-provider, kafka, payment, product-catalog, product-reviews, quote, recommendation, shipping`) all `probe_success=1`; all other pods `Running`, `restarts=0`; no other Warning events in `astronomy-shop`. (Transient `18:59:5x` OTLP export errors in `currency` and a `grafana`/`opensearch` readiness miss predate 19:00 and are bootstrap noise.)\n- Note (unrelated to the outage, flagged but not verified as a fault): there is no `load-generator` Deployment/Service in the namespace any more, although it was running at 18:59:10 (trace tags `k8s.deployment.name=load-generator`, pod `load-generator-69fcd4cb96-jvk7t`).\n\n### Fix (not applied — read-only investigation)\n1. `Deployment/checkout`: delete `spec.template.spec.nodeSelector.kubernetes.io/hostname: extra-node` (or set it to an existing node label value such as `kind-worker`).\n2. In the same patch, set `PRODUCT_CATALOG_ADDR` to `product-catalog:8080` to match `svc/product-catalog`.\n   Both changes are in one template, so a single `kubectl patch`/`set env` rolls out one new ReplicaSet, which will then schedule and end the frontend `UNAVAILABLE` errors.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 19,
+  "seconds": 113.9,
+  "input_tokens": 879112,
+  "output_tokens": 12728,
+  "public_cost_usd": 0.0254,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

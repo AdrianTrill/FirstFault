@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "cronjob_sidecar_blocks_completion_hotel_reservation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** the CronJob `audit-log-archiver` in namespace `hotel-reservation` (it is NOT part of the hotel-reservation app itself — it is a separate compliance workload injected into the namespace).\n\n**Root cause:** its \"sidecar\" is declared as a normal `containers` entry instead of a native (init-container style) sidecar, and it never exits. `fluent-bit-sidecar` runs `exec nc -lk -p 24224 -e cat`, i.e. it listens forever. The main `archiver` container finishes successfully (exit 0 in ~4 s), but because a regular container is still running, the pod can never reach `Succeeded`, so the Job can never reach `Completions: 1`. Combined with `schedule: \"* * * * *\"` and `concurrencyPolicy: Allow`, a new Job is created every minute and nothing ever cleans up: Jobs/pods accumulate forever and every pod stays permanently `1/2 NotReady`.\n\n### Evidence (confirmed)\n\nCronJob `audit-log-archiver` (`kubectl get cronjob … -o yaml`):\n- `schedule: '* * * * *'`, `concurrencyPolicy: Allow`, `backoffLimit: 0`, `restartPolicy: Never`\n- `containers[1]` (not `initContainers`): `fluent-bit-sidecar` — `sh -c \"... exec nc -lk -p 24224 -e cat\"` (bound to listen indefinitely, startupProbe on tcp 24224)\n- `status.active` lists 4 jobs and `lastScheduleTime: 2026-12-31T16:02:00Z`; a 5th job `audit-log-archiver-29978883` was created 21 s before my last query.\n\nJobs — all stuck at 0 completions (`kubectl get jobs -n hotel-reservation`):\n```\naudit-log-archiver-29978879   Running   0/1   4m21s\naudit-log-archiver-29978880   Running   0/1   3m21s\naudit-log-archiver-29978881   Running   0/1   2m21s\naudit-log-archiver-29978882   Running   0/1   81s\naudit-log-archiver-29978883   Running   0/1   21s\n```\n\nPods — all `1/2 NotReady` (`kubectl get pods -n hotel-reservation -l app.kubernetes.io/name=audit-log-archiver`): `audit-log-archiver-29978879-krj9g`, `-29978880-j6b52`, `-29978881-j5tn9`, `-29978882-58wtr`, `-29978883-b5s4w`.\n\nContainer state — `kubectl describe pod audit-log-archiver-29978879-krj9g`:\n- `archiver`: State **Terminated, Reason: Completed, Exit Code: 0**, finished 15:59:04, Ready False\n- `fluent-bit-sidecar`: **Running**, Ready True (forever)\n- Pod conditions: `Ready False`, `ContainersReady False`; events only Normal (Scheduled/Pulled/Created/Started) — no crash, no probe failure.\n\nArchiver logs (`kubectl logs -n hotel-reservation audit-log-archiver-29978879-krj9g -c archiver`) show the work itself succeeded:\n```\n[2026-12-31T15:59:01Z] archiver: starting audit log archive\n[2026-12-31T15:59:03Z] archiver: audit record forwarded\n[2026-12-31T15:59:04Z] archiver: upload complete (0 bytes archived); record=audit-archive-ready\n```\nSidecar logs show it simply binding and staying up: `[15:59:02Z] fluent-bit: ready to receive log streams`.\n\nFiring alerts caused by this:\n- `KubePodNotReady` (critical) firing for `audit-log-archiver-29978879-krj9g` (activeAt 16:00:09Z), `-29978880-j6b52` (16:01:09Z), `-29978881-j5tn9` (16:02:09Z) — matching its rule `kube_pod_status_ready{condition=\"false\"} … for: 1m`, excluded only if the pod phase is `Succeeded`, which these pods can never reach.\n\n### Checked and healthy (ruled out)\n\n- **All 19 app/infra pods** (`frontend`, `search`, `geo`, `rate`, `reservation`, `profile`, `user`, `recommendation`, 6× `mongodb-*`, 3× `memcached-*`, `consul`, `jaeger`) are `1/1 Running`, 0 restarts, no `OOMKilled`, no CPU throttling (`rate(container_cpu_cfs_throttled_seconds_total{namespace=\"hotel-reservation\"}[2m]) > 0` → empty). All 6 PVCs `Bound`.\n- **Traces/metrics:** all spans `STATUS_CODE_UNSET`/HTTP 200, no error codes; server-side p95 latency is 0.95 ms (geo, profile, rate, reservation, recommendation, user), 2.1 ms (search), 3.5 ms (frontend). No latency SLO breach.\n- **Rate limiter/retry counters:** `rate_requests_rejected_total=0`, `rate_requests_expired_total=0`, `rate_queue_depth=0`, `search_rate_failures_total=0`, `search_rate_timeouts_total=0` — the `RATE_RPC_*` retry config is not being hit.\n- **HighRequestRate (critical, firing for frontend 395.7/s, profile 218.6/s, reservation 196.3/s, search 195.8/s, rate 130.3/s, geo 65.3/s):** rule is `sum by (service_name)(rate(traces_span_metrics_calls_total[2m])) > 50`, i.e. it counts *all spans* (server + client + DB/cache spans) per service. With the wrk2 load generator at ~100 req/s and normal fan-out (each `/hotels` request produces search→geo, search→rate, reservation, profile, memcache spans), the per-service span rate is naturally in the 65–400/s range; no errors or extra retry spans accompany it, so this is an artifact of the alert threshold/load test, not a service fault.\n- **wrk2 client-side `Socket errors: … timeout 187–192`** and rising client latency (round #3 mean 1.855 ms → round #4 mean 5.835 ms, max 70.6 ms) are client-pod artifacts of the load generator (pod `wrk2-job-phpng` on kind-worker, no longer present); server-side spans stayed `< 4 ms` p95 throughout, so the load generator is not isolating a backend fault.\n- `consul: … dial tcp 10.96.155.228:8500: connect: connection refused` in frontend/profile/recommendation logs at 15:58:08 = startup race before Consul was listening (Consul pod Ready 15:58:07-08), no recurrence.\n- Consul `GET /v1/health/service/srv-*?index=17&passing=1 latency=6–9s` = expected long-poll/blocking queries, not slow responses.\n- Two `FailedScheduling … pod does not exist any more` events for `mongodb-geo-78487c9767-c8fhz` / `mongodb-rate-6747cb74bf-xbxht` = benign ReplicaSet rollout at 15:58:10-12.\n- MongoDB \"config.system.sessions does not exist\" log lines = normal first-start initialization on empty DBs.\n\n### Suggested fix (not applied)\n\n- Convert `fluent-bit-sidecar` to a native sidecar: move it from `spec.jobTemplate.spec.template.spec.containers` into `initContainers` with `restartPolicy: Always` (supported by this cluster, server v1.32.5). Kubelet then terminates it when `archiver` exits, the pod reaches `Succeeded`, the Job completes, and pods stop piling up.\n- Alternatively make the sidecar exit after the archiver finishes (e.g. watch for the main process / signal), and set `concurrencyPolicy: Forbid` (plus `activeDeadlineSeconds` / `ttlSecondsAfterFinished`) as a guard against unbounded accumulation.\n- Clean up the 5 stuck Jobs/pods (`audit-log-archiver-29978879`…`29978883`) once fixed.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 35,
+  "seconds": 215.9,
+  "input_tokens": 3142576,
+  "output_tokens": 27688,
+  "public_cost_usd": 0.0673,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

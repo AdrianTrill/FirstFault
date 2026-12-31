@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "cronjob_sidecar_blocks_completion_hotel_reservation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** the CronJob `hotel-reservation/audit-log-archiver` — specifically the **always-on second container in its Job pod template** (`fluent-bit-sidecar`).\n\n**Root cause:** the Job pod has two containers:\n- `archiver` (busybox) — does the work and exits `0` in ~4 s,\n- `fluent-bit-sidecar` — ends with `exec nc -lk -p 24224 -e cat`, a listener that never exits.\n\nA Job only reaches `Complete` when **all** containers in the pod terminate. Because the sidecar lives forever (and `restartPolicy: Never`), every Job stays `Active` forever and its pod stays `Running/NotReady` (`READY 1/2`, the terminated `archiver` container counts as not-ready). The CronJob runs with `schedule: '* * * * *'` and `concurrencyPolicy: Allow`, and no `activeDeadlineSeconds`, so a **new Job is created every minute while all previous ones remain active**; `successfulJobsHistoryLimit: 3` can never prune them because none succeed. Result: linear, unbounded accumulation of Jobs and pods (and their 20m CPU / 32Mi requests) in the namespace — 1 per minute, heading for the 110-pod-per-node limit.\n\n**Evidence:**\n- `kubectl get jobs -n hotel-reservation`: `audit-log-archiver-29978879` … `29978882` — all `STATUS Running`, `COMPLETIONS 0/1`, ages 3m51s → 51s (a new one each minute, none ever finishes).\n- `kubectl get pods -n hotel-reservation`: 4 `audit-log-archiver-*` pods, all `READY 1/2`, `STATUS NotReady`, `RESTARTS 0` (spread across kind-worker2/kind-worker3/kind-worker).\n- `kubectl describe pod audit-log-archiver-29978880-j6b52`:\n  - `archiver`: `State: Terminated`, `Reason: Completed`, `Exit Code: 0`, Finished 16:00:04, `Ready: False`\n  - `fluent-bit-sidecar`: `State: Running`, Started 16:00:02, `Ready: True`\n  - Pod condition `Ready: False`, `ContainersReady: False`\n- Logs: `archiver` → `audit record forwarded` … `upload complete (0 bytes archived); record=audit-archive-ready` (the actual archive work **succeeded**); `fluent-bit-sidecar` → `fluent-bit: binding to forward port 24224` / `ready to receive log streams` and never exits.\n- CronJob spec: `schedule: '* * * * *'`, `concurrencyPolicy: Allow`, `backoffLimit: 0`, `restartPolicy: Never`; active list grows with each schedule tick (`lastScheduleTime: 16:00:00Z`).\n\n**Checked, healthy (no app-tier fault found):** `frontend`, `search`, `geo`, `rate`, `profile`, `recommendation`, `reservation`, `user`, `consul`, `jaeger`, 3× `memcached-*` and 6× `mongodb-*` are all `Running` with 0 restarts, all Services have populated Endpoints, all `blackbox-hotel-reservation` probes return `probe_success=1` (1–17 ms), the `rate`/`search` application metrics show `rate_requests_rejected_total=0`, `rate_requests_expired_total=0`, `search_rate_failures_total=0`, span-metrics show no error status codes and p99 latency < 25 ms for every span (e.g. `HTTP GET /hotels` 22 ms, `mongo_rate` 24 ms, all gRPC server spans < 1 ms), and `mongodb-rate`/`mongodb-geo` log `Authentication succeeded` for user `admin`. So no reservation-application component is failing; the only broken workload in the namespace is the archiver CronJob.\n\n**Fix:** make the sidecar exit together with the archiver (e.g. run fluent-bit forwarder as a separate Deployment/DaemonSet, or drop `exec nc -lk` and let it `-l` without `-k`/terminate after the archiver finishes), and add `activeDeadlineSeconds` + `concurrencyPolicy: Forbid` on the CronJob; then delete the 4 stuck Jobs/pods (`kubectl delete jobs -n hotel-reservation -l app.kubernetes.io/name=audit-log-archiver`).\n\n*(Footnote: the `blackbox-ingress-hotel-reservation` probe URL `http://ingress-nginx-controller.ingress-nginx/api/hotels…` has been reporting `probe_success=0` since 15:56:43, i.e. before the app was deployed at 15:58:07, and neither the `ingress-nginx` namespace nor any Ingress object exists in this cluster — that is a stale monitoring target, not part of the fault.)*",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 31,
+  "seconds": 178.8,
+  "input_tokens": 3638186,
+  "output_tokens": 16486,
+  "public_cost_usd": 0.0521,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

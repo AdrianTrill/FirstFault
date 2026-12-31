@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "finalizer_deadlock_controller_hotel_reservation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `cleanup-controller` (Deployment in `hotel-reservation`) — specifically its RBAC: ServiceAccount `hotel-reservation/cleanup-controller` → ClusterRoleBinding `configmap-cleanup-controller` → ClusterRole `configmap-cleanup-controller`.\n\n**Root cause:** That ClusterRole grants only `get, list, watch` on `configmaps`. The controller's reconcile loop (`controller.py` in ConfigMap `cleanup-controller-script`) must `PATCH` the ConfigMap to strip the finalizer `cleanup.reservations.io/pending-cleanup`. Every PATCH is rejected with **HTTP 403 Forbidden**, so it loops forever (2 s sleep, no backoff) and the target ConfigMap can never be finalized/deleted.\n\n### Evidence\n\n- ClusterRole `configmap-cleanup-controller` rules: `apiGroups: [\"\"] / resources: [configmaps] / verbs: [get, list, watch]` — no `patch`/`update`.\n- `kubectl auth can-i patch configmaps -n hotel-reservation --as=system:serviceaccount:hotel-reservation:cleanup-controller` → **no**; `get`/`list` → **yes**.\n- Controller logs (`kubectl logs cleanup-controller-785f8c5b5b-zbfbw`, full log since start, 16:54:36–16:58:32, 117 error lines):\n  ```\n  2026-12-31T16:54:36Z cleanup-controller starting namespace=hotel-reservation\n  2026-12-31T16:54:38Z ConfigMap reservation-cleanup-token is Terminating; attempting controller-owned cleanup\n  2026-12-31T16:54:38Z cleanup-controller reconciliation failed: Kubernetes API denied cleanup request with HTTP 403 Forbidden\n  ... (repeats every 2s) ...\n  2026-12-31T16:58:32Z ConfigMap reservation-cleanup-token is Terminating; attempting controller-owned cleanup\n  2026-12-31T16:58:32Z cleanup-controller reconciliation failed: Kubernetes API denied cleanup request with HTTP 403 Forbidden\n  ```\n- ConfigMap `reservation-cleanup-token` (ns `hotel-reservation`): `deletionTimestamp: 2026-12-31T16:54:37Z`, `finalizers: [cleanup.reservations.io/pending-cleanup]`, labels `app.kubernetes.io/component=reservation-cleanup`, `data: cleanup-token=pending, source=reservation-maintenance`. It is the **only** Terminating object in the namespace and has been stuck since deploy (~4 min).\n- `cleanup-controller-785f8c5b5b-zbfbw` burns ~24m CPU (top-3 pod CPU) doing nothing but the 403 retry loop.\n\n**Impact:** `reservation-cleanup-token` stays in `Terminating` forever (finalizer never removed), the controller spins on a 403 error loop every 2 s (CPU + log churn). This is the only failing component; the reservation serving path is unaffected.\n\n**Fix (not applied):** grant `patch` (and conventionally `update`) on `configmaps` to ClusterRole `configmap-cleanup-controller`, e.g. `kubectl patch clusterrole configmap-cleanup-controller --type=json -p '[{\"op\":\"add\",\"path\":\"/rules/0/verbs/-\",\"value\":\"patch\"}]'` — the next reconcile will remove the finalizer and the ConfigMap deletion will complete. (Immediate workaround: remove the finalizer from `reservation-cleanup-token` manually.)\n\n### Checked and healthy (ruled out)\n\n- All 20 `hotel-reservation` pods `Running`, 0 restarts; no `Evicted`/`OOMKilled` events; no resource pressure (`kubectl top`).\n- Under live wrk2 load (≈99 req/s, ~15.1k requests to `frontend:5000`): frontend served `GET /hotels` 9150, `GET /recommendations` 5831, `POST /reservation` 66, `POST /user` 77 — all HTTP 200, zero error spans; trace p100 latency ≤ 20 ms. `geo`, `search`, `rate`, `profile`, `recommendation`, `reservation`, `user` spans line up 1:1 with the frontend calls.\n- `rate` service QPS limiter idle: `rate_queue_depth` max 0, `rate_requests_rejected_total` 0, `rate_requests_expired_total` 1 (startup). `search_rate_timeouts_total` 1 (startup). `RATE_BACKEND_QPS_LIMIT=500`, `RATE_QUEUE_CAPACITY=256`.\n- Data path works end-to-end: `/hotels` and `/recommendations` return hotel features; mongo reads on memcached miss succeed (`mongo_rate` 65, `mongo_profile` 62 spans, no errors); reservations persist (`reservation-db.reservation` = 341 docs, `number` = 80). So the `failure-admin-rate`/`failure-admin-geo` revoke-privilege faults are not active.\n- Blackbox service probes (`job=\"blackbox-hotel-reservation\"`, 8 targets): all `probe_success=1`. The one failing probe `blackbox-ingress-hotel-reservation` targets `ingress-nginx-controller.ingress-nginx`, which does not exist in this cluster (no `ingress-nginx` namespace, no Ingress objects) — a monitoring-config artifact, not an app failure.\n- wrk2's \"Socket errors: timeout ~190/30s round\" appears in the load-generator output, but could not be tied to any app component: no error logs/spans, no rejected/expired requests on the server side, and 145 direct requests to `frontend:5000` from inside the pod all succeeded.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 42,
+  "seconds": 250.2,
+  "input_tokens": 4412222,
+  "output_tokens": 33618,
+  "public_cost_usd": 0.0649,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

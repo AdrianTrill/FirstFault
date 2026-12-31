@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "unschedulable_incorrect_port_assignment",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/checkout is down: it was recreated at 19:00:05 with nodeSelector\n  kubernetes.io/hostname=extra-node, a node that does not exist, so both new pods stay Pending, the\n  Deployment has 0 ready replicas, the checkout Service has no endpoints and frontend /api/checkout\n  calls fail 100%. A second fault was added at 19:00:11: PRODUCT_CATALOG_ADDR was changed to\n  product-catalog:8082 although product-catalog only listens on 8080, so checkout would still fail\n  its catalog calls once it can be scheduled.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/checkout\n    The Deployment was recreated at 19:00:05 with nodeSelector kubernetes.io/hostname=extra-node,\n    but no node in the cluster has that hostname (only kind-control-plane, kind-worker, kind-\n    worker2, kind-worker3), so both ReplicaSet pods stay Pending (FailedScheduling: 3 node(s) didn't\n    match Pod's node affinity/selector), the Deployment reports 0 available replicas, the checkout\n    EndpointSlice has no endpoints, and frontend's calls to checkout's ClusterIP 10.96.63.39:8080\n    fail with ECONNREFUSED, which is the 100% error rate on POST /api/checkout.\n\n  Evidence\n    [changes:119] 19:00:05 astronomy-shop/Deployment/checkout created\n    [objects:112] astronomy-shop/Deployment/checkout as it was at 19:02:11\n    [objects:249] astronomy-shop/Pod/checkout-5c76555f55-6v8pd as it was at 19:02:11\n    [events:926] 19:00:11 Pod/checkout-5c76555f55-6v8pd FailedScheduling: 0/4 nodes are available: 1\n    node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match\n    Pod's node affinity/selector. preemption: 0/4 nodes are avai...\n    [objects:165] astronomy-shop/EndpointSlice/checkout-4hs6t as it was at 19:02:11\n    [objects:234] cluster/Node/kind-worker as it was at 19:02:11\n    [events:923] 19:00:05 Pod/checkout-fc4965767-vph52 Killing: Stopping container checkout\n    [logs:939] 19:00:06 frontend logged: Error: 14 UNAVAILABLE: No connection established. Last\n    error: connect ECONNREFUSED 10.96.63.39:8080 (2026-12-31T19:00:06.563Z)\n    [alerts:1] 19:00:26 alert DeploymentNotReady: Deployment checkout in namespace astronomy-shop\n    has 0 available replicas.\n    [alerts:2] 19:00:26 alert HighRequestErrorRate: Endpoint POST /api/checkout in astronomy-shop\n    has an elevated failure ratio (current: 1.00).\n\nPOSSIBLE FIX, not tried\n\n  In astronomy-shop/Deployment/checkout, remove the nodeSelector kubernetes.io/hostname: extra-node\n  (or set it to an existing node such as kind-worker/kind-worker2/kind-worker3) so the pods can\n  schedule, and set the checkout container's PRODUCT_CATALOG_ADDR back to product-catalog:8080 (the\n  port the product-catalog Service actually exposes).\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    It was restarted at 18:59:52 and briefly returned 503 on readiness, and currency/quote logged\n    OTLP export failures at 18:59:54-55, but all 3 agent pods are Ready again and checkout served\n    traffic at 19:00:03 after the restart. Its kubeletstats TLS errors (logs:5147) are an ongoing\n    receiver misconfiguration unrelated to checkout.\n\n  kube-system/ConfigMap/coredns (unrelated)\n    The Corefile edit and coredns restart happened at 18:03:18, about an hour before the outage; DNS\n    works (product-catalog and checkout names resolve to 10.96.121.226 and 10.96.63.39 in spans and\n    frontend logs), and coredns pods are Ready.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    grafana-sc-dashboard is at 91 MiB of its 100Mi limit but the pod is Ready with 0 restarts (the\n    18:59:28 readiness failures were startup transients), and grafana is not on the checkout request\n    path.\n\nRead: 503 objects, 927 events and 6,767 log lines, from 18:59:11 to 19:02:33. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 246.9,
+  "input_tokens": 496093,
+  "output_tokens": 26250,
+  "public_cost_usd": 0.0285,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

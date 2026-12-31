@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "rolling_update_misconfigured_social_network",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  Deployment social-network/custom-service has 0 of 3 replicas available: at 20:31:35 its pod\n  template was edited to add an initContainer hang-init running `sleep infinity` and its\n  rollingUpdate was set to maxSurge 0%/maxUnavailable 100%, so all previously ready pods were\n  terminated and the new pods never get past PodInitializing (hang-init never exits). The edit (init\n  container named hang-init, rollout-restart annotation and 0%/100% strategy applied in the same\n  second) looks like a deliberately staged misconfiguration rather than an organic failure.\n\nROOT CAUSE\n\n  social-network/Deployment/custom-service\n    At 20:31:35 the Deployment's pod template was given an initContainer hang-init running `sh -c\n    'sleep infinity'` (changes:166) and the rollout strategy was set to maxSurge 0% / maxUnavailable\n    100% (changes:163, changes:164). hang-init never exits, so the main container is stuck waiting\n    in PodInitializing on all three new pods (objects:314, objects:315, objects:316; events:741),\n    while the same edit terminated every previously ready revision-1 pod (events:713,\n    events:717-719), leaving 0/3 available replicas and firing DeploymentNotReady (alerts:1).\n\n  Evidence\n    [changes:166] 20:31:35 social-network/Deployment/custom-service updated\n    spec.template.spec.initContainers: (not set) -> [{\"command\": [\"/bin/sh\", \"-c\", \"sleep\n    infinity\"], \"image\": \"busybox:1.36\", \"imagePullPolicy\": \"IfNotPresent\", \"name\": \"hang-init\",\n    \"re...\n    [changes:163] 20:31:35 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxSurge: (not recorded) -> 0%\n    [changes:164] 20:31:35 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxUnavailable: (not recorded) -> 100%\n    [changes:165] 20:31:35 social-network/Deployment/custom-service updated\n    spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt: (not set) ->\n    2026-12-31T20:31:35Z\n    [objects:314] social-network/Pod/custom-service-67d89664db-cr5h7 as it was at 20:33:35\n    [objects:315] social-network/Pod/custom-service-67d89664db-gkgkr as it was at 20:33:35\n    [objects:316] social-network/Pod/custom-service-67d89664db-vmlgn as it was at 20:33:35\n    [events:713] 20:31:35 Deployment/custom-service ScalingReplicaSet: Scaled down replica set\n    custom-service-5c68f797 from 3 to 0\n    [events:741] 20:31:36 Pod/custom-service-67d89664db-cr5h7 Started: Started container hang-init\n    [alerts:1] 20:32:26 alert DeploymentNotReady: Deployment custom-service in namespace social-\n    network has 0 available replicas.\n\nPOSSIBLE FIX, not tried\n\n  Remove the initContainer from the Deployment (spec.template.spec.initContainers = [] so only\n  custom-service-main runs, as it did at revision 1) and restore a safe rollingUpdate (e.g. maxSurge\n  25%, maxUnavailable 25%), then let the rollout complete; the python http.server main container was\n  already running and ready with the current image (events:704-712).\n\nNOT THE CAUSE\n\n  social-network/ReplicaSet/custom-service-67d89664db (symptom)\n    Its three pods are stuck in PodInitializing, but its template is only a copy of the Deployment's\n    edited template carrying hang-init (objects:366), and the ReplicaSet is owned by the Deployment,\n    so it merely reflects the change.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The livenessProbe timeout edit (changes:2) happened at 20:27:37, the Deployment is Available 1/1\n    with 0 restarts (objects:298), and custom-service mounts no volumes, so it cannot explain\n    custom-service's pods failing to initialize.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    disabled=false (changes:1) is the normal enabled state of the Calico pool; pods still get pod\n    IPs (objects:314 shows cni.projectcalico.org/podIP) and all other workloads are ready, so\n    networking is not the cause.\n\n  social-network/Deployment/social-graph-service (unrelated)\n    Its MongoDB connection errors (logs:195, logs:196) were startup transients while its database\n    was coming up; by 20:33 it handled 15 calls with 0 errors (service_health:12) and its pods are\n    ready, so it plays no part in custom-service's failure.\n\nRead: 526 objects, 749 events and 1,582 log lines, from 20:30:49 to 20:33:37. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 170.0,
+  "input_tokens": 251389,
+  "output_tokens": 13649,
+  "public_cost_usd": 0.0151,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

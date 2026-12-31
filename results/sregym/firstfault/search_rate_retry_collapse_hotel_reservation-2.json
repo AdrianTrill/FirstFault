@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "search_rate_retry_collapse_hotel_reservation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/rate is throttling itself to 20 backend calls per second via\n  RATE_BACKEND_QPS_LIMIT=20 (with a 256-slot RATE_QUEUE_CAPACITY) while the application offers ~40\n  QPS, so rate calls queue for hundreds of milliseconds to seconds, the queue overflows and rejects\n  with ResourceExhausted, search times out on rate (DeadlineExceeded) and returns Unavailable, and\n  frontend /hotels fails with HTTP 500 for 82% of calls.\n\nROOT CAUSE\n\n  hotel-reservation/Deployment/rate\n    The rate Deployment is created with RATE_BACKEND_QPS_LIMIT=20 and RATE_QUEUE_CAPACITY=256,\n    capping its backend calls at ~20 QPS while the workload offers ~40 QPS (rate server spans in one\n    burst climb linearly from 270 ms to 744 ms, ~24 ms more wait per arrival, and 1004 of 1416 spans\n    exceed 2.5 s) even though the backend itself answers in under 1 ms (memcached_get_multi_rate\n    1416/1416 <= 1 ms, mongo_rate <= 10 ms). Once the 256-slot queue is full, calls are rejected\n    instantly with ResourceExhausted (839 spans, all < 1 ms), search's GetRates calls hit their 750\n    ms deadline (DeadlineExceeded), search returns Unavailable and frontend /hotels returns HTTP 500\n    for 82% of calls.\n\n  Evidence\n    [changes:51] 19:26:56 hotel-reservation/Deployment/rate created\n    [objects:104] hotel-reservation/Deployment/rate as it was at 19:29:10\n    [spans:8] 19:27:51 search /rate.Rate/GetRates: Unset after 271.0 ms\n    [spans:290] 19:27:51 rate /rate.Rate/GetRates: Unset after 744.0 ms\n    [spans:305] 19:29:24 rate /rate.Rate/GetRates: Error after 0.0 ms\n    [spans:5] 19:27:51 rate memcached_get_multi_rate: Unset after 0.0 ms\n    [metrics:4820] 19:29:00 traces_span_metrics_duration_milliseconds_bucket of rate = 1416.0\n    [metrics:4821] 19:29:00 traces_span_metrics_duration_milliseconds_bucket of rate = 1416.0\n    [metrics:4804] 19:29:00 traces_span_metrics_duration_milliseconds_bucket of rate = 839.0\n    [spans:307] 19:29:24 search /rate.Rate/GetRates: Error after 754.0 ms\n    [logs:1071] 19:27:54 search logged: \u001b[90m2026-12-31T19:27:54Z\u001b[0m \u001b[31mWRN\u001b[0m\n    \u001b[1mservices/search/server.go:252\u001b[0m\u001b[36m >\u001b[0m downstream request failed\n    \u001b[36mdependency=\u001b[0mrate \u001b[36mgrpc_code=\u001b[0mDeadlineExceeded\n\nPOSSIBLE FIX, not tried\n\n  On hotel-reservation/Deployment/rate, raise RATE_BACKEND_QPS_LIMIT from 20 to a value above the\n  offered load (the queue grew by ~24 ms per arrival, i.e. ~40 QPS arriving; e.g. 200), or remove\n  RATE_BACKEND_QPS_LIMIT and RATE_QUEUE_CAPACITY so the limiter is not applied; the pod uses only\n  20m of its 1-CPU limit and its memcached/mongo calls take 0.1-10 ms, so it can easily serve ~40\n  QPS. Optionally lower search's RATE_RPC_MAX_ATTEMPTS so retries do not re-queue calls that already\n  timed out.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its RATE_RPC_TIMEOUT_MS=750 and RATE_RPC_MAX_ATTEMPTS=3 (objects:113) only fire because rate is\n    queueing, and the retries re-enqueue already-timed-out calls; its calls to\n    geo/profile/reservation succeed in ~1 ms, and 750 ms is far above the <1 ms a healthy rate call\n    takes (spans:307, logs:1071). With rate's limit fixed it would not need changing.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The backend is fast and healthy: mongo_rate spans complete within 10 ms (metrics:4819, 5 calls)\n    and memcached calls in 0.1-0.2 ms (spans:5, metrics:4821); the 19:27:02 SIGTERM (logs:720) is\n    the normal startup cycle and rate authenticated successfully at 19:27:04.\n\n  hotel-reservation/Deployment/consul (unrelated)\n    The 'connection refused' lines are only at 19:26:58 while pods were still starting (logs:274);\n    consul then synced and registered every service (logs:132, logs:150) and no consul error appears\n    in later logs or spans.\n\n  hotel-reservation/Deployment/frontend (symptom)\n    Its 82% errors are all HTTP 500s caused by search returning Unavailable after the rate deadline\n    (spans:304, spans:303, spans:309); it carries no rate-related configuration and is purely\n    downstream of rate.\n\nRead: 453 objects, 759 events and 2,145 log lines, from 19:26:57 to 19:29:29. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 175.5,
+  "input_tokens": 880401,
+  "output_tokens": 27323,
+  "public_cost_usd": 0.0339,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 45.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 34.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "No"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

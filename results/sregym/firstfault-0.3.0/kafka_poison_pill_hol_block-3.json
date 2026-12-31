@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/orders-validator is stuck: the consumer code in ConfigMap orders-\n  pipeline-scripts pauses the orders-fulfillment partition forever when a record fails JSON\n  validation, and the record at offset 20 is malformed ('Expecting value: line 1 column 35 (char\n  34)'), so no order has been processed since 20:34:39 and 'partition remains paused at offset=20'\n  repeats every 15 s. The poisoned record was not written by any recorded in-cluster producer\n  (order-stream emits valid JSON and started after the 20 seeded ORD-100000..ORD-100019 records), so\n  the pipeline looks staged; the 20:28 openebs livenessProbe and Calico IPPool edits and the\n  20:34:07 otel-collector-agent restart are unrelated bring-up/monitoring changes.\n\nROOT CAUSE\n\n  astronomy-shop/ConfigMap/orders-pipeline-scripts\n    consumer.py in this ConfigMap treats a record that fails json.loads as fatal: at offset 20 of\n    the orders-fulfillment topic the record is not valid JSON ('Expecting value: line 1 column 35\n    (char 34)'), so the consumer logs 'partition processing paused at offset=20' and sleeps forever\n    without committing or skipping, leaving orders-validator with nothing processed since 20:34:39\n    and 'partition remains paused at offset=20' repeating every 15 s. The bad record was not\n    produced by the in-cluster producer order-stream (producer.py emits valid JSON and first\n    published at 20:34:36.313, after the 20 seeded ORD-100000..ORD-100019 records already sat at\n    offsets 0-19), so it was seeded into the topic out of band - the pipeline looks like a staged\n    drill.\n\n  Evidence\n    [changes:126] 20:34:32 astronomy-shop/ConfigMap/orders-pipeline-scripts created\n    [objects:60] astronomy-shop/ConfigMap/orders-pipeline-scripts as it was at 20:36:38\n    [logs:4129] 20:34:27 kafka logged: [2026-12-31 20:34:27,749] INFO Created log for partition\n    orders-fulfillment-0 in /tmp/kafka-logs/orders-fulfillment-0 with properties {}\n    (kafka.log.LogManager)\n    [logs:4896] 20:34:36 order-stream logged: 2026-12-31 20:34:36,313 INFO published order_id=ORD-\n    CCBCCE65BC26\n    [logs:4980] 20:34:39 orders-validator logged: 2026-12-31 20:34:39,684 INFO processed\n    order_id=ORD-100019 committed_offset=20\n    [logs:4981] 20:34:39 orders-validator logged: 2026-12-31 20:34:39,684 ERROR record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)\n    [logs:4982] 20:34:39 orders-validator logged: 2026-12-31 20:34:39,684 ERROR partition processing\n    paused at offset=20\n    [logs:4990] 20:36:39 orders-validator logged: 2026-12-31 20:36:39,696 ERROR partition remains\n    paused at offset=20\n\nPOSSIBLE FIX, not tried\n\n  Patch ConfigMap orders-pipeline-scripts consumer.py so a record that fails validation is skipped\n  and its offset committed (or sent to a dead-letter topic) instead of pausing the partition, then\n  restart orders-validator so it resumes past offset 20 - or reset the orders-validator consumer-\n  group offset to 21. Removing or correcting the malformed record at offset 20 of orders-\n  fulfillment-0 also unblocks the pipeline, but without the skip logic the next bad record will\n  stall it again.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/orders-validator (symptom)\n    It is where the stall shows (processed offsets 0-19, paused at offset 20), but its pod stays\n    Ready with 0 restarts and its own code is only the fail-stop logic mounted from ConfigMap\n    orders-pipeline-scripts.\n\n  astronomy-shop/Deployment/order-stream (unrelated)\n    producer.py builds valid JSON with json.dumps and its first publish (logs:4896, 20:34:36.313)\n    came after the 20 seeded ORD-100000..ORD-100019 records were already at offsets 0-19\n    (logs:4980), so it did not write the malformed offset-20 record.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    The 20:34:07 restart caused only brief telemetry export refusals (jaeger 20:34:14, product-\n    catalog 20:34:18) and the kubeletstats x509 errors affect only kubelet metric scraping; all 3\n    collector pods are Ready and traces/metrics/logs keep flowing.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    grafana-sc-dashboard sits at 91Mi/100Mi but that is a stable step after dashboard load (flat\n    20:35-20:36), the pod is Ready with 0 restarts, and grafana is not in the shop's purchase path.\n\nRead: 506 objects, 780 events and 9,327 log lines, from 20:32:17 to 20:36:41. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 36,
+  "seconds": 363.8,
+  "input_tokens": 3061200,
+  "output_tokens": 55208,
+  "public_cost_usd": 0.0673,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

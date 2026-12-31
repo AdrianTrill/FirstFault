@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "82_pod_anti_affinity_conflict",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  app-82/Deployment/silver-puffin is stuck at 1 of 20 pods because its pod template requires hard\n  pod anti-affinity on kubernetes.io/hostname (one pod per node) while the cluster has only one\n  node, kind-control-plane; the other 19 pods stay Pending with \"1 node(s) didn't match pod anti-\n  affinity rules\".\n\nROOT CAUSE\n\n  app-82/Deployment/silver-puffin\n    The Deployment sets spec.replicas=20 but its pod template has a hard podAntiAffinity\n    (requiredDuringSchedulingIgnoredDuringExecution, labelSelector app=silver-puffin, topologyKey\n    kubernetes.io/hostname), which permits at most one silver-puffin pod per node. The cluster has a\n    single node, kind-control-plane, so only 1 of 20 pods can be placed and the other 19 stay\n    Pending with FailedScheduling: '1 node(s) didn't match pod anti-affinity rules'.\n\n  Evidence\n    [objects:51] app-82/Deployment/silver-puffin as it was at 19:44:44\n    [changes:5] 19:42:43 app-82/Deployment/silver-puffin created\n    [objects:88] app-82/Pod/silver-puffin-645cd96c8-2jj5x as it was at 19:44:44\n    [events:2] 19:42:43 Pod/silver-puffin-645cd96c8-2jj5x FailedScheduling: 0/1 nodes are available:\n    1 node(s) didn't match pod anti-affinity rules. no new claims to deallocate, preemption: 0/1\n    nodes are available: 1 No preemption victims found for incomi...\n    [objects:87] cluster/Node/kind-control-plane as it was at 19:44:44\n    [objects:102] app-82/Pod/silver-puffin-645cd96c8-ngfqq as it was at 19:44:44\n\nPOSSIBLE FIX, not tried\n\n  Either soften the rule: change spec.template.spec.affinity.podAntiAffinity to\n  preferredDuringSchedulingIgnoredDuringExecution (weight 100, as kube-system/coredns already does),\n  or lower spec.replicas to 1, or add 19 more worker nodes so each replica has its own hostname. The\n  soft anti-affinity keeps pods spread when nodes exist and lets all 20 schedule otherwise.\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    It is healthy: Ready=True, no taints, not cordoned, 4 CPU, ~15Gi memory and 300 pods\n    allocatable, with 14 system pods already running on it [objects:87]. It is the only node, so it\n    sets the capacity the Deployment's rule collides with, but it causes nothing itself.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Restarted at 19:31:43 and 19:33:00 [changes:1, changes:3], nine minutes before silver-puffin was\n    created at 19:42:43; it is Available with its pod Running [objects:64, objects:121], and a\n    Calico operator restart has no effect on kube-scheduler anti-affinity evaluation.\n\n  cluster/FelixConfiguration/default (unrelated)\n    Re-applied at 19:32:38 with no recorded field change [changes:2]; FelixConfiguration only tunes\n    the Calico dataplane, the node reports 'Calico is running on this node' [objects:87], and the\n    scheduling failures start at 19:42:43 with an explicit anti-affinity message [events:2].\n\nRead: 212 objects, 35 events and 114 log lines, from 19:42:43 to 19:44:04. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 31.9,
+  "input_tokens": 72776,
+  "output_tokens": 5635,
+  "public_cost_usd": 0.0063,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element states that silver-puffin pods cannot be scheduled due to pod anti-affinity rules requiring different nodes while insufficient nodes are available. The OUTPUT explicitly explains this: the silver-puffin Deployment is stuck at 1 of 20 pods because its pod template requires hard pod anti-affinity on kubernetes.io/hostname (one pod per node), while the cluster only has a single node (kind-control-plane). It further notes 19 pods stay Pending with FailedScheduling \"1 node(s) didn't match pod anti-affinity rules\" and mentions adding nodes as a possible fix. Thus the essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that silver-puffin pods cannot be scheduled due to pod anti-affinity rules requiring them on different nodes while insufficient nodes are available. The OUTPUT explicitly explains that the Deployment's pod template has a hard podAntiAffinity on kubernetes.io/hostname (max one pod per node), the cluster has only one node (kind-control-plane), so only 1 of 20 pods can be placed and the remaining 19 stay Pending with \"1 node(s) didn't match pod anti-affinity rules\". This fully captures the expected element's essence.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires that the output identify Silver-puffin pods being unschedulable due to pod anti-affinity rules requiring different nodes with insufficient nodes available. The OUTPUT explicitly states: the Deployment silver-puffin is stuck at 1 of 20 pods because its pod template requires hard pod anti-affinity on kubernetes.io/hostname (one pod per node), while the cluster has only one node (kind-control-plane), leaving the other 19 Pending with \"1 node(s) didn't match pod anti-affinity rules\". This matches the essence of the expected element fully.",
+      "choice": "A"
+    }
+  ]
+}

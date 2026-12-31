@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "search_rate_retry_collapse_hotel_reservation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/search fails 64% of its calls and frontend /hotels returns HTTP 500\n  for 55% of requests because its GetRates calls to hotel-reservation/Deployment/rate queue past the\n  750 ms deadline and then get ResourceExhausted: rate's RATE_BACKEND_QPS_LIMIT=20 caps it at 20\n  req/s (measured ~50 ms per GetRates) while the workload offers ~40 req/s, so the 256-slot\n  admission queue fills, and search's 3-attempt retry multiplies the load on top of that.\n\nROOT CAUSE\n\n  hotel-reservation/Deployment/rate\n    RATE_BACKEND_QPS_LIMIT=20 (RATE_QUEUE_CAPACITY=256) caps hotel-reservation/Deployment/rate at 20\n    req/s while the workload offers ~40 req/s: its server spans lengthen 25 ms per request against\n    25 ms-spaced arrivals (spans:188 268 ms ... spans:466 745 ms), i.e. ~50 ms serialized per\n    GetRates, so the queue backs up past search's 750 ms RATE_RPC_TIMEOUT_MS (first DeadlineExceeded\n    logs:1113) and rate then rejects GetRates with ResourceExhausted in ~0.01 ms (spans:2,\n    logs:1154), failing 761 of 2573 rate calls (service_health:8), 2240 of 3490 search calls\n    (service_health:12) and 1116 of 2012 frontend /hotels calls (service_health:2).\n\n  Evidence\n    [objects:99] hotel-reservation/Deployment/rate as it was at 20:34:49\n    [metrics:4659] 20:34:00 rate_backend_qps_limit of = 20.0\n    [metrics:4661] 20:34:00 rate_queue_capacity of = 256.0\n    [spans:188] 20:33:30 rate /rate.Rate/GetRates: Unset after 268.0 ms\n    [spans:181] 20:33:30 frontend HTTP GET /hotels: Unset after 271.0 ms\n    [spans:466] 20:33:31 frontend HTTP GET /hotels: Unset after 746.0 ms\n    [spans:2] 20:34:46 rate /rate.Rate/GetRates: Error after 0.0 ms\n    [logs:1113] 20:33:33 search logged: \u001b[90m2026-12-31T20:33:33Z\u001b[0m \u001b[31mWRN\u001b[0m\n    \u001b[1mservices/search/server.go:252\u001b[0m\u001b[36m >\u001b[0m downstream request failed\n    \u001b[36mdependency=\u001b[0mrate \u001b[36mgrpc_code=\u001b[0mDeadlineExceeded\n    [logs:1154] 20:33:34 search logged: \u001b[90m2026-12-31T20:33:34Z\u001b[0m \u001b[31mWRN\u001b[0m\n    \u001b[1mservices/search/server.go:252\u001b[0m\u001b[36m >\u001b[0m downstream request failed\n    \u001b[36mdependency=\u001b[0mrate \u001b[36mgrpc_code=\u001b[0mResourceExhausted\n    [service_health:8] 20:34 rate: 2573 calls, 761 errors\n    [service_health:12] 20:34 search: 3490 calls, 2240 errors, p95 2500.0 ms\n    [service_health:2] 20:34 frontend: 2012 calls, 1116 errors, p95 2500.0 ms\n\nPOSSIBLE FIX, not tried\n\n  In hotel-reservation/Deployment/rate raise RATE_BACKEND_QPS_LIMIT from 20 to at least 40 (e.g.\n  100): the only work behind it is a ~0.3 ms memcached lookup, so the 20 req/s cap is the sole\n  reason requests queue and exceed the 750 ms deadline. As a second guard, in hotel-\n  reservation/Deployment/search raise RATE_RPC_TIMEOUT_MS from 750 to 2000 and lower\n  RATE_RPC_MAX_ATTEMPTS from 3 to 1-2 (and do not retry ResourceExhausted), so a throttled rate\n  cannot cascade into a retry storm.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its 750 ms deadline and 3-attempt retry policy (objects:108) turn rate's queueing delay into\n    DeadlineExceeded/ResourceExhausted warnings (logs:1113, logs:1154) and multiply offered load\n    ~2.2x, but they are triggered by rate's slowness: with a single attempt the ~30 in-flight users\n    at a 750 ms timeout still offer ~40 req/s against rate's 20 req/s limit, so the queue would\n    still fill and requests would still time out. It amplifies the collapse rather than causing it.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    The only change is spec.disabled: (not recorded) -> false at 20:28:04 during cluster bootstrap\n    (changes:1); that is calico's normal enabled state, networking came up and every workload other\n    than search runs clean, so it has no tie to the search->rate failures.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Its only change is livenessProbe.timeoutSeconds 1 -> 10 at 20:28:43 (changes:2); the pod is\n    Ready (objects:135) and the hotel-reservation PVCs/PVs bound at 20:32:11-20:32:40, so it does\n    not touch the failing request path.\n\nRead: 456 objects, 705 events and 2,079 log lines, from 20:32:05 to 20:34:52. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 30,
+  "seconds": 498.6,
+  "input_tokens": 2636161,
+  "output_tokens": 117590,
+  "public_cost_usd": 0.1194,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 45.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 45.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

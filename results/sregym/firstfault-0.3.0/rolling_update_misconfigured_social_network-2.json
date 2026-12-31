@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "rolling_update_misconfigured_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  social-network/Deployment/custom-service has 0 of 3 replicas available because at 20:31:35 an\n  initContainer \"hang-init\" (`sleep infinity`) was added to its pod template, so no pod ever gets\n  past initialization; the same edit restarted the Deployment with maxUnavailable 100% / maxSurge\n  0%, which deleted the three healthy pods that were running before.\n\nROOT CAUSE\n\n  social-network/Deployment/custom-service\n    At 20:31:35 the Deployment's pod template gained an initContainer named \"hang-init\"\n    (busybox:1.36, command `/bin/sh -c sleep infinity`), and the pod template was restarted with\n    maxUnavailable: 100% / maxSurge: 0%. An init container must terminate before the app container\n    starts, so hang-init runs indefinitely: all three pods report Initialized=False (\"containers\n    with incomplete status: [hang-init]\") and custom-service-main waiting with PodInitializing, so\n    the Deployment has 0 of 3 replicas available and DeploymentNotReady fires.\n\n  Evidence\n    [changes:166] 20:31:35 social-network/Deployment/custom-service updated\n    spec.template.spec.initContainers: (not set) -> [{\"command\": [\"/bin/sh\", \"-c\", \"sleep\n    infinity\"], \"image\": \"busybox:1.36\", \"imagePullPolicy\": \"IfNotPresent\", \"name\": \"hang-init\",\n    \"re...\n    [changes:163] 20:31:35 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxSurge: (not recorded) -> 0%\n    [changes:164] 20:31:35 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxUnavailable: (not recorded) -> 100%\n    [changes:165] 20:31:35 social-network/Deployment/custom-service updated\n    spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt: (not set) ->\n    2026-12-31T20:31:35Z\n    [objects:123] social-network/Deployment/custom-service as it was at 20:33:35\n    [objects:314] social-network/Pod/custom-service-67d89664db-cr5h7 as it was at 20:33:35\n    [events:741] 20:31:36 Pod/custom-service-67d89664db-cr5h7 Started: Started container hang-init\n    [alerts:1] 20:32:26 alert DeploymentNotReady: Deployment custom-service in namespace social-\n    network has 0 available replicas.\n\nPOSSIBLE FIX, not tried\n\n  Remove the hang-init initContainer from social-network/Deployment/custom-service (restore the\n  revision-1 pod template, which had no initContainers, as recorded in objects:121) and set a sane\n  rolling strategy (e.g. maxSurge 25%, maxUnavailable 25%). The main container (python:3.9-slim\n  http.server 8080) then starts again and the rollout completes.\n\nNOT THE CAUSE\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    spec.disabled -> false at 20:27:01 was part of cluster bootstrap and networking works: the\n    custom-service pods received podIPs (e.g. 10.244.110.147) and all 52 other workloads serve\n    traffic with 0 errors.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The livenessProbe timeoutSeconds 1 -> 10 edit at 20:27:37 left the Deployment 1/1 ready and no\n    volume in the cluster is stuck; nothing ties it to custom-service.\n\n  social-network/Deployment/social-graph-service (unrelated)\n    Its mongodb 'No suitable servers found' errors (20:30:50-20:31:05) are namespace-startup noise:\n    it logged 'Starting the social-graph-service server' at 20:31:03 and service_health shows 0\n    errors, 15 calls/min at 20:33; the remaining 'user_id not found' lines are normal warnings.\n\nRead: 526 objects, 749 events and 1,582 log lines, from 20:30:49 to 20:33:37. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 133.2,
+  "input_tokens": 118690,
+  "output_tokens": 4549,
+  "public_cost_usd": 0.0075,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

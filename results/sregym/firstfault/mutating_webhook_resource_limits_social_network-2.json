@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "mutating_webhook_resource_limits_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  social-network/Deployment/nginx-thrift has 0 of 1 pods ready because its pod is OOMKilled (exit\n  137, CrashLoopBackOff) under a 16Mi memory limit that the platform-ops/platform-policy-controller\n  mutating webhook stamps onto container[0], overriding the Deployment's own 128Mi request / 256Mi\n  limit.\n\nROOT CAUSE\n\n  platform-ops/Deployment/platform-policy-controller\n    The admission webhook served by this Deployment (server.py in ConfigMap platform-policy-\n    controller-server, MEMORY = \"16Mi\", objects:70) stamps resources.requests.memory and\n    resources.limits.memory = 16Mi onto container[0] of every pod created in social-network\n    (changes:126 created it at 16:44:11; the webhook configs at 16:44:15 route pod CREATE in social-\n    network to service platform-ops/platform-policy-controller, e.g. objects:250). The nginx-thrift\n    pod created at 16:44:23 therefore has 16Mi/16Mi (objects:334) instead of the ReplicaSet's\n    128Mi/256Mi (objects:383), reached ~15.7Mi working set (metrics:2846) and was OOMKilled with\n    exit 137, CrashLoopBackOff (objects:335), so the Deployment has 0 of 1 pods ready (objects:148).\n\n  Evidence\n    [objects:70] platform-ops/ConfigMap/platform-policy-controller-server as it was at 16:46:15\n    [objects:334] social-network/Pod/nginx-thrift-65f656c999-gtjls as it was at 16:46:15\n    [objects:383] social-network/ReplicaSet/nginx-thrift-65f656c999 as it was at 16:46:15\n    [objects:335] social-network/Pod/nginx-thrift-65f656c999-gtjls as it was at 16:46:22\n    [objects:250] cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration as\n    it was at 16:46:15\n    [changes:126] 16:44:11 platform-ops/Deployment/platform-policy-controller created\n    [metrics:2846] 16:45:00 container_memory_working_set_bytes of nginx-thrift-65f656c999-gtjls =\n    16506880.0\n\nPOSSIBLE FIX, not tried\n\n  Change MEMORY in platform-ops/ConfigMap/platform-policy-controller-server from \"16Mi\" to a value\n  that fits nginx-thrift (e.g. \"256Mi\", the limit its Deployment already sets) — or delete the\n  MutatingWebhookConfigurations that point at platform-ops/platform-policy-controller so pods keep\n  their own 128Mi request / 256Mi limit — then delete the nginx-thrift pod so it is re-admitted with\n  the right memory limit.\n\nNOT THE CAUSE\n\n  platform-ops/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration (symptom)\n    It is only the registration that sends pod CREATE in social-network to platform-ops/platform-\n    policy-controller (objects:250); the faulty 16Mi value is hard-coded in that controller, so this\n    is the same fault and the controller is where it was introduced.\n\n  social-network/Deployment/nginx-thrift (symptom)\n    The 16:43:59 edit to requests 128Mi / limits 256Mi (changes:118, changes:119) is sane and the\n    ReplicaSet carries those values (objects:383); the new pod was mutated to 16Mi by the webhook\n    (objects:334) and OOMKilled (objects:335), so the Deployment is the victim, not the cause.\n\nRead: 540 objects, 940 events and 717 log lines, from 16:43:30 to 16:46:33. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 209.8,
+  "input_tokens": 329019,
+  "output_tokens": 14551,
+  "public_cost_usd": 0.0185,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

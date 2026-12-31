@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "unschedulable_incorrect_port_assignment",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/checkout is down because its pod template was replaced with nodeSelector\n  kubernetes.io/hostname=extra-node, which matches no node in the cluster, leaving both pods\n  Pending, 0 ready replicas and an empty checkout Service (frontend's POST /api/checkout gets\n  ECONNREFUSED 10.96.66.251:8080); the same template also sets PRODUCT_CATALOG_ADDR=product-\n  catalog:8082 while product-catalog serves 8080, so checkout would still be broken once it can\n  schedule.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/checkout\n    Deployment/checkout's pod template was replaced at 20:34:30 (old pod checkout-fc4965767-5fckk\n    killed, new ReplicaSet checkout-69cf9d5c57 created) with nodeSelector\n    kubernetes.io/hostname=extra-node, a hostname no node has (nodes are kind-control-plane, kind-\n    worker, kind-worker2, kind-worker3), so both checkout pods are Unschedulable ('3 node(s) didn't\n    match Pod's node affinity/selector'), the Deployment has 0 ready replicas, Service/checkout's\n    EndpointSlice is empty, and frontend's POST /api/checkout fails with ECONNREFUSED\n    10.96.66.251:8080. The same template also sets PRODUCT_CATALOG_ADDR=product-catalog:8082\n    (changed from 8080 at 20:34:36) although product-catalog's container and Service listen on 8080,\n    so once the scheduling block is removed checkout still cannot reach product-catalog.\n\n  Evidence\n    [changes:125] 20:34:30 astronomy-shop/Deployment/checkout created\n    [changes:126] 20:34:36 astronomy-shop/Deployment/checkout updated\n    spec.template.spec.containers[checkout].env[PRODUCT_CATALOG_ADDR].value: product-catalog:8080 ->\n    product-catalog:8082\n    [objects:102] astronomy-shop/Deployment/checkout as it was at 20:36:36\n    [objects:100] astronomy-shop/Deployment/checkout as it was at 20:34:30\n    [events:751] 20:34:30 Pod/checkout-69cf9d5c57-llvdd FailedScheduling: 0/4 nodes are available: 1\n    node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match\n    Pod's node affinity/selector. preemption: 0/4 nodes are avai...\n    [events:752] 20:34:30 Pod/checkout-fc4965767-5fckk Killing: Stopping container checkout\n    [events:755] 20:34:36 Pod/checkout-5c76555f55-tnws9 FailedScheduling: 0/4 nodes are available: 1\n    node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match\n    Pod's node affinity/selector. preemption: 0/4 nodes are avai...\n    [objects:245] astronomy-shop/Pod/checkout-5c76555f55-tnws9 as it was at 20:36:36\n    [objects:246] astronomy-shop/Pod/checkout-69cf9d5c57-llvdd as it was at 20:36:36\n    [objects:163] astronomy-shop/EndpointSlice/checkout-gpbq8 as it was at 20:36:36\n    [objects:130] astronomy-shop/Deployment/product-catalog as it was at 20:32:15\n    [objects:395] astronomy-shop/Service/product-catalog as it was at 20:36:36\n    [objects:228] cluster/Node/kind-control-plane as it was at 20:36:36\n    [objects:230] cluster/Node/kind-worker as it was at 20:36:36\n    [objects:232] cluster/Node/kind-worker2 as it was at 20:36:36\n    [objects:234] cluster/Node/kind-worker3 as it was at 20:36:36\n\nPOSSIBLE FIX, not tried\n\n  Remove spec.template.spec.nodeSelector kubernetes.io/hostname: extra-node from Deployment/checkout\n  (or point it at an existing node, e.g. kind-worker), and set PRODUCT_CATALOG_ADDR back to product-\n  catalog:8080 to match the product-catalog Service; the ReplicaSet then schedules and checkout can\n  reach product-catalog.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/product-catalog (unrelated)\n    Its Deployment is ready (1 replica) with containerPort and PRODUCT_CATALOG_PORT=8080, and its\n    Service exposes port 8080 (objects:130, objects:395); the wrong address (8082) is on\n    Deployment/checkout, not on product-catalog.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    It was only restarted at 20:34:15 (changes:122) and all 3 agent pods are ready; its kubeletstats\n    x509 errors (logs:6170) and one 'failed to upload metrics' line (logs:6210) concern telemetry\n    export only and do not touch checkout scheduling or serving.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Only its livenessProbe timeoutSeconds was raised from 1 to 10 at 20:28:52 (changes:2); the\n    Deployment is Available with 1/1 ready replicas and is not used by checkout.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    spec.disabled was set to false at 20:28:11 (changes:1) during cluster networking bootstrap; by\n    20:34 all other 48 workloads are ready and the only broken workload is checkout.\n\nRead: 497 objects, 756 events and 7,642 log lines, from 20:32:20 to 20:36:41. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 255.0,
+  "input_tokens": 582990,
+  "output_tokens": 32416,
+  "public_cost_usd": 0.0341,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

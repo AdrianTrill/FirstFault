@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "service_wrong_pod_selection_hotel_reservation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Service/frontend no longer selects on io.kompose.service=frontend but on\n  service-route: frontend, a label the search Deployment's pods were also given, so the frontend\n  EndpointSlice now contains the search pod on port 5000 (search only listens on 8082/9092) and\n  about half of the requests to the frontend fail with connection refused. The selector and the\n  colliding search label were both changed at 20:33:41-43.\n\nROOT CAUSE\n\n  hotel-reservation/Service/frontend\n    The frontend Service's spec.selector was rewritten at 20:33:43 to {service-route: frontend}, and\n    the search Deployment's pod template had been given the label service-route: frontend at\n    20:33:41, so the frontend EndpointSlice (objects:139, frontend-kkwgm) now has two ready\n    endpoints on port 5000: frontend-5566ddfbfb-lvnh7 (10.244.110.143) and search-9cd459687-cqvft\n    (10.244.195.214). The search container only listens on 8082 (gRPC) and 9092 (metrics)\n    (objects:243), so connections load-balanced to the search pod on port 5000 are refused and those\n    requests to frontend:5000 fail, roughly half of them.\n\n  Evidence\n    [changes:111] 20:33:43 hotel-reservation/Service/frontend updated spec.selector: (not recorded)\n    -> {\"service-route\": \"frontend\"}\n    [changes:110] 20:33:41 hotel-reservation/Deployment/search updated\n    spec.template.metadata.labels.service-route: (not set) -> frontend\n    [objects:139] hotel-reservation/EndpointSlice/frontend-kkwgm as it was at 20:35:43\n    [objects:243] hotel-reservation/Pod/search-9cd459687-cqvft as it was at 20:35:43\n    [objects:227] hotel-reservation/Pod/frontend-5566ddfbfb-lvnh7 as it was at 20:35:43\n\nPOSSIBLE FIX, not tried\n\n  Set hotel-reservation/Service/frontend spec.selector back to {io.kompose.service: frontend} (the\n  pattern used by every other kompose Service in the namespace), and/or remove service-route:\n  frontend from the search Deployment's pod template (changes:110). Either change leaves the\n  frontend Service with only the frontend pod as a port-5000 endpoint.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its new service-route: frontend pod-template label is the other half of the same selector\n    collision, not an independent cause: search itself serves fine on 8082 and its own Service still\n    selects io.kompose.service=search. Fixing the frontend selector or removing this label both\n    restore the frontend Service to the frontend pod only.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The failure-admin-geo script is only mounted at /scripts (changes:96) and never run; the 'no\n    reachable servers' panics at 20:33:28-35 came from app pods that started before this mongod was\n    ready, and the recreated admin user authenticates successfully afterwards (logs:648) with 0\n    errors and a ready pod at 20:35.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The failure-admin-rate script is likewise only mounted (changes:98), never executed; the pod\n    started at 20:33:36, authentication succeeds up to 20:35 (logs:912) and the rate service reports\n    0 errors at 20:35 (service_health:8).\n\n  hotel-reservation/Deployment/frontend (unrelated)\n    Adding service-route: frontend to its pod template (changes:109) only keeps its own pod matching\n    the new Service selector and caused a normal rollout; the new pod is ready and listening on 5000\n    (objects:227), so this edit breaks nothing by itself.\n\nRead: 461 objects, 731 events and 1,285 log lines, from 20:32:44 to 20:35:39. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 18,
+  "seconds": 207.9,
+  "input_tokens": 1213774,
+  "output_tokens": 19574,
+  "public_cost_usd": 0.0311,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `orders-validator` (`deployment/orders-validator`, pod `orders-validator-6d49bfb98d-clkkv`) — permanently blocked on a single malformed record in Kafka topic **`orders-fulfillment`** (partition 0, offset 20).\n\n### Root cause\nA truncated/corrupt JSON record was written to topic `orders-fulfillment`:\n\n```\noffset 20:  {\"order_id\":\"ORD-100020\",\"amount\":\n```\n\n`consumer.py` (`configmap/orders-pipeline-scripts`) does `json.loads()`; it raises `Expecting value: line 1 column 35 (char 34)`, and the error path **pauses the partition forever** (1s sleep loop, no commit, no skip/DLQ/seek). So the consumer is head-of-line blocked at offset 20 and never processes anything after it — the fulfillment pipeline (`order-stream → orders-fulfillment → orders-validator → orders-processed`) is stalled since 17:05:13.\n\n### Evidence\n1. `orders-validator` logs (last 5 min): processed `ORD-100000 … ORD-100019` (offsets 0–19), then\n   `17:05:13 ERROR record validation failed at offset=20: Expecting value: line 1 column 35 (char 34)`\n   `17:05:13 ERROR partition processing paused at offset=20`\n   followed by `ERROR partition remains paused at offset=20` every 15s (latest 17:07:28).\n2. Direct read of `orders-fulfillment` p0: offsets 0–19 valid (`{\"order_id\":\"ORD-100010\",\"amount\":3}`), **offset 20 = `{\"order_id\":\"ORD-100020\",\"amount\":`** (truncated), offset 21+ valid live records from the producer (`{\"order_id\": \"ORD-11F964ECB180\", \"amount\": 4}`). The poison record uses the sequential `ORD-1000xx` scheme that no running pod emits (order-stream emits `ORD-<uuid12>`), and the live producer's records are well-formed → the producer is not the culprit.\n3. Stall is live: topic watermark grew 21 → 26 in 10 s (order-stream logs `published order_id=…` every 2 s), while `orders-validator` committed nothing past offset 20, consumer group `orders-validator` has no committed offset, and output topic `orders-processed` holds no records.\n4. Rest of the application is healthy: 29/29 pods Running+Ready, no firing alerts, blackbox `probe_success=1` for all 16 demo services, **zero** error spans (`traces_span_metrics_calls_total{status_code=\"STATUS_CODE_ERROR\"}` empty), checkout flow OK (16× `CheckoutService/PlaceOrder`, `publish orders`, `PaymentService/Charge`, `ship-order`, `send_email`, 15× `accounting order-consumed`), all `flagd` fault flags `defaultVariant: off`.\n\nRuled out: frontend `ECONNREFUSED` (10.96.52.210 / 10.96.1.147) 17:04:18–17:04:28 = deploy startup race, no errors after; otel-collector `kubeletstats` x509/no-IP-SAN errors and opensearch connection-refused at 17:04:36–17:04:45 = observability stack startup only; `accounting` \"brokers are down\" at 17:06:36–17:07:18 = Kafka container OOM restart (below), not the original fault.\n\n### Side effect I caused during diagnosis (disclosure)\nI read the topic with `kubectl exec … kafka-console-consumer.sh` inside the `kafka` pod. That JVM ran inside the container's 1 GiB cgroup, and the kafka container was **OOMKilled twice** (exit 137, last at 17:06:51; `deployment/kafka` has `KAFKA_HEAP_OPTS=-Xmx400M`, limit 1Gi, no persistent volume). Because the broker's log dir is ephemeral, the restart reset `orders-fulfillment` (low watermark 0) and dropped `orders-processed` — the offset-20 poison record is no longer in the topic (content quoted above was captured at 17:06:22 before the restart). `orders-validator` is still stuck in its paused loop, so the pipeline is still stalled.\n\n### How to fix\n1. Unblock now: `kubectl rollout restart deployment orders-validator -n astronomy-shop` (it only re-polls on restart).\n2. Make it not recur: either remove the poison record (`kafka-delete-records.sh --offset-json-file` for p0/offset 20, or delete/recreate the topic), or fix `consumer.py` to log-and-skip/DLQ bad records and commit the offset instead of pausing the partition forever.\n3. Give `deployment/kafka` a PVC — with no volume, any container restart silently loses all topics/offsets.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 31,
+  "seconds": 195.9,
+  "input_tokens": 2547778,
+  "output_tokens": 19718,
+  "public_cost_usd": 0.0425,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

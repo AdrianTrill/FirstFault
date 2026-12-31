@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "internal_traffic_policy_local_astronomy_shop",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Service/recommendation is unreachable because its spec.internalTrafficPolicy was\n  changed to Local at 20:33:08 (changes:121). The Service's only endpoint is on kind-worker, so\n  clients on other nodes (frontend on kind-worker2 and the blackbox prober on kind-control-plane)\n  have no local endpoint and their traffic is dropped — probe_success goes 1→0, ServiceEndpointDown\n  fires, and /api/recommendations returns 500/504.\n\nROOT CAUSE\n\n  astronomy-shop/Service/recommendation\n    At 20:33:08 the Service's spec.internalTrafficPolicy was changed from the default (Cluster) to\n    Local (changes:121). With internalTrafficPolicy: Local, kube-proxy only forwards ClusterIP\n    traffic to endpoints on the caller's own node, and recommendation's single ready endpoint is\n    10.244.162.150 on kind-worker (objects:187, pod objects:270). Its client frontend runs on kind-\n    worker2 (objects:254, there since 20:30:43 per events:511) and the blackbox prober runs on kind-\n    control-plane, so neither node has a local endpoint and their packets are dropped. Immediately\n    after the change probe_success goes 1 (20:33) -> 0 with a 5s timeout (20:34/20:35)\n    (metrics:8710, metrics:8726, metrics:8742, metrics:8318), ServiceEndpointDown fires at 20:33:49\n    (alerts:1), recommendation stops receiving spans after 20:33:03 (spans:1696), and\n    /api/recommendations returns 500/504 (metrics:6659). The pod itself is healthy and its endpoint\n    is ready, so only the Service policy explains the outage.\n\n  Evidence\n    [changes:121] 20:33:08 astronomy-shop/Service/recommendation updated spec.internalTrafficPolicy:\n    (not recorded) -> Local\n    [objects:187] astronomy-shop/EndpointSlice/recommendation-9qgbz as it was at 20:35:08\n    [objects:254] astronomy-shop/Pod/frontend-7f69f58fd9-s6lq4 as it was at 20:35:08\n    [objects:270] astronomy-shop/Pod/recommendation-776657bdd7-lmlkq as it was at 20:35:08\n    [events:511] 20:30:43 Pod/frontend-6859c775df-lqhw2 Scheduled: Successfully assigned astronomy-\n    shop/frontend-6859c775df-lqhw2 to kind-worker2\n    [events:590] 20:30:46 Pod/recommendation-5bb649dccb-2fjn2 Scheduled: Successfully assigned\n    astronomy-shop/recommendation-5bb649dccb-2fjn2 to kind-worker\n    [metrics:8710] 20:33:00 probe_success of = 1.0\n    [metrics:8726] 20:34:00 probe_success of = 0.0\n    [metrics:8742] 20:35:00 probe_success of = 0.0\n    [metrics:8318] 20:35:00 probe_duration_seconds of = 5.002877307\n    [alerts:1] 20:33:49 alert ServiceEndpointDown: Service endpoint recommendation.astronomy-\n    shop:8080 in astronomy-shop is unreachable.\n    [spans:1696] 20:33:03 recommendation oteldemo.RecommendationService/ListRecommendations: Unset\n    after 7.0 ms\n    [metrics:6659] 20:34:00 locust_errors of = 1.0\n\nPOSSIBLE FIX, not tried\n\n  Set the Service back to the default policy: kubectl patch svc recommendation -n astronomy-shop -p\n  '{\"spec\":{\"internalTrafficPolicy\":\"Cluster\"}}' (or remove the field). After that, traffic from\n  kind-worker2/kind-control-plane will again reach the ready endpoint on kind-worker. If Local is\n  really wanted, co-locate frontend and recommendation on the same node.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/recommendation (unrelated)\n    The 20:32:29 nodeSelector edit to kind-worker (changes:118) and the 20:33:08 restart\n    (changes:120) did not change placement: the pod already ran on kind-worker since 20:30:46\n    (events:590), and the new pod is Running/ready with a ready EndpointSlice entry (objects:270,\n    objects:187). Nothing about it is broken.\n\n  astronomy-shop/Deployment/frontend (unrelated)\n    The 20:33:03 nodeSelector edit to kind-worker2 (changes:119) did not change placement: the\n    frontend pod already ran on kind-worker2 since 20:30:43 (events:511, objects:254). The placement\n    was therefore not introduced by this edit and, without the Service's Local policy, cross-node\n    traffic worked (probe_success=1 at 20:32/20:33).\n\n  astronomy-shop/Deployment/accounting (unrelated)\n    It uses 111 MiB of its 120Mi limit (container_usage:1) but is ready with 0 restarts, no OOM\n    events, and its logs show normal order processing (logs:114). It has no connection to the\n    recommendation outage.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    The grafana-sc-dashboard sidecar uses 92 MiB of its 100Mi limit (container_usage:15) and the\n    other sidecars are also near their limits, but the pod is ready with 0 restarts and no OOM\n    events; this is unrelated to the recommendation Service being unreachable.\n\nRead: 504 objects, 772 events and 8,455 log lines, from 20:30:47 to 20:35:11. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 117.0,
+  "input_tokens": 795655,
+  "output_tokens": 21195,
+  "public_cost_usd": 0.0304,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

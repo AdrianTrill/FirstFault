@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "network_policy_block",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** the NetworkPolicy **`deny-all-recommendation`** in namespace `hotel-reservation` — a default-deny ingress+egress policy that isolates the `recommendation` pod (`recommendation-86cf75495d-rjfk2`). The `recommendation` application itself is healthy.\n\n### Root cause\nA NetworkPolicy was injected that selects the recommendation pod and allows **no traffic at all**:\n\n```yaml\nkind: NetworkPolicy\nmetadata: {name: deny-all-recommendation, namespace: hotel-reservation,\n           creationTimestamp: \"2026-12-31T16:24:23Z\"}\nspec:\n  podSelector: {matchLabels: {io.kompose.service: recommendation}}\n  policyTypes: [Ingress, Egress]     # no ingress/egress allow rules\n```\nIt is the only NetworkPolicy in the whole cluster (`kubectl get netpol -A`). It was created at 16:24:23 — right after the pod started (16:24:10) and registered with Consul (16:24:18), which is why startup logs are clean.\n\n### Evidence\n- **TCP probes drop (not refuse):** blackbox `tcp_connect` on `recommendation.hotel-reservation:8085` fails with `probe_duration_seconds = 5.0011` (5s timeout) vs ~1 ms for every other service → packets silently dropped by the CNI, i.e. NetworkPolicy, not an app-level refusal. All other 7 targets (`frontend, search, profile, geo, rate, user, reservation`) are `probe_success=1`.\n- **Ingress block, live test:** from `frontend-6848d574fd-cj4mh`, `curl http://recommendation:8085/` → exit 28 (timeout), `connect_time=0.0000`; control `curl http://search:8082/` connects in 1.7 ms.\n- **Egress block, live test:** from inside `recommendation-86cf75495d-rjfk2`, `curl mongodb-recommendation:27017` and `curl http://consul:8500/v1/status/leader` both exit 28 (timeout). So the pod can no longer reach its MongoDB, Consul agent, or Jaeger.\n- **App itself fine:** inside the pod, `curl 127.0.0.1:8085` connects in 0.1 ms (listener up); startup log shows `services/recommendation/server.go:97 Successfully registered in consul`, `New session successfull...` to `mongodb-recommendation:27017`.\n- **User-facing impact (traces + span metrics):** the only error spans in the entire app are on the frontend:\n  - `HTTP GET /recommendations` → HTTP **500** (`otel.status_code=ERROR`)\n  - client span `/recommendation.Recommendation/GetRecommendations` → gRPC `Unavailable: rpc error: code = Unavailable desc = there is no connection available`\n  - error rate ≈ **4.56 req/s** (100% of `/recommendations` calls); `traces_span_metrics_calls_total{status_code=\"STATUS_CODE_ERROR\"}` reports only `service_name=\"frontend\"` + these two spans.\n  - `/hotels` (search→geo/rate/profile/reservation) returns **200** normally, so the rest of the request flow is unaffected.\n\n**Affected:** `recommendation` pod/service (100% isolated) and, as a consequence, the frontend `/recommendations` endpoint (HTTP 500). **Checked, healthy:** `frontend`, `search`, `geo`, `rate`, `profile`, `user`, `reservation`, all 6 MongoDB pods, 3 memcached pods, consul, jaeger.\n\n### Fix (not applied)\nRemove the isolation or replace it with a scoped policy, e.g.:\n```\nkubectl delete networkpolicy deny-all-recommendation -n hotel-reservation\n```\nor replace with a policy allowing ingress to `io.kompose.service: recommendation` on TCP 8085 (from frontend / consul) and egress to `mongodb-recommendation:27017`, `consul:8500`, jaeger:6831, and DNS (kube-system:53).\n\n*(Unrelated noise: the `blackbox-ingress-hotel-reservation` probe target `http://ingress-nginx-controller.ingress-nginx/api/hotels...` also fails with status 0 — there is no `ingress-nginx` namespace and no Ingress object anywhere in this cluster, so that target is simply unresolvable/not deployed.)*",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 19,
+  "seconds": 141.7,
+  "input_tokens": 1121054,
+  "output_tokens": 9773,
+  "public_cost_usd": 0.0245,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

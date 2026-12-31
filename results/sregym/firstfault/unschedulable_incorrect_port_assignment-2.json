@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "unschedulable_incorrect_port_assignment",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/checkout has 0/1 ready replicas and no Service endpoints because it was\n  recreated at 19:00:05 with nodeSelector kubernetes.io/hostname: extra-node, a node that does not\n  exist, so its pods are Pending (FailedScheduling) and POST /api/checkout fails. A second edit at\n  19:00:11 set PRODUCT_CATALOG_ADDR to product-catalog:8082, but product-catalog only listens on\n  8080, so checkout would still fail once it is schedulable.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/checkout\n    The checkout Deployment was recreated at 19:00:05 with nodeSelector kubernetes.io/hostname:\n    extra-node, but the cluster's four nodes are kind-control-plane, kind-worker, kind-worker2 and\n    kind-worker3 - none has that hostname. Both checkout pods are therefore Pending with\n    FailedScheduling (3 nodes didn't match selector, 1 control-plane taint), the Deployment has 0\n    available replicas and its Service has an empty EndpointSlice, so /api/checkout fails (frontend\n    ~6% errors). The previous pod ran fine on kind-worker3 and was killed at 19:00:05.\n\n  Evidence\n    [changes:119] 19:00:05 astronomy-shop/Deployment/checkout created\n    [objects:110] astronomy-shop/Deployment/checkout as it was at 19:00:05\n    [objects:232] cluster/Node/kind-control-plane as it was at 19:02:11\n    [objects:234] cluster/Node/kind-worker as it was at 19:02:11\n    [objects:236] cluster/Node/kind-worker2 as it was at 19:02:11\n    [objects:238] cluster/Node/kind-worker3 as it was at 19:02:11\n    [events:922] 19:00:05 Pod/checkout-69cf9d5c57-d7hpf FailedScheduling: 0/4 nodes are available: 1\n    node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match\n    Pod's node affinity/selector. preemption: 0/4 nodes are avai...\n    [events:926] 19:00:11 Pod/checkout-5c76555f55-6v8pd FailedScheduling: 0/4 nodes are available: 1\n    node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match\n    Pod's node affinity/selector. preemption: 0/4 nodes are avai...\n    [objects:249] astronomy-shop/Pod/checkout-5c76555f55-6v8pd as it was at 19:02:11\n    [objects:250] astronomy-shop/Pod/checkout-69cf9d5c57-d7hpf as it was at 19:02:11\n    [objects:165] astronomy-shop/EndpointSlice/checkout-4hs6t as it was at 19:02:11\n    [alerts:1] 19:00:26 alert DeploymentNotReady: Deployment checkout in namespace astronomy-shop\n    has 0 available replicas.\n    [alerts:2] 19:00:26 alert HighRequestErrorRate: Endpoint POST /api/checkout in astronomy-shop\n    has an elevated failure ratio (current: 1.00).\n    [service_health:11] 19:01 checkout: 0 calls, 0 errors\n    [events:796] 18:59:12 Pod/checkout-fc4965767-vph52 Scheduled: Successfully assigned astronomy-\n    shop/checkout-fc4965767-vph52 to kind-worker3\n    [events:923] 19:00:05 Pod/checkout-fc4965767-vph52 Killing: Stopping container checkout\n    [spans:62] 18:59:54 checkout oteldemo.CheckoutService/PlaceOrder: Unset after 60.0 ms\n\nPOSSIBLE FIX, not tried\n\n  Remove the nodeSelector kubernetes.io/hostname: extra-node from the checkout Deployment (or point\n  it at an existing node label value, e.g. kind-worker), and change PRODUCT_CATALOG_ADDR back to\n  product-catalog:8080 (the port product-catalog's container and Service actually expose).\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    Its 18:59:52 restart only caused a brief connection-refused blip on :4317 (logs:570) and its\n    kubeletstats x509 error is a telemetry scrape issue; all 3 pods are Ready (objects:96) and it\n    cannot explain pods being unschedulable.\n\n  kube-system/ConfigMap/coredns (unrelated)\n    Changed and restarted at 18:03:18, an hour before the outage; DNS works (product-catalog 220-264\n    calls/min with 0 errors in service_health:33 and service_health:34), so it plays no part in\n    checkout being Pending.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    grafana-sc-dashboard sits at 91 MiB of its 100Mi limit (container_usage:14) but the pod is Ready\n    with 0 restarts (objects:257) and the 18:59:28 readiness probe failure (events:888) was only\n    during startup; nothing ties it to checkout.\n\nRead: 503 objects, 927 events and 6,762 log lines, from 18:59:11 to 19:02:32. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 210.7,
+  "input_tokens": 300003,
+  "output_tokens": 15632,
+  "public_cost_usd": 0.0173,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

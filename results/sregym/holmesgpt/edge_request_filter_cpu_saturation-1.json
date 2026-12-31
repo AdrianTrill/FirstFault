@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "edge_request_filter_cpu_saturation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `frontend-proxy` Deployment in namespace `astronomy-shop` (ReplicaSet `frontend-proxy-88764bfbb`, pod `frontend-proxy-88764bfbb-bg9bz`).\n\n**Root cause:** At 16:12:37 UTC the Deployment was rolled from revision 1 (Envoy) to revision 2, which replaces the Envoy sidecar entrypoint with a hand-written, single-threaded **Perl HTTP proxy implementing a WAF filter whose regex catastrophically backtracks (ReDoS)**. That process is now the storefront's only ingress and it is CPU-spinning at its limit, stalling all traffic.\n\n### What changed\n\n```\ndeployment/frontend-proxy  revision 2, annotation edge.platform/change-ticket: EDGE-1847\ndeployment/frontend-proxy  annotation edge.platform/filter-profile: managed-rules-v2\n```\n\n| | old RS `frontend-proxy-579d54f6f5` (scaled 1→0) | new RS `frontend-proxy-88764bfbb` (scaled 0→1, 16:12:37) |\n|---|---|---|\n| command | `/bin/sh -c envsubst < envoy.tmpl.yaml \\| sed ... > envoy.yaml && exec envoy -c envoy.yaml` | `/usr/bin/perl -e` |\n\nNew env: `WAF_RULE_REGEX=\"^([a-zA-Z]+)*$\"`, `WAF_RULE_ENABLED=\"true\"`.\n\nThe inline script does:\n```perl\nmy $rule = $ENV{WAF_RULE_REGEX} || q{^([a-zA-Z]+)*$};\nmy ($candidate) = $request =~ /[?&]waf=([^ &]+)/;\nif (($ENV{WAF_RULE_ENABLED} || \"true\") ne \"false\") { $candidate =~ /$rule/; }\n```\n`^([a-zA-Z]+)*$` has a nested quantifier: for a `waf=` value of a letter run followed by any non-letter (or an over-long value), Perl's engine tries exponentially many partitions of the run. Three things then compound:\n\n1. The container is **single-process, one connection at a time** (`container_processes{pod=\"frontend-proxy-88764bfbb-bg9bz\"}` = 1, synchronous `accept()` loop) — one slow request blocks every queued request behind it.\n2. The container is capped at `resources.limits.cpu: 100m`, so a CPU-bound regex runs ~10× slower in wall-clock due to throttling.\n3. The proxy also dropped all Envoy telemetry — the new process exports no spans and never flushes its `{\"event\":\"request_filter_eval\",...}` stdout (no `$|=1`, block-buffered), which is why the pod produces zero log lines.\n\n### Evidence\n\n**CPU pinned and throttled (the smoking gun):**\n- `rate(container_cpu_usage_seconds_total{pod=\"frontend-proxy-88764bfbb-bg9bz\"}[2m])` = **0.100016** cores — exactly its 100m limit\n- `rate(container_cpu_cfs_throttled_periods_total …)/rate(container_cpu_cfs_periods_total …)` = **1.0** (100 % of CFS periods throttled)\n- `kubectl top pods -n astronomy-shop`: `frontend-proxy-88764bfbb-bg9bz  101m / 3Mi` — every other pod is 1–19m\n\n**User-facing impact (load-generator, `astronomy-shop/locust-fetcher`):**\n- 16:12:35 (during the cutover): `\"fail_ratio\": 0.505`, errors `ConnectionRefusedError(111,'Connection refused')` and widespread `HTTPError('500 Server Error')` on `/`, `/api/products/*`, `/api/recommendations`, `/api/checkout`, `/api/product-reviews/*`\n- 16:14:05: `\"response_time_percentile_0.5\": 47000`, `\"response_time_percentile_0.95\": 50000` (47 s / 50 s)\n- Rounds #10, #11, #12 (16:14:15–16:14:35): `\"num_requests\": 0` for `Aggregated` — users are stuck waiting, no request completes\n\n**Time is spent at the proxy, not downstream** (`traces_span_metrics_duration_milliseconds_sum / count`):\n- load-generator client spans: `user_get_product_reviews` **23 562 ms**, `user_view_cart` **16 724 ms**, `GET` **14 003 ms**, `user_browse_product` **13 418 ms**, `user_add_to_cart` **12 068 ms**\n- server side for the same calls is milliseconds: `frontend GET /api/product-reviews/[productId]/index`, `product-reviews GetProductReviews`, `product-catalog GetProduct`, `cart AddItem/GetCart`, `payment Charge`, `quote` — all ~10–30 ms\n- `frontend-proxy` spans stopped entirely after the switch (`traces_span_metrics_calls_total{service_name=\"frontend-proxy\"}` rate ≈ 0; the older traces were emitted by Envoy pod `frontend-proxy-579d54f6f5-6x4w2` with `component: proxy`)\n\n**Ruled out (checked, healthy):**\n- All 27 astronomy-shop pods `Running`, 0 restarts, no container last-state terminations; nodes have no pressure; the only Warning events are warm-up probe misses from cluster start (grafana, opensearch-0, otel-collector-agent).\n- No failing spans anywhere: `traces_span_metrics_calls_total{status_code=\"STATUS_CODE_ERROR\"}` is empty over 5 min.\n- Application logs for every other pod are clean over the last ~2 min; the earlier `14 UNAVAILABLE: … ECONNREFUSED 10.96.74.240:8080` (product-catalog) and `13 INTERNAL: failed to prepare order: failed to get product #\"66VCHSJNUP\"` at 16:11:51 are warm-up artifacts before product-catalog was ready.\n- All flagd feature flags in ConfigMap `flagd-config` are `defaultVariant: \"off\"`; no fault-injection flag is active.\n- `accounting` `order-consumed` p90 of 5 s is a Kafka-consumer instrumentation artifact, not on the request path (`accounting` avg latency 35 ms).\n\n### Fix\n\nRoll back the change (revert `deployment/frontend-proxy` to the Envoy container definition from ticket **EDGE-1847** / ReplicaSet `frontend-proxy-579d54f6f5`):\n\n```\nkubectl rollout undo deployment/frontend-proxy -n astronomy-shop\n```\n\nIf the WAF filter is required, it must be rewritten: remove the nested quantifier (e.g. `^[a-zA-Z]+$`), bound the candidate length before matching, do the filtering in Envoy (which the original pod did), and never run it in a single-threaded one-connection-at-a-time loop under a 100m CPU limit.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 32,
+  "seconds": 221.4,
+  "input_tokens": 3649342,
+  "output_tokens": 18999,
+  "public_cost_usd": 0.0519,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

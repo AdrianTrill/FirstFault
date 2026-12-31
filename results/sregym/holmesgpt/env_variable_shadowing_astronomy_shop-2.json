@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "env_variable_shadowing_astronomy_shop",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `frontend-proxy` deployment in namespace `astronomy-shop` (envoy ingress gateway) — nobody else. Its upstream frontend address was changed to a hostname that does not exist.\n\n### Root cause\nThe `frontend-proxy` Deployment (generation 2, ReplicaSet `frontend-proxy-8f6896489`, pod `frontend-proxy-8f6896489-jgqdn`, started 16:34:31Z via a rolling update) contains a **duplicate env var** for the frontend upstream:\n\n```\nfrontend-proxy FRONTEND_HOST=frontend      <- original (helm), present in rev 1 RS frontend-proxy-579d54f6f5\nfrontend-proxy FRONTEND_HOST=frontend-v1   <- appended later (\"OpenAPI-Generator\" manager in managedFields)\n```\n\nKubernetes resolves duplicate env names so the **last entry wins** → the container runs with `FRONTEND_HOST=frontend-v1`. The start command is\n`envsubst < envoy.tmpl.yaml | sed ... > envoy.yaml && exec envoy -c envoy.yaml`, so envoy's `frontend` cluster was rendered with host `frontend-v1`, which **does not exist as a Service anywhere in the cluster** (`kubectl get svc -A | grep frontend` → only `frontend` and `frontend-proxy`). Envoy therefore has zero healthy endpoints in that cluster and returns `503 no healthy upstream` for every request.\n\n`frontend-proxy` is the only deployment in the namespace with a duplicate env var; no other deployment references an invalid host. The previous revision pod (`frontend-proxy-579d54f6f5-dv84w`, `FRONTEND_HOST=frontend` only) is what served traffic before, which is why the app briefly worked during startup.\n\n### Evidence\n- Envoy spans (Jaeger, last minutes) from `frontend-proxy-8f6896489-jgqdn`: `upstream_cluster: frontend`, `http.status_code: 503`, `response_flags: UH` (no healthy upstream), e.g. for `/api/product-reviews/LS4PSXUNUM`, `/api/cart`, `/api/checkout`, `/api/products/*`, `/`, `error: true`.\n- Live probe from inside `frontend-proxy-8f6896489-jgqdn`: `GET /api/products/0PUK6V6EV0` to `frontend-proxy:8080` → `HTTP/1.1 503 Service Unavailable` / body `no healthy upstream`.\n- DNS from inside the same pod: `getent hosts frontend-v1` → no result (rc=2); `getent hosts frontend` → `10.96.146.52`.\n- `kubectl get deploy frontend-proxy -o yaml` shows both `FRONTEND_HOST: frontend` and `FRONTEND_HOST: frontend-v1`; RS rev 1 has only `frontend`, RS rev 2 has both with `frontend-v1` last.\n- Load generator (`locust-fetcher`) reports `fail_ratio: 1.0` continuously from 16:34:40 onward, all errors `503 Service Unavailable` on every `/api/*` URL.\n- Frontend itself is healthy: `frontend-6859c775df-df7tr` Running, 0 restarts, endpoint `10.244.195.244:8080`; direct HTTP from the proxy pod to `frontend:8080` returns `HTTP/1.1 200 OK` (Next.js HTML). All other backends (`product-catalog:8080`, `cart`, `checkout`, `currency`, `recommendation`, `product-reviews:3551`, `shipping`, `payment`, `email`, `ad`, `quote`, `flagd:8013`, `valkey-cart:6379`, `postgresql:5432`) accept TCP connections. So no downstream component is failing.\n\n### Impact\nEvery user-facing request fails: `load-generator → frontend-proxy` gets 503 `UH` for 100% of requests (product pages, `/api/cart`, `/api/checkout`, `/api/data`, `/api/recommendations`, `/`). The frontend and all retail services are up but receive no traffic. (`frontend-6859c775df-df7tr` logs 16:33:50–16:34:01 gRPC `ECONNREFUSED 10.96.151.236:8080` errors toward `product-catalog` — that was startup ordering, since `product-catalog-7bcc5d8668-7hzkm`'s `wait-for-postgresql` init container only finished at 16:34:17; it recovered and is not related to the ongoing outage.)\n\n### Fix (not applied)\nRemove the stale duplicate entry from the `frontend-proxy` Deployment container env so only `FRONTEND_HOST: frontend` remains — e.g.\n`kubectl patch deploy frontend-proxy -n astronomy-shop --type=json -p='[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/env/<index of frontend-v1>\"}]'`\n(or re-render the Helm release so the added entry is dropped). The rollout will create a pod whose envoy `frontend` cluster resolves `frontend.astronomy-shop.svc.cluster.local`, clearing the 503s.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 27,
+  "seconds": 128.6,
+  "input_tokens": 2025075,
+  "output_tokens": 12302,
+  "public_cost_usd": 0.0324,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

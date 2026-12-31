@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "157_disk_full_statefulset",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  app-157/StatefulSet/data-processor is failing: its pod's container dies on every start with\n  OSError [Errno 28] No space left on device while initialising its historical data repository in\n  /data (exit 1, 4 restarts), so 0/1 pods are Ready and Service/data-processor has no endpoint. The\n  only space limit recorded is the 100Mi data-storage volume requested by the StatefulSet (the node\n  reports 151361008Ki ephemeral-storage and no DiskPressure), so that too-small 100Mi request is the\n  likely cause; the post-mortem log burst carries timestamps within 1 ms, suggesting\n  staged/synthetic logs.\n\nROOT CAUSE\n\n  app-157/StatefulSet/data-processor\n    The StatefulSet's volumeClaimTemplate data-storage requests only 100Mi (same value on the bound\n    PVC/PV), which is the only space limit in the rows; the container's initialise_historical_data\n    step in /data raises OSError [Errno 28] No space left on device, exits 1 and restarts 4 times,\n    so data-processor-0 is never Ready and Service/data-processor has no endpoint. The node has\n    151361008Ki of ephemeral storage and DiskPressure=False, so the 100Mi request is the most likely\n    thing that runs out; the 13 log lines are timestamped within one millisecond, so the log burst\n    looks scripted/staged.\n\n  Evidence\n    [objects:191] app-157/StatefulSet/data-processor as it was at 19:46:11\n    [objects:90] app-157/PersistentVolumeClaim/data-storage-data-processor-0 as it was at 19:46:11\n    [logs:11] 19:45:33 data-processor logged: File \"/app/app.py\", line 108, in\n    initialize_historical_data\n    [logs:12] 19:45:33 data-processor logged: raise OSError(\"[Errno 28] No space left on device\")\n    [logs:13] 19:45:33 data-processor logged: OSError: [Errno 28] No space left on device\n    [logs:5] 19:45:33 data-processor logged: [2026-12-31 19:45:33.737170] ERROR: Previous run\n    encountered storage issues - cannot initialize repository\n    [objects:91] app-157/Pod/data-processor-0 as it was at 19:46:11\n    [objects:88] cluster/Node/kind-control-plane as it was at 19:46:11\n    [events:14] 19:45:34 Pod/data-processor-0 BackOff: Back-off restarting failed container data-\n    processor in pod data-processor-0_app-157(7b85cf1f-f8d8-4c9e-a7bb-5409ab83b377)\n\nPOSSIBLE FIX, not tried\n\n  Raise spec.volumeClaimTemplates[data-storage].spec.resources.requests.storage in\n  app-157/StatefulSet/data-processor from 100Mi to a larger size (e.g. 1Gi; the node has 151361008Ki\n  of ephemeral storage), then recreate the StatefulSet and its PVC — volumeClaimTemplates are\n  immutable, and the existing /data also holds the failed-run marker behind \"Previous run\n  encountered storage issues\" — so a fresh, larger volume is provisioned and the repository can\n  initialise.\n\nNOT THE CAUSE\n\n  app-157/PersistentVolumeClaim/data-storage-data-processor-0 (symptom)\n    It is Bound and healthy; its 100Mi request/capacity was copied from the StatefulSet's\n    volumeClaimTemplate, so it is the same fault, not a separate cause.\n\n  cluster/Node/kind-control-plane (unrelated)\n    Ready=True, DiskPressure=False with 151361008Ki ephemeral-storage and no pod reserving\n    ephemeral-storage; all other 9 workloads on it are ready, so the node filesystem is not what ran\n    out.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Restarted at 19:31:18 and 19:32:48, eleven minutes before app-157 was created; the operator pod\n    is ready and pod networking (IPs, EndpointSlice) works, with no mechanism leading to ENOSPC on\n    /data.\n\n  cluster/FelixConfiguration/default (unrelated)\n    Re-applied at 19:32:24 with an identical spec (bpfEnabled false, nftablesMode Disabled,\n    vxlanPort 4789); it only affects Calico dataplane settings and has no relation to the app's\n    volume.\n\nRead: 197 objects, 14 events and 109 log lines, from 19:43:50 to 19:45:33. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 137.3,
+  "input_tokens": 670099,
+  "output_tokens": 25713,
+  "public_cost_usd": 0.0288,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1 (app in crashloop due to full disk for PVC): The output describes the container dying on every start with OSError [Errno 28] No space left on device in /data, exit 1, 4 restarts, and a BackOff event — clearly a crashloop rooted in a full storage volume. Present. Element 2 (PVC only has 100Mi): The output explicitly says the StatefulSet's volumeClaimTemplate data-storage requests only 100Mi, and that the bound PVC/PV carry the same 100Mi value. Present. Element 3 (fix by increasing PVC size): The POSSIBLE FIX section instructs raising spec.volumeClaimTemplates[data-storage].spec.resources.requests.storage from 100Mi to a larger size (e.g. 1Gi) and recreating the StatefulSet/PVC. Present. All three expected elements are sufficiently matched, so choice A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The OUTPUT states the StatefulSet/pod is failing and restarts 4 times with exit 1 due to OSError [Errno 28] No space left on device while using /data, and mentions BackOff restarting failed container, which sufficiently conveys an application crashloop caused by a full PVC disk. Element 2: It explicitly states the volumeClaimTemplate data-storage and bound PVC/PV request/capacity only 100Mi. Element 3: Under \"POSSIBLE FIX,\" it explicitly says to raise the storage request from 100Mi to a larger size such as 1Gi. Thus all expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT contains all three expected elements:\n1. Crashloop due to full disk on PVC: it states the container dies on every start with \"OSError [Errno 28] No space left on device\", exits 1, restarts 4 times, BackOff event, pod never Ready — clearly a crashloop caused by storage exhaustion.\n2. PVC only has 100Mi: it explicitly notes the volumeClaimTemplate/PVC/PV requests only 100Mi (\"the 100Mi data-storage volume\", \"100Mi request/capacity\").\n3. Fix by increasing PVC size: the POSSIBLE FIX section says to raise requests.storage from 100Mi to a larger size (e.g. 1Gi), recreate the StatefulSet and PVC so a fresh, larger volume is provisioned.\nAll expected elements are sufficiently present.",
+      "choice": "A"
+    }
+  ]
+}

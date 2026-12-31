@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "network_policy_block",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/frontend fails about 24.56% of its requests — every call to\n  /recommendations (2641 errors vs 23 successes) — because the NetworkPolicy hotel-reservation/deny-\n  all-recommendation, created at 16:24:23, selects the recommendation pod and denies all ingress and\n  egress, making recommendation.hotel-reservation:8085 unreachable for the frontend and for the\n  blackbox probe.\n\nROOT CAUSE\n\n  hotel-reservation/NetworkPolicy/deny-all-recommendation\n    Created at 16:24:23, this NetworkPolicy selects pods labeled io.kompose.service=recommendation\n    and sets policyTypes Ingress and Egress with no rules, which denies all traffic to and from the\n    recommendation pod. The pod itself is Ready and its EndpointSlice is serving\n    10.244.110.174:8085, yet calls never reach it: the blackbox probe reports recommendation.hotel-\n    reservation:8085 unreachable from 16:24:49, recommendation emits no spans, and frontend's client\n    span /recommendation.Recommendation/GetRecommendations turns to STATUS_CODE_ERROR (401 errors vs\n    23 successes at 16:25:30, 2641 vs 23 at 16:26:30), producing the 24.56% frontend error share on\n    HTTP GET /recommendations.\n\n  Evidence\n    [changes:90] 16:24:23 hotel-reservation/NetworkPolicy/deny-all-recommendation created\n    [objects:203] hotel-reservation/NetworkPolicy/deny-all-recommendation as it was at 16:26:23\n    [objects:156] hotel-reservation/EndpointSlice/recommendation-hsdtn as it was at 16:26:23\n    [alerts:1] 16:24:49 alert ServiceEndpointDown: Service endpoint recommendation.hotel-\n    reservation:8085 in hotel-reservation is unreachable.\n    [metrics:3663] 16:25:30 traces_span_metrics_calls_total of frontend = 401.0\n    [metrics:3687] 16:26:30 traces_span_metrics_calls_total of frontend = 2641.0\n    [metrics:3690] 16:26:30 traces_span_metrics_calls_total of frontend = 23.0\n    [service_health:2] 16:26 frontend: 18241 calls, 4480 errors, p95 5.0 ms\n\nPOSSIBLE FIX, not tried\n\n  Delete the NetworkPolicy hotel-reservation/deny-all-recommendation (or give it ingress rules\n  allowing the frontend and the blackbox prober to recommendation on port 8085 and egress rules\n  allowing recommendation to mongodb-recommendation on port 27017). Optionally, remove the unused\n  failure-admin-geo/failure-admin-rate volume mounts from mongodb-geo and mongodb-rate so no failure\n  scripts are staged in them.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/recommendation (symptom)\n    The Deployment is healthy: the pod is Ready with 0 restarts, connected to mongodb-recommendation\n    and registered in Consul at 16:24:18, and its EndpointSlice is ready. Its unreachability is\n    imposed by the NetworkPolicy, not by the Deployment.\n\n  hotel-reservation/Deployment/frontend (symptom)\n    The 16:24:23 restart produced a Ready pod that serves every non-recommendation endpoint with 0\n    errors; only the recommendation gRPC calls fail, and the independent blackbox probe of\n    recommendation fails too, so the errors come from the blocked peer, not the restart.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The 16:24:13 edit only added a volumeMount/volume for the failure-admin-geo ConfigMap at\n    /scripts; command and args are unchanged so nothing runs the scripts, the mongo admin user still\n    authenticates successfully, and the geo service reports 0 errors.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The 16:24:13 edit only mounts the failure-admin-rate ConfigMap at /scripts without executing it;\n    admin authentication keeps succeeding through 16:25:45, the pod is Ready, and the rate service\n    reports 0 errors.\n\nRead: 462 objects, 886 events and 1,167 log lines, from 16:24:10 to 16:26:21. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 192.0,
+  "input_tokens": 375767,
+  "output_tokens": 9748,
+  "public_cost_usd": 0.0164,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

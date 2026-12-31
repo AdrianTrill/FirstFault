@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "namespace_memory_limit",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `deployment/search` (pod `search-567bb6c4b8-f55xb` → killed; `service/search` has **no endpoints**), blocked from recovering by `ResourceQuota/memory-limit-quota` in namespace `hotel-reservation`.\n\n**Root cause chain**\n1. `ResourceQuota` `memory-limit-quota` (created `2026-12-31T19:42:10Z`, `hard: memory: 1Gi`) requires every pod in `hotel-reservation` to declare a **memory** request/limit. No `LimitRange` exists to supply a default.\n2. The `search` container declares only CPU — `resources: {limits: {cpu: \"1\"}, requests: {cpu: \"100m\"}}`, no `memory` (verified in the live Deployment spec). Admission therefore rejects its pods.\n3. The search pod `search-567bb6c4b8-f55xb` was terminated at ~`19:42:10Z` (event `Killing` from kubelet on `kind-worker3`), and the ReplicaSet can never recreate it.\n\n**Evidence**\n- Deployment status: `ReplicaFailure: True`, message `pods \"search-567bb6c4b8-h5x8f\" is forbidden: failed quota: memory-limit-quota: must specify memory for: hotel-reserv-search`; `Available: False (MinimumReplicasUnavailable)`, `unavailableReplicas: 1`, `readyReplicas` empty.\n- 12 `FailedCreate` Warning events from `replicaset-controller` `search-567bb6c4b8` (pods `h5x8f`, `fml7g`, `vnxg7`, `wvtmz`, `s288b`, `m7k7r`, `mpvtg`, `lwr7j`, `gktz2`, `kd9rg` …) with the same quota error, still recurring ~13s before the check.\n- Timeline: `search-567bb6c4b8-f55xb` Scheduled 19:42:01 → Started 19:42:01 → `Killing` 19:42:10; quota `memory-limit-quota` creationTimestamp 19:42:10. Pod never recreated.\n- `kubectl get endpoints search` → `<none>` (service `search` 10.96.12.250:8082,9092 has zero backends).\n- Jaeger (last 30 min, 22 sampled `/hotels` traces): **every one** of the 22 `HTTP GET /hotels` server spans returned `http.status_code: 500`, with child span `/search.Search/Nearby` at `response_code: Unavailable`, `error: true`, log `rpc error: code = Unavailable desc = there is no connection available`. Frontend had successfully resolved `srv-search` via consul, but no backend exists.\n- Metrics: `kube_resourcequota{namespace=\"hotel-reservation\",resourcequota=\"memory-limit-quota\",resource=\"memory\"}` hard = 1073741824, **used = 0** — i.e. no running pod in the namespace satisfies the memory requirement.\n- Unaffected: `/recommendations` → 200 (profile + recommendation spans OK); pods `frontend`, `geo`, `profile`, `rate`, `recommendation`, `reservation`, `user`, `mongodb-*`, `consul`, memcached all Running, 0 restarts; their last logs (tail 15 lines each) contain no errors. All 6 PVCs `Bound`.\n\n**Blast radius note (latent, same cause):** all 19 Deployments in the namespace (consul, frontend, geo, jaeger, memcached-*, mongodb-*, profile, rate, recommendation, reservation, user, search) have identical CPU-only `resources` blocks — I verified each via `kubectl get deploy -o json`. Any future pod restart/recreation in this namespace will hit the same quota rejection, not just `search`.\n\n**Fix (not applied, as instructed):** the quota must match the workload specs — either add memory `requests`/`limits` to the `search` container template (e.g. `requests.memory: 64Mi`, `limits.memory: 128Mi`, within the 1Gi namespace budget) and do the same for the other workloads, or delete/relax `ResourceQuota/memory-limit-quota` (or attach a `LimitRange` with default memory so the \"must specify memory\" admission check passes). After that the ReplicaSet will create the pod and `service/search` will regain an endpoint; `/hotels` 500s should stop.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 59.4,
+  "input_tokens": 307317,
+  "output_tokens": 7120,
+  "public_cost_usd": 0.0131,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

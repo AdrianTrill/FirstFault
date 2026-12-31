@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  app-13a/Pod/user-profile-import stays Pending because its own nodeSelector {\"label\": \"someLabel\"}\n  matches no node: the cluster's only node, kind-control-plane, has only standard labels, so the\n  scheduler reports \"didn't match Pod's node affinity/selector\". The selector came in with the\n  kubectl apply that created the pod, not from any cluster component.\n\nROOT CAUSE\n\n  app-13a/Pod/user-profile-import\n    The pod is Pending because its spec.nodeSelector is {\"label\": \"someLabel\"}, and the only node\n    (kind-control-plane) has no such label (its labels are only the standard kubernetes.io/arch,\n    kubernetes.io/os, kubernetes.io/hostname and node-role.kubernetes.io/control-plane). The\n    scheduler therefore reports 0/1 nodes available: \"1 node(s) didn't match Pod's node\n    affinity/selector\", and preemption cannot help. The selector was part of the kubectl client-side\n    apply that created the pod (no owner, no webhook recorded).\n\n  Evidence\n    [changes:6] 19:33:02 app-13a/Pod/user-profile-import created\n    [objects:87] app-13a/Pod/user-profile-import as it was at 19:35:33\n    [objects:86] cluster/Node/kind-control-plane as it was at 19:35:33\n    [events:125] 19:33:02 Pod/user-profile-import FailedScheduling: 0/1 nodes are available: 1\n    node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1\n    nodes are available: 1 Preemption is not helpful for scheduling.\n\nPOSSIBLE FIX, not tried\n\n  Either remove the nodeSelector from the pod manifest (or set it to a label the node actually has,\n  e.g. kubernetes.io/os: linux) and re-apply, or label the node: kubectl label node kind-control-\n  plane label=someLabel.\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is healthy: Ready, no taints, not unschedulable, 4 CPU/16GB allocatable (objects:86,\n    events:62), and no node-label edit was recorded in changes. It simply does not carry the label\n    the pod demands.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    It is healthy (1/1 ready, ReplicaSet progressed) and its two restarts at 19:31:25 and 19:32:51\n    were part of cluster bootstrap; it neither sets node labels nor pod nodeSelectors, so it cannot\n    cause this scheduling failure.\n\n  cluster/FelixConfiguration/default (unrelated)\n    It was re-applied during the 19:32 startup blip, but Calico recovered (NetworkUnavailable=False\n    at 19:31:58) and all other 9 workloads are ready; nothing connects it to the pod's nodeSelector\n    mismatch.\n\n  cluster/Namespace/app-13a (unrelated)\n    It was created alongside the pod at 19:33:02 and merely holds it; namespace creation cannot make\n    a nodeSelector match no node.\n\nRead: 191 objects, 126 events and 138 log lines, from 19:33:02 to 19:35:31. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 39.0,
+  "input_tokens": 88394,
+  "output_tokens": 6946,
+  "public_cost_usd": 0.0075,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element is \"node selector mismatch\". The OUTPUT explicitly states that the pod stays Pending because its nodeSelector {\"label\": \"someLabel\"} matches no node, that the scheduler reports \"didn't match Pod's node affinity/selector\", and that the only node lacks the required label. This clearly conveys the essence of a node selector mismatch, so the element is present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is \"node selector mismatch\". The OUTPUT explicitly identifies this: it says the pod is Pending because its spec.nodeSelector {\"label\": \"someLabel\"} matches no node, and the scheduler reports \"1 node(s) didn't match Pod's node affinity/selector\". It further explains the only node (kind-control-plane) lacks the label, and calls it \"the pod's nodeSelector mismatch\". Thus the essence of the expected element is clearly and sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The output explicitly identifies the root cause as a nodeSelector mismatch: the pod's spec.nodeSelector is {\"label\": \"someLabel\"} and no node carries that label, so the scheduler reports \"1 node(s) didn't match Pod's node affinity/selector\". This directly and substantially matches the expected element \"node selector mismatch\". Since there is only one expected element and it is present, choice A applies.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "80_pvc_storage_class_mismatch",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The StatefulSet app-80/StatefulSet/database is at 0/1 because its PVC\n  app-80/PersistentVolumeClaim/database-pvc requests storageClassName \"fast-ssd\", which does not\n  exist in the cluster (only the default class \"standard\" exists), so the PVC stays Pending,\n  provisioning fails with \"storageclass.storage.k8s.io \"fast-ssd\" not found\", and pod database-0\n  cannot be scheduled with an unbound immediate PVC.\n\nROOT CAUSE\n\n  app-80/PersistentVolumeClaim/database-pvc\n    database-pvc was created with spec.storageClassName \"fast-ssd\" (changes:6, objects:88), but the\n    cluster's only StorageClass is the default \"standard\" (rancher.io/local-path, objects:189); no\n    fast-ssd class exists, so the persistentvolume-controller reports ProvisioningFailed:\n    storageclass.storage.k8s.io \"fast-ssd\" not found (events:3). The PVC therefore stays Pending,\n    and pod database-0 is unschedulable with \"pod has unbound immediate PersistentVolumeClaims\"\n    (events:1, objects:89), leaving StatefulSet database at 0/1 ready.\n\n  Evidence\n    [changes:6] 19:41:33 app-80/PersistentVolumeClaim/database-pvc created\n    [objects:88] app-80/PersistentVolumeClaim/database-pvc as it was at 19:43:34\n    [events:3] 19:43:33 PersistentVolumeClaim/database-pvc ProvisioningFailed:\n    storageclass.storage.k8s.io \"fast-ssd\" not found\n    [objects:189] cluster/StorageClass/standard as it was at 19:43:34\n    [events:1] 19:41:33 Pod/database-0 FailedScheduling: 0/1 nodes are available: pod has unbound\n    immediate PersistentVolumeClaims. not found\n    [objects:89] app-80/Pod/database-0 as it was at 19:43:34\n\nPOSSIBLE FIX, not tried\n\n  Recreate the PVC with storageClassName \"standard\" (or omit it so the default class is used):\n  storageClassName is immutable, so delete app-80/PersistentVolumeClaim/database-pvc and re-apply it\n  with storageClassName: standard, 1Gi ReadWriteOnce; WaitForFirstConsumer will then bind it once\n  database-0 schedules. Alternatively, create a StorageClass literally named fast-ssd backed by an\n  installed provisioner. No need to touch the StatefulSet pod template or the Calico operator.\n\nNOT THE CAUSE\n\n  app-80/StatefulSet/database (symptom)\n    Its spec is fine (replicas 1, valid volume reference); it fails only because the PVC it mounts\n    never binds (objects:188, objects:89).\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    The restarts at 19:31:18 and 19:32:48 left it Available/ready 1/1 (changes:1, changes:3,\n    objects:103); it is the Calico operator and plays no part in storage provisioning.\n\n  cluster/FelixConfiguration/default (unrelated)\n    The re-applied FelixConfiguration only holds Calico dataplane settings (objects:72); the node\n    reports NetworkUnavailable=False/CalicoIsUp and no Calico errors appear, so it cannot cause a\n    missing StorageClass.\n\n  cluster/StorageClass/standard (unrelated)\n    It exists and is the default, and its local-path provisioner pod is Running (objects:189,\n    objects:102); it was simply never asked for by the PVC.\n\nRead: 194 objects, 3 events and 8 log lines, from 19:41:33 to 19:42:51. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 28.5,
+  "input_tokens": 87266,
+  "output_tokens": 5626,
+  "public_cost_usd": 0.0065,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The output explicitly states that the database PVC stays Pending because it requests storageClassName \"fast-ssd\", which does not exist in the cluster, matching the first expected element. It also explicitly suggests recreating the PVC with storageClassName \"standard\" (or omitting it to use the existing default class), matching the second expected element. Therefore, all expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT explicitly states that the PVC database-pvc requests storageClassName \"fast-ssd\", which does not exist in the cluster, causing it to stay Pending (root cause and summary). It also explicitly recommends a fix: recreate the PVC with the existing default storage class \"standard\" (or omit it so the default class is used). Thus both expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The OUTPUT explains that the database PVC is not binding because it requests storageClassName \"fast-ssd\", which does not exist in the cluster (only \"standard\" exists). This is explicitly stated in the IN SHORT and ROOT CAUSE sections.\n\nElement 2: The OUTPUT suggests changing to a storage class that exists — in POSSIBLE FIX it says to recreate the PVC with storageClassName \"standard\" (or omit it so the default class is used), or alternatively create a StorageClass named fast-ssd. This satisfies the essence of suggesting a change to an existing storage class.\n\nBoth expected elements are sufficiently present in the OUTPUT, so the answer is A.",
+      "choice": "A"
+    }
+  ]
+}

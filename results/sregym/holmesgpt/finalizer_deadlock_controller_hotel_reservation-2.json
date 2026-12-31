@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "finalizer_deadlock_controller_hotel_reservation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `cleanup-controller` (Deployment `hotel-reservation/cleanup-controller`, ServiceAccount `hotel-reservation/cleanup-controller`) + its ClusterRole/ClusterRoleBinding `configmap-cleanup-controller`, leaving ConfigMap `hotel-reservation/reservation-cleanup-token` stuck in `Terminating`.\n\n**Root cause:** the controller's ServiceAccount lacks permission to remove the finalizer. `ClusterRole/configmap-cleanup-controller` grants only `get, list, watch` on `configmaps` — no `patch`/`update` — and there is no namespaced `Role`/`RoleBinding` in `hotel-reservation` at all. Every reconcile iteration therefore ends in `HTTP 403 Forbidden` on the `PATCH /api/v1/namespaces/hotel-reservation/configmaps/reservation-cleanup-token` call, so the finalizer `cleanup.reservations.io/pending-cleanup` is never stripped, the ConfigMap can never be deleted, and the controller loops failing every 2 s indefinitely.\n\n### Evidence\n\n1. Object stuck in Terminating (only object in the namespace with `deletionTimestamp`):\n```\nConfigMap/reservation-cleanup-token  deletionTimestamp=2026-12-31T16:54:37Z\nfinalizers=[\"cleanup.reservations.io/pending-cleanup\"]\ndata: {cleanup-token: pending, source: reservation-maintenance}\n```\n2. Controller logs (`deploy/cleanup-controller`, ~1,700 occurrences between 16:54:37 and 16:56:17, verified in Loki `{namespace=\"hotel-reservation\"} |= \"403\"`):\n```\ncleanup-controller starting namespace=hotel-reservation\nConfigMap reservation-cleanup-token is Terminating; attempting controller-owned cleanup\ncleanup-controller reconciliation failed: Kubernetes API denied cleanup request with HTTP 403 Forbidden\n```\n(The GET succeeds — the script prints the \"attempting cleanup\" line only after a successful labelled list — the 403 comes from the finalizer-removal `PATCH`.)\n3. RBAC mismatch:\n```\nkubectl auth can-i list configmaps  -n hotel-reservation --as=system:serviceaccount:hotel-reservation:cleanup-controller  -> yes\nkubectl auth can-i get configmaps   ... -> yes\nkubectl auth can-i patch configmaps ... -> no\nClusterRole/configmap-cleanup-controller rules: apiGroups[\"\"], resources[\"configmaps\"], verbs[get,list,watch]\nkubectl get role,rolebinding -n hotel-reservation -> No resources found\nClusterRoleBinding configmap-cleanup-controller -> ServiceAccount hotel-reservation/cleanup-controller\n```\n4. Pod itself is Running with 0 restarts (no crash, no events) — the failure is purely the RBAC denial on PATCH.\n\n### Ruled out (checked, healthy)\n- All 18 application/data pods (`frontend, search, geo, rate, profile, recommendation, reservation, user`, 6× mongodb, 3× memcached, consul, jaeger) Running, 0 restarts, no CPU throttling.\n- Blackbox probes `probe_success=1` for frontend:5000, geo:8083, profile:8081, rate:8084, recommendation:8085, reservation:8087, search:8082, user:8086; ingress probe target is a non-existent nginx ingress (0) — irrelevant to the app.\n- Consul catalog has `srv-geo/profile/rate/recommendation/reservation/search/user` registered, `/v1/health/state/critical` returns `[]`.\n- Traces (Jaeger) + spanmetrics: ~3.3k requests, all HTTP 200; single `STATUS_CODE_ERROR` on `search → /rate.Rate/GetRates` at pod start-up (`search_rate_timeouts_total=1`, `rate_requests_expired_total=1`, counters static since), i.e. a start-up transient, not progressive.\n- Rate limiter config (`RATE_BACKEND_QPS_LIMIT=500`, `RATE_QUEUE_CAPACITY=256` on `deploy/rate`; retry/timeout env on `deploy/search`) is baseline: `rate_queue_depth=0`, `rate_requests_rejected_total=0` under the wrk2 load (~2,970 req/30 s, all 2xx).\n- MongoDB auth: despite the mounted `failure-admin-geo` / `failure-admin-rate` scripts, `admin` still holds `readWrite` on `geo-db` and `rate-db` in both `mongodb-geo` and `mongodb-rate`; geo/rate connected and loaded test data fine.\n\n### Fix options\n1. Grant the missing verb (controller then completes cleanup within 2 s):\n```\nkubectl patch clusterrole configmap-cleanup-controller --type=json \\\n  -p '[{\"op\":\"add\",\"path\":\"/rules/0/verbs/-\",\"value\":\"patch\"}]'\n```\n   (least-privilege alternative: a namespaced `Role` in `hotel-reservation` with `patch` on `configmaps` resourceName `reservation-cleanup-token`, plus a RoleBinding to `system:serviceaccount:hotel-reservation:cleanup-controller`).\n2. Or release the object manually if the cleanup is meant to be finished by an operator:\n```\nkubectl patch configmap reservation-cleanup-token -n hotel-reservation --type=merge \\\n  -p '{\"metadata\":{\"finalizers\":[]}}'\n```\n3. Ship the SA + Role/RoleBinding in the controller's own manifest so the finalizer ownership is never orphaned again.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 24,
+  "seconds": 145.8,
+  "input_tokens": 2570570,
+  "output_tokens": 15603,
+  "public_cost_usd": 0.0456,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

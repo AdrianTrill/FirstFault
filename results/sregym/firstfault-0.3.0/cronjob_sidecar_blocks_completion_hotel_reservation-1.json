@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "cronjob_sidecar_blocks_completion_hotel_reservation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/CronJob/audit-log-archiver is the broken workload: its fluent-bit-sidecar never\n  exits, so every Job it creates (29979154, 29979155, one per minute with concurrencyPolicy Allow)\n  stays active forever and pods pile up, and the same sidecar is CPU-throttled 54% of the time by\n  its 50m CPU limit. The rest of Hotel Reservation is healthy - all 19 Deployments are ready and\n  request errors are 0 in the 20:35 minute.\n\nROOT CAUSE\n\n  hotel-reservation/CronJob/audit-log-archiver\n    hotel-reservation/CronJob/audit-log-archiver's job template runs a fluent-bit-sidecar that never\n    exits (`sh -c ... exec nc -lk -p 24224 -e cat`) alongside the one-shot archiver under\n    restartPolicy: Never, so the Job's pod can never reach Completed: the archiver container\n    finished with exit 0 at 20:34:04 (logs:4) but the sidecar is still running and Jobs 29979154 and\n    29979155 both report active=1 with no succeeded count. With schedule '* * * * *' and\n    concurrencyPolicy: Allow a new never-completing Job is created every minute (events:697), and\n    the sidecar's CPU limit of 50m throttles it in 54% of CFS periods (7 of 13, the only throttled\n    container in the cluster), which risks the archiver's `nc -w 2` echo handshake timing out (10\n    attempts then 'log forwarding unavailable').\n\n  Evidence\n    [objects:71] hotel-reservation/CronJob/audit-log-archiver as it was at 20:35:36\n    [objects:229] hotel-reservation/Pod/audit-log-archiver-29979154-rtxjr as it was at 20:35:36\n    [objects:194] hotel-reservation/Job/audit-log-archiver-29979154 as it was at 20:35:36\n    [objects:195] hotel-reservation/Job/audit-log-archiver-29979155 as it was at 20:35:36\n    [container_usage:1] 20:35:30 audit-log-archiver-29979154-rtxjr fluent-bit-sidecar used 0m CPU, 0\n    MiB memory, throttled in 54.0% of the time\n    [metrics:1] 20:35:00 container_cpu_cfs_periods_total of audit-log-archiver-29979154-rtxjr = 13.0\n    [metrics:200] 20:35:00 container_cpu_cfs_throttled_periods_total of audit-log-\n    archiver-29979154-rtxjr = 7.0\n    [events:697] 20:35:00 CronJob/audit-log-archiver SuccessfulCreate: Created job audit-log-\n    archiver-29979155\n    [logs:4] 20:34:04 audit-log-archiver logged: [2026-12-31T20:34:04Z] archiver: upload complete (0\n    bytes archived); record=audit-archive-ready\n\nPOSSIBLE FIX, not tried\n\n  Make the fluent-bit sidecar exit with the main container: run it as a native sidecar (an\n  initContainer with restartPolicy: Always, supported on this v1.32 cluster) or drop it, and set the\n  CronJob's concurrencyPolicy to Forbid (optionally activeDeadlineSeconds) so stuck Jobs cannot\n  accumulate; raise fluent-bit-sidecar's CPU limit from 50m to at least 100m (or remove the limit)\n  to stop the 54% throttling.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The failure-admin-rate mount (changes:96-97) only forced a rolling restart; the revoke-admin\n    script was never run - admin authenticated successfully after the restart (logs:844) and rate\n    served 6810 calls with 0 errors at 20:35 (service_health:8).\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The failure-admin-geo mount (changes:94-95) only forced a rolling restart; geo authenticated as\n    admin and re-registered in consul at 20:33:36 (logs:584) and traced geo calls show 0 errors, so\n    no admin revocation took effect.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Its livenessProbe timeoutSeconds was flipped 10->1->10 (changes:2-3) and restored to 10; the pod\n    is Ready with 0 restarts and all six hotel-reservation PVCs are Bound, so nothing fails because\n    of it.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    spec.disabled=false (changes:1) is the normal enabled state; pods obtained IPs and all hotel-\n    reservation EndpointSlices are populated, so networking is not the cause.\n\nRead: 462 objects, 705 events and 1,138 log lines, from 20:32:54 to 20:35:33. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 19,
+  "seconds": 235.7,
+  "input_tokens": 1711227,
+  "output_tokens": 35911,
+  "public_cost_usd": 0.048,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

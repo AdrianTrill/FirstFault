@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "network_policy_block",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** the `recommendation` service/pod in namespace `hotel-reservation` — specifically its network reachability, broken by a NetworkPolicy.\n\n**Root cause:** NetworkPolicy `deny-all-recommendation` (namespace `hotel-reservation`, created `2026-12-31T16:24:23Z`) selects `io.kompose.service: recommendation` with `policyTypes: [Ingress, Egress]` and **no ingress or egress rules**, so every packet in and out of `recommendation-86cf75495d-rjfk2` (10.244.110.174) is dropped. The app itself is healthy — it started, seeded its MongoDB and registered in Consul (`Successfully registered in consul`, `srv-recommendation`, 10.244.110.174:8085) at 16:24:18, 5 seconds *before* the policy was created, which is why Consul still lists it as a passing instance (`v1/health/service/srv-recommendation` → address 10.244.110.174:8085, no service health check, only `serfHealth` passing). The frontend's Consul resolver therefore keeps handing out that address, dials it, and the connection hangs forever → gRPC `Unavailable`.\n\n### Evidence\n\n1. **NetworkPolicy (the cause)**\n   ```\n   name: deny-all-recommendation   ns: hotel-reservation   created: 16:24:23Z\n   spec: podSelector: io.kompose.service: recommendation\n         policyTypes: [Ingress, Egress]      # no ingress/egress rules\n   ```\n   It is the only NetworkPolicy in the cluster.\n\n2. **Frontend traces (impact)** — every sampled `GET /recommendations` returns **HTTP 500**, with the client span `/recommendation.Recommendation/GetRecommendations` failing in ~11–26 µs:\n   ```\n   response_code: Unavailable   response_class: 5xx   error: true\n   message: rpc error: code = Unavailable desc = there is no connection available\n   ```\n   In the 30-minute frontend trace sample: **24 × HTTP 500** (all `/recommendations`) vs **16 × HTTP 200** (all `/hotels`).\n\n3. **recommendation produces zero traces** — Jaeger query `service=recommendation` for the last 15 min returns `[]` (and Grafana's service list has `rate, geo, reservation, profile, user, search, frontend` — no `recommendation`), i.e. no request ever reaches it. Its pod log stops at the startup line `Successfully registered in consul` — no request has ever been served.\n\n4. **Live packet-level probes (confirmed)**\n   - From the `consul` pod → `10.244.110.174:8085`: `wget` hangs until killed (`exit=143`). Control `10.244.110.173:8081` (profile): TCP connects, then `Connection reset by peer` — reachable.\n   - From inside `recommendation-86cf75495d-rjfk2` (egress): to `mongodb-recommendation` 10.244.195.248:27017 → **BLOCKED**; to `consul` 10.96.53.170:8500 → **BLOCKED**.\n\n5. **Load generator corroboration** — `wrk2-job` logs: round 2 = `2972 requests in 30.03s`, `Non-2xx or 3xx responses: 1186`, `timeout 188`; round 1 = `460 requests`, `175` non-2xx, `timeout 218`.\n\n### Impact classification\n\n- **Affected:** `frontend` — `/recommendations` endpoint: 24/24 sampled requests HTTP 500, reason `Unavailable: there is no connection available`. (Its `/hotels` path is unaffected: 16/16 HTTP 200.)\n- **Affected:** `recommendation-86cf75495d-rjfk2` — all traffic blocked in both directions; it cannot reach `mongodb-recommendation-55699465f7-l6sj5:27017`, `consul:8500`, or Jaeger.\n- **Checked, healthy:** `search`, `profile`, `reservation`, `geo`, `rate`, `user`, `mongodb-*`, `memcached-*` — all pods Running/Ready 0 restarts, clean startup logs, all Consul registrations succeeded. `rate` service metrics: `rate_requests_received_total=123`, `completed=123`, `rejected=0`, `expired=0`, `queue_depth=0`, `backend_qps_limit=500` — rate limiter is not involved.\n- **Not checked:** nothing of note; no other namespace resources showed errors with a causal link. (The `connection refused` to `consul:8500` at 16:24:10 in the *old* frontend pod `frontend-68745cb99c-22646` is a startup artifact of the rollout — Consul had not yet bound its port; the pod was then replaced by `frontend-6848d574fd-cj4mh` via `ReplicaSet` scale-down, reason `Killing`.)\n\n### Fix (not applied — no changes made)\n\nDelete the policy:\n```\nkubectl delete networkpolicy deny-all-recommendation -n hotel-reservation\n```\nor replace it with allow rules: ingress TCP 8085 from the `frontend` pod, egress to `mongodb-recommendation:27017`, `consul:8500` and the Jaeger/OTel collector endpoint. After that, `GET /recommendations` should return 200 and `recommendation` spans should reappear in Jaeger.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 20,
+  "seconds": 107.8,
+  "input_tokens": 1417117,
+  "output_tokens": 10649,
+  "public_cost_usd": 0.0311,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

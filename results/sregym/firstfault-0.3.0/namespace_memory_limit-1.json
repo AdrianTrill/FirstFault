@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "namespace_memory_limit",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  Deployment search in hotel-reservation is down (0/1 ready, Service has no endpoints): its pod was\n  stopped at 20:33:36 and the newly created ResourceQuota memory-limit-quota (hard memory 1Gi)\n  rejects every replacement pod because the search container declares only CPU, requiring memory\n  requests it does not have. With search gone, frontend's /search.Search/Nearby gRPC calls return\n  Unavailable and about 50% of frontend HTTP requests fail with 500.\n\nROOT CAUSE\n\n  hotel-reservation/ResourceQuota/memory-limit-quota\n    The ResourceQuota memory-limit-quota was created at 20:33:36 (hard memory: 1Gi, no scopes, used\n    0), which makes every new pod in hotel-reservation declare memory requests; all hotel-\n    reservation containers declare only CPU (search: requests cpu 100m / limits cpu 1). When the\n    search pod was stopped at 20:33:36, its ReplicaSet's pod creations were all rejected with\n    'failed quota: memory-limit-quota: must specify memory for: hotel-reserv-search', leaving search\n    with no endpoints and the frontend returning HTTP 500 on ~50% of calls (gRPC\n    /search.Search/Nearby Unavailable).\n\n  Evidence\n    [changes:105] 20:33:36 hotel-reservation/ResourceQuota/memory-limit-quota created\n    [objects:332] hotel-reservation/ResourceQuota/memory-limit-quota as it was at 20:35:36\n    [events:693] 20:33:36 Pod/search-567bb6c4b8-kdbzp Killing: Stopping container hotel-reserv-\n    search\n    [events:694] 20:33:37 Deployment/search ScalingReplicaSet: Scaled up replica set\n    search-567bb6c4b8 from 0 to 1\n    [events:695] 20:33:37 ReplicaSet/search-567bb6c4b8 FailedCreate: Error creating: pods\n    \"search-567bb6c4b8-2vfqv\" is forbidden: failed quota: memory-limit-quota: must specify memory\n    for: hotel-reserv-search\n    [events:704] 20:34:59 ReplicaSet/search-567bb6c4b8 FailedCreate: (combined from similar events):\n    Error creating: pods \"search-567bb6c4b8-4dn26\" is forbidden: failed quota: memory-limit-quota:\n    must specify memory for: hotel-reserv-search\n    [objects:113] hotel-reservation/Deployment/search as it was at 20:35:36\n    [objects:313] hotel-reservation/ReplicaSet/search-567bb6c4b8 as it was at 20:35:36\n    [objects:156] hotel-reservation/EndpointSlice/search-stp9j as it was at 20:35:36\n    [spans:214] 20:35:41 frontend /search.Search/Nearby: Error after 0.0 ms\n    [service_health:2] 20:35 frontend: 13726 calls, 6858 errors, p95 2.5 ms\n\nPOSSIBLE FIX, not tried\n\n  Delete hotel-reservation/ResourceQuota/memory-limit-quota (the quota's used memory is 0 of 1Gi, so\n  it only blocks admission). If the quota must stay, add resources.requests.memory (e.g. 128Mi) and\n  limits.memory to the search container — and to the other Deployments, since all 19 declare only\n  CPU — so the quota can admit new pods.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    It is the workload that fails (0/1 ready, ReplicaSet FailedCreate, Service with no endpoints),\n    but its CPU-only resources are identical to all 19 Deployments created at 20:32:40-42; the pod\n    was stopped at 20:33:36 and the new quota rejects its replacement, so the state is caused by the\n    quota.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The 20:32:44 failure-script mount edit did restart its pod and mongod logged SIGTERM at 20:33:27\n    with geo panicking 'no reachable servers' at 20:33:30, but the pod is ready with 0 restarts,\n    mongod authenticates admin/root at 20:33:34 and keeps running, and geo reports 0 errors.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    Its pod restarted after the 20:32:44 failure-script mount edit and mongod logged SIGTERM at\n    20:33:32, but rate, reservation and user restarted and connected at 20:33:34; the pod is ready\n    and all three services show 0 errors now.\n\n  hotel-reservation/ConfigMap/failure-admin-geo (unrelated)\n    Its drop-admin/revoke scripts are only mounted at /scripts; no mongo log shows dropUser or\n    revokeRolesFromUser being executed, and admin/root authentication succeeds at 20:33:34 and\n    later, so the scripts never ran.\n\nRead: 458 objects, 704 events and 1,178 log lines, from 20:32:46 to 20:35:34. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 254.2,
+  "input_tokens": 559329,
+  "output_tokens": 27123,
+  "public_cost_usd": 0.0318,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

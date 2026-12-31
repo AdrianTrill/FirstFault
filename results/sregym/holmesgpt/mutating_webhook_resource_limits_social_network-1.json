@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "mutating_webhook_resource_limits_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `nginx-thrift` — the Thrift/HTTP API gateway (`nginx-web-server`, the target of all `/wrk2-api/*` traffic) — Deployment `nginx-thrift` rev 2, pod `nginx-thrift-65f656c999-gtjls` in namespace `social-network`.\n\n**Root cause:** the container has a **256Mi memory limit / 128Mi request that it cannot survive**. OpenResty runs with `worker_processes auto` (8 workers on the 8‑CPU kind nodes, LuaJIT + opentracing + lua-thrift code path); under the wrk2 load (~100 req/s on `/wrk2-api/post/compose`) the cgroup reaches 256Mi within seconds, the kernel OOM-kills the container (exit 137), kubelet restarts it, and it dies again → `CrashLoopBackOff`. Every request to the front door fails (thousands of connection resets) while all backend services stay healthy.\n\n### Evidence\n\n1. **Container is OOM-killed in a loop** — `nginx-thrift-65f656c999-gtjls`: `0/1 CrashLoopBackOff`, 4 restarts, `lastState.terminated = {reason: OOMKilled, exitCode: 137}` (first kill 16:44:36, later 16:45:40, i.e. 4–12 s after each start). `kube_pod_container_status_last_terminated_reason{container=\"nginx-thrift\"} = 1` with `reason=\"OOMKilled\"`. Pod events show `BackOff restarting failed container nginx-thrift`.\n2. **The limit is the only thing that changed** — comparing the two ReplicaSets of the Deployment (rev 1 `nginx-thrift-68bc7d94df` vs rev 2 `nginx-thrift-65f656c999`), the pod spec is byte-identical except `resources`: `{}` → `limits.memory: 256Mi, requests.memory: 128Mi`. Rollout happened at ~16:44:22 (`Scaled up replica set nginx-thrift-65f656c999 from 0 to 1`). `nginx-thrift` is the **only** Deployment at revision 2 and the only one with any `resources` set; the other 26 Deployments have `resources: {}`.\n3. **Worker crashes at memory exhaustion** — nginx-thrift stderr logs: `2026/12/31 16:44:10 [alert] 1#1: worker process 15/20/21 exited on signal 11 (core dumped)` and `16:44:23` workers 15–22 (8 workers, matching `worker_processes auto` on 8-CPU `kind-worker`/`kind-worker3`) all dying together — LuaJIT aborting as allocation fails.\n4. **Front-door throughput collapses exactly when the limit is applied** — wrk2 (target `http://10.96.198.164:8080/wrk2-api/post/compose`), 100 rps target:\n   - rounds 0–2 (rev 1, no limit, 16:44:00–16:44:21): **102.08 / 102.38 / 102.38 req/s**, only 3 socket errors.\n   - rounds 3+ (after rev 2 rollout, 16:44:23 onward): **13.49, 53.47, 6.30, 0.00, 25.69, 20.98 req/s** with `Socket errors: connect 0, read 1216, write 5007, timeout 12` and thousands of `reconnect_socket`.\n5. **Backends and tracing are healthy (ruled out)** — Jaeger traces in the last 15 min show `/wrk2-api/post/compose` and `/wrk2-api/home-timeline/read` returning HTTP 200 in 1–5 ms with complete, fast child spans across `compose-post-service`, `text-service`, `url-shorten-service`, `user-mention-service`, `media-service`, `post-storage-service`, `social-graph-service`, `user-timeline-service`, `home-timeline-service`, `unique-id-service`, `user-service`. Dependency graph has all expected edges. All 26 other pods are `Running`, 0 restarts; no firing Prometheus alerts; no error logs from any service (only benign MongoDB `NamespaceConfig` startup lines).\n\n**Note on the SIGSEGVs:** a few worker `signal 11` alerts also appear at 16:44:10 on the pre-patch pod, but throughput stayed at ~102 req/s then — nginx's master respawns crashed workers, so isolated worker crashes are survivable. What takes the whole API down is the container-level OOMKill under the 256Mi cap.\n\n### Fix\n\nRaise or remove the memory limit on `deployment/nginx-thrift` — e.g. `limits.memory: 1Gi` (keeping `requests.memory` at or below that), or alternatively pin `worker_processes` in the `nginx-thrift` ConfigMap to a smaller number. Either change stops the OOMKill loop and restores the ~100 req/s baseline.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 27,
+  "seconds": 168.4,
+  "input_tokens": 2703163,
+  "output_tokens": 17085,
+  "public_cost_usd": 0.0471,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 11.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "No",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "No",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 0.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "No",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "No",
+          "D3-Q3": "No"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 0.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "No",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "No",
+          "D3-Q3": "No"
+        }
+      ]
+    }
+  ]
+}

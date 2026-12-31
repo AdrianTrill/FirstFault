@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "edge_request_filter_cpu_saturation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/frontend-proxy fails after its 16:12:37 edit: Envoy was replaced by a\n  single-threaded inline Perl WAF proxy with a catastrophic-backtracking regex and a 100m CPU limit,\n  so the container is throttled 96% of the time and requests through the edge proxy take 20-60 s\n  instead of ~5-20 ms, stalling the load generator.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/frontend-proxy\n    The 16:12:37 edit replaced the Envoy sidecar command with a single-threaded inline Perl 'WAF'\n    filter (/usr/bin/perl -e, args script; changes:125/126/128) whose rule\n    WAF_RULE_REGEX=^([a-zA-Z]+)*$ (changes:130) is the classic catastrophic-backtracking pattern,\n    and it added resources.limits.cpu=100m (changes:131, previously no CPU limit). The new pod\n    started at 16:12:38, immediately pinned that 100m limit (0.05 -> 7.29 -> 12.48 CPU-seconds; 104m\n    used, throttled 96% in container_usage:12) and serves connections one at a time, so every\n    request through frontend-proxy went from 5-20 ms (spans:280, 16:12:24) to 20-60 s (spans:455,\n    49.8 s GET /api/products/66VCHSJNUP, first slow span 16:12:40) and load-generator throughput\n    collapsed from 71 spans in the 16:12 minute to 0 after 16:13:14.\n\n  Evidence\n    [changes:125] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].args: (not set) -> [\"use IO::Socket::INET;\\nuse\n    IO::Select;\\n\\nmy $rule = $ENV{WAF_RULE_REGEX} || q{^([a-zA-Z]+)*$};\\nmy $port = $ENV{EN...\n    [changes:126] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].command[0]: /bin/sh -> /usr/bin/perl\n    [changes:128] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].command[2]: envsubst < envoy.tmpl.yaml | sed\n    '/type: STRICT_DNS/a\\ dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec envoy -c envoy....\n    [changes:130] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].env[WAF_RULE_REGEX]: (not set) -> {\"name\":\n    \"WAF_RULE_REGEX\", \"value\": \"^([a-zA-Z]+)*$\"}\n    [changes:131] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].resources.limits.cpu: (not set) -> 100m\n    [container_usage:12] 16:15:00 frontend-proxy-88764bfbb-bg9bz frontend-proxy used 104m CPU, 3 MiB\n    memory, throttled in 96.0% of the time\n    [spans:455] 16:13:10 load-generator GET: Unset after 49832.0 ms\n    [spans:280] 16:12:24 load-generator GET: Unset after 6.0 ms\n    [metrics:917] 16:14:00 container_cpu_usage_seconds_total of frontend-proxy-88764bfbb-bg9bz =\n    7.290605\n\nPOSSIBLE FIX, not tried\n\n  Revert the 16:12:37 edit of the frontend-proxy Deployment (changes:123-131) to the previous Envoy\n  container (command /bin/sh -c \"envsubst < envoy.tmpl.yaml | sed '/type: STRICT_DNS/a\\\n  dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec envoy -c envoy.yaml\", only limits.memory\n  65Mi, see changes:117). If a WAF filter is really wanted, drop the 100m CPU limit, replace the\n  ReDoS regex ^([a-zA-Z]+)*$ with a linear-time rule, and run it with real concurrency instead of\n  one blocking Perl accept loop.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    grafana-sc-dashboard sits at 91Mi of 100Mi and grafana had startup probe refusals (events:919),\n    but the pod is Ready with 0 restarts and no OOM; nothing connects it to the edge latency that\n    began at 16:12:40.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    The 16:12:23 restart only changed the restartedAt annotation (changes:118); all three pods are\n    Ready and its kubeletstats x509 errors (logs:4293) are the usual kind kubelet self-signed-cert\n    warnings. Traces and metrics keep flowing and the latency started at 16:12:40, after the\n    frontend-proxy edit.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    The only edit, 15:22:50 setting spec.disabled=false (changes:2, together with IPAMConfig\n    changes:1), is the normal Calico default and 50 minutes before the failures; pods are scheduled\n    with IPs and usable.\n\n  astronomy-shop/Deployment/frontend (symptom)\n    Its ECONNREFUSED errors from 16:11:47-16:12:19 (logs:403) were startup transients of its\n    dependencies; it now answers the requests that reach it in ~4-5 ms (spans:452, 459), so the\n    delay is in the proxy in front of it.\n\nRead: 500 objects, 960 events and 5,694 log lines, from 16:10:54 to 16:15:00. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 259.9,
+  "input_tokens": 559903,
+  "output_tokens": 26000,
+  "public_cost_usd": 0.0291,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "valkey_auth_disruption",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component: `valkey-cart` (the cart service's Valkey/Redis datastore), which is now rejecting unauthenticated clients.**\n\n**Root cause:** the running `valkey-server` in pod `valkey-cart-859985f49d-pgk8m` has password/ACL authentication enabled at **runtime**, while neither the `cart` Deployment nor anything else in the namespace has credentials. `cart` therefore cannot open a Redis connection at startup, throws an unhandled exception and crash-loops, so the `cart` Service has zero endpoints and the frontend's cart/checkout paths fail.\n\n## Evidence\n\n**1. `cart` is crash-looping**\n- `deploy/cart`: READY `0/1`, AVAILABLE `0`; pod `cart-5556fb494c-l5zvj` STATUS `Error`, 4 restarts. Container terminated `Reason: Error`, `Exit Code: 139`; events: `Warning BackOff  Back-off restarting failed container cart in pod cart-5556fb494c-l5zvj`.\n- Logs (last ~2 min, container `cart`, 13 lines shown of the crash output; `--previous` logs unavailable — containerd purged them):\n```\nfail: cart.cartstore.ValkeyCartStore[0]\n      Wasn't able to connect to redis\nUnhandled exception. System.ApplicationException: Wasn't able to connect to redis\n   at cart.cartstore.ValkeyCartStore.EnsureRedisConnected() in /usr/src/app/src/cartstore/ValkeyCartStore.cs:line 101\n   at cart.cartstore.ValkeyCartStore.Initialize() ... line 71\n   at Program.<Main>$(String[] args) ... Program.cs:line 98\n```\nReproduced at every restart (19:52:09, 19:52:59, 19:53:54).\n\n**2. The datastore itself requires authentication** (exec'd read-only checks in `valkey-cart-859985f49d-pgk8m`):\n- `valkey-cli CONFIG GET protected-mode` → `NOAUTH Authentication required.`\n- `valkey-cli ACL LIST` → `NOAUTH Authentication required.`\n- `valkey-cli --user valkey --pass valkey PING` → `AUTH failed: WRONGPASS invalid username-password pair or user is disabled.`\n\n**3. The auth requirement is runtime state, not configuration**\n- `valkey-cart` pod spec has **no** `command`, `args` or `env`; `/proc/1/cmdline` = `valkey-server *:6379`.\n- Startup log: `Warning: no config file specified, using the default config` … `Running mode=standalone, port=6379` … `Ready to accept connections tcp`; `/etc/valkey` does not exist and `/data` is empty (no ACL/config file). Pod restarts = 0, so a `CONFIG SET requirepass` / `ACL SETUSER` on the live server (in-memory only) is what introduced it.\n- `cart` env has only `VALKEY_ADDR=valkey-cart:6379` — no password variable; the only Secret in the namespace is `grafana`. So no client can satisfy the new auth.\n\n**4. Network / DNS / Service routing ruled out**\n- `cart`'s init container `wait-for-valkey-cart` (`nc -z -v -w30 valkey-cart 6379`) **Completed, exit 0** — TCP/DNS/Service path works (valkey rejects at the protocol layer, after connect).\n- `svc/valkey-cart` (10.96.63.102:6379) has endpoint `10.244.162.140:6379`; valkey pod is `1/1 Running`, 0 restarts. Zero `NetworkPolicy` objects in `astronomy-shop`.\n\n**5. Blast radius (Impact)**\n- **Affected `cart`**: its own logs/exit-code/BackOff as above; consequence — `endpoints/cart` is empty, so `svc/cart` (10.96.13.192:8080) refuses connections.\n- **Affected `frontend`** (its own logs): `Error: 14 UNAVAILABLE: No connection established. Last error: connect ECONNREFUSED 10.96.13.192:8080` and `Error: 13 INTERNAL: cart failure: failed to get user cart during checkout: rpc error: code = Unavailable ... dial tcp 10.96.13.192:8080: connect: connection refused`.\n- Trace metrics confirm the effect: `traces_span_metrics_calls_total{service_name=\"cart\"}` ≈ 0.013/s vs `frontend` ≈ 1.26/s; `locust_requests_num_failures` is non-zero.\n- **Checked, healthy:** all other 26 pods Ready/0 restarts (`ad`, `checkout`, `payment`, `product-catalog`, `product-reviews`, `recommendation`, `shipping`, `currency`, `email`, `quote`, `fraud-detection`, `accounting`, `kafka`, `postgresql`, `opensearch`, `flagd`, `llm`, collectors). Only benign startup noise: `accounting`'s `Subscribed topic not available: orders` at 19:51:46 (no repeats since; Kafka healthy), `currency`'s OTLP export refused while collectors restarted at 19:51, `product-reviews`/`llm` lines matched only on the string `llmRateLimitError`. `flagd` feature flags are all `defaultVariant: \"off\"` (incl. `cartFailure`), so this is not a chaos-flag failure. The `otel-collector-agent` daemonset rollout and its `Unhealthy`/`Killing` events are a normal DaemonSet restart; their only remaining errors are `kubeletstats` TLS x509 IP-SAN warnings (unrelated pre-existing).\n\n## Fix (not yet applied)\nDrop the credential requirement on the live valkey instance: `kubectl exec valkey-cart-859985f49d-pgk8m -n astronomy-shop -- valkey-cli -a <current-password> CONFIG SET requirepass \"\"` (or `ACL SETUSER default on nopass '~*' '+@all'`). Because the requirement exists only in memory (empty `/data`, no config file, no args in the Deployment), simply deleting the `valkey-cart-859985f49d-pgk8m` pod also reverts it to the manifest's unauthenticated default; `cart` will then pass `EnsureRedisConnected()` and become Ready. The alternative — injecting a password into `cart` via a Secret — is not viable as-is: the demo 2.2.0 cart reads only `VALKEY_ADDR` and no such Secret exists.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 23,
+  "seconds": 123.2,
+  "input_tokens": 944596,
+  "output_tokens": 16147,
+  "public_cost_usd": 0.0237,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "edge_request_filter_cpu_saturation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/frontend-proxy fails: the 20:34:13 edit replaced Envoy with a single-\n  threaded Perl WAF script and a 100m CPU cap, so the pod is CPU-throttled (82%) and every request\n  through it takes 13-54s; the load generator stalls (rps 0) and POST /api/checkout errors raise\n  HighRequestErrorRate.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/frontend-proxy\n    At 20:34:13 its container was switched from Envoy (/bin/sh -c 'envsubst ... && exec envoy -c\n    envoy.yaml') to a single-threaded inline Perl 'WAF' script (/usr/bin/perl -e ...,\n    changes:131-134) and given a 100m CPU limit (changes:137); the replacement pod (events:745,\n    events:749) burns its whole quota and is throttled 82% of CFS periods (container_usage:15,\n    metrics:61, metrics:62). Requests to frontend-proxy then take 13-54s while the frontend behind\n    it answers in 0.5-33ms (spans:126 vs spans:112, spans:40 vs spans:41), so the load generator's\n    10 users hang, rps drops from 3.6 to 0 (metrics:7081) and POST /api/checkout errors raise the\n    HighRequestErrorRate alert (alerts:1).\n\n  Evidence\n    [changes:131] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].args: (not set) -> [\"use IO::Socket::INET;\\nuse\n    IO::Select;\\n\\nmy $rule = $ENV{WAF_RULE_REGEX} || q{^([a-zA-Z]+)*$};\\nmy $port = $ENV{EN...\n    [changes:134] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].command[2]: envsubst < envoy.tmpl.yaml | sed\n    '/type: STRICT_DNS/a\\ dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec envoy -c envoy....\n    [changes:137] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].resources.limits.cpu: (not set) -> 100m\n    [container_usage:15] 20:36:00 frontend-proxy-88764bfbb-jqpp4 frontend-proxy used 82m CPU, 3 MiB\n    memory, throttled in 82.0% of the time\n    [metrics:61] 20:35:30 container_cpu_cfs_throttled_periods_total of frontend-proxy-88764bfbb-\n    jqpp4 = 539.0\n    [spans:126] 20:34:17 load-generator GET: Unset after 54094.0 ms\n    [spans:112] 20:34:35 frontend GET /api/data: Unset after 1.0 ms\n    [alerts:1] 20:34:26 alert HighRequestErrorRate: Endpoint POST /api/checkout in astronomy-shop\n    has an elevated failure ratio (current: 0.83).\n\nPOSSIBLE FIX, not tried\n\n  Revert the EDGE-1847 edit on the frontend-proxy Deployment: restore the previous container spec\n  (objects:113) with command `/bin/sh -c \"envsubst < envoy.tmpl.yaml | sed '/type: STRICT_DNS/a\\\n  dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec envoy -c envoy.yaml\"` and remove the WAF_*\n  env vars and the 100m CPU limit (revert changes:129-137). If the filter must stay, run it multi-\n  process with a realistic CPU limit (>=500m) and replace the nested-quantifier regex ^([a-zA-Z]+)*$\n  with a linear one such as ^[a-zA-Z]*$.\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    Restarted at 20:33:59 (changes:124) and its only errors are kubeletstats TLS scrape failures\n    (logs:4105); it is not in the request path, the apps' frontend spans stay fast, and the latency\n    is inside frontend-proxy.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    Monitoring only: dashboard sidecar at 91Mi of 100Mi (container_usage:18) and sidecar port-bind\n    errors (logs:767); the pod is Ready and the shop's traffic never goes through it.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Only a liveness timeout edit at 20:28:32 (changes:2) before the shop was deployed; the pod is\n    Ready and does not serve shop traffic.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    spec.disabled set to false at 20:27:48 during cluster bring-up (changes:1); pod networking works\n    for all other workloads, so it caused nothing here.\n\nRead: 504 objects, 750 events and 5,440 log lines, from 20:32:04 to 20:36:17. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 427.4,
+  "input_tokens": 1751794,
+  "output_tokens": 61515,
+  "public_cost_usd": 0.0693,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

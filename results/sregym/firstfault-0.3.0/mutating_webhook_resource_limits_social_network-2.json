@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "mutating_webhook_resource_limits_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The social-network frontend Deployment nginx-thrift keeps being OOMKilled (exit 137, 2 restarts in\n  nginx-thrift-65f656c999-8s9gw) because the mutating webhook gatekeeper-mutating-webhook-\n  configuration, created at 20:33:49 and pointing at platform-policy-controller in platform-ops,\n  rewrites container[0] memory requests and limits of every new Pod in social-network to 16Mi. The\n  pod recreated at 20:33:57 thus got a 16Mi limit instead of the Deployment's 256Mi and hit OOM at\n  20:34:52.\n\nROOT CAUSE\n\n  cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration\n    This mutating webhook (created 20:33:49) matches every Pod CREATE in social-network (rules pods\n    CREATE, namespaceSelector kubernetes.io/metadata.name=social-network, empty objectSelector) and\n    forwards it to platform-policy-controller, whose server.py patches containers[0]\n    resources.requests.memory and resources.limits.memory to 16Mi regardless of what the workload\n    asked for. The nginx-thrift pod created at 20:33:57 was therefore admitted with 16Mi/16Mi\n    instead of the Deployment's 256Mi/128Mi and was OOMKilled at 20:34:52 (exit 137, 2 restarts,\n    working set had reached ~12Mi).\n\n  Evidence\n    [changes:140] 20:33:49 cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-\n    configuration created\n    [objects:245] cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration as\n    it was at 20:35:49\n    [changes:133] 20:33:44 platform-ops/ConfigMap/platform-policy-controller-server created\n    [objects:328] social-network/Pod/nginx-thrift-65f656c999-8s9gw as it was at 20:35:50\n    [changes:130] 20:33:29 social-network/Deployment/nginx-thrift updated\n    spec.template.spec.containers[nginx-thrift].resources.limits.memory: (not set) -> 256Mi\n\nPOSSIBLE FIX, not tried\n\n  Remove the webhook configurations created at 20:33:49 that point at platform-policy-controller\n  (e.g. kubectl delete mutatingwebhookconfiguration gatekeeper-mutating-webhook-configuration, plus\n  the four decoys cert-manager-webhook, istio-sidecar-injector, kyverno-resource-mutating-webhook-\n  cfg, linkerd-proxy-injector-webhook-config), then delete the nginx-thrift pod / rollout restart\n  deployment/nginx-thrift so it is recreated with the Deployment's limits.memory 256Mi and\n  requests.memory 128Mi.\n\nNOT THE CAUSE\n\n  platform-ops/Deployment/platform-policy-controller (symptom)\n    Same fault as the webhook configuration: the controller only answers admission calls with the\n    16Mi patch defined in its server.py. Per the rule that an admission webhook's effect is\n    introduced by its configuration, the MutatingWebhookConfiguration is the entity to fix.\n\n  platform-ops/ConfigMap/platform-policy-controller-server (symptom)\n    It merely holds the server.py constant MEMORY = \"16Mi\" that the controller stamps into pods; it\n    is the same fault as the webhook configuration, which decides which pods get that patch.\n\n  social-network/Deployment/nginx-thrift (unrelated)\n    Its 20:33:29 edit (limits.memory 256Mi, requests.memory 128Mi) only triggered a rollout and is\n    not too small; the running pod is capped at 16Mi by admission mutation (objects:328), not by\n    this template (objects:139). Without the webhook the pod would have had 256Mi and would not OOM.\n\nRead: 533 objects, 750 events and 1,533 log lines, from 20:32:52 to 20:35:52. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 185.8,
+  "input_tokens": 481000,
+  "output_tokens": 16790,
+  "public_cost_usd": 0.0209,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

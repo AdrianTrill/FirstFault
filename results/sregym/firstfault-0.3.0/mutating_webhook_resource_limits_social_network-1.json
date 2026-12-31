@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "mutating_webhook_resource_limits_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  social-network/Deployment/nginx-thrift fails: its pod is OOMKilled (exit 137) and restart-loops\n  because the admission webhook cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-\n  configuration rewrites every pod created in social-network to a 16Mi memory limit and request,\n  overriding the Deployment's 256Mi limit / 128Mi request.\n\nROOT CAUSE\n\n  cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration\n    This admission webhook matches every pod CREATE in namespace social-network (rules apiGroups\n    [\"\"] resources [pods] operations [CREATE], namespaceSelector kubernetes.io/metadata.name=social-\n    network, empty objectSelector) and calls platform-ops/platform-policy-controller:443/mutate\n    (objects:245, created changes:140 at 20:33:49). That server's code (ConfigMap platform-policy-\n    controller-server, objects:66) sets MEMORY = \"16Mi\" and patches\n    container[0].resources.requests.memory and limits.memory to 16Mi, so the nginx-thrift pod\n    created at 20:33:57, just after the webhook existed, carries 16Mi/16Mi (objects:328) while its\n    ReplicaSet template and Deployment specify 256Mi/128Mi (objects:376, objects:139,\n    changes:130/131); the container was then OOMKilled (exitCode 137) at 20:34:52 with working set\n    up to 12,099,584 bytes (~11.5Mi) against that 16Mi limit (metrics:3094, events:747,\n    metrics:4349). The four sibling webhooks do not match this pod: cert-manager-webhook only\n    handles cert-manager.io resources, and istio/kyverno/linkerd require pod labels\n    (sidecar.istio.io/inject, kyverno.io/managed, linkerd.io/inject) that the pod does not have\n    (objects:244, objects:246, objects:247, objects:248, objects:328).\n\n  Evidence\n    [objects:245] cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration as\n    it was at 20:35:49\n    [objects:66] platform-ops/ConfigMap/platform-policy-controller-server as it was at 20:35:49\n    [objects:328] social-network/Pod/nginx-thrift-65f656c999-8s9gw as it was at 20:35:50\n    [objects:376] social-network/ReplicaSet/nginx-thrift-65f656c999 as it was at 20:35:49\n    [objects:139] social-network/Deployment/nginx-thrift as it was at 20:35:50\n    [changes:140] 20:33:49 cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-\n    configuration created\n    [events:747] 20:34:52 Pod/nginx-thrift-65f656c999-8s9gw BackOff: Back-off restarting failed\n    container nginx-thrift in pod nginx-thrift-65f656c999-8s9gw_social-\n    network(51039f1e-b153-4ddd-8107-64f0869b7072)\n    [metrics:3094] 20:35:30 container_memory_working_set_bytes of nginx-thrift-65f656c999-8s9gw =\n    12099584.0\n    [metrics:4349] 20:35:30 kube_pod_container_status_restarts_total of nginx-\n    thrift-65f656c999-8s9gw = 1.0\n\nPOSSIBLE FIX, not tried\n\n  Delete or disable cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration\n  (or change MEMORY in platform-ops/ConfigMap/platform-policy-controller-server from 16Mi to the\n  intended 256Mi), then delete pod nginx-thrift-65f656c999-8s9gw so the Deployment recreates it with\n  the 256Mi/128Mi resources from its template.\n\nNOT THE CAUSE\n\n  platform-ops/Deployment/platform-policy-controller (symptom)\n    It only answers the admission calls and applies the 16Mi patch (objects:122, objects:66); what\n    pushes every social-network pod through it is the gatekeeper webhook registration (objects:245),\n    so the configuration is the origin and the controller is the mechanism.\n\n  social-network/Deployment/nginx-thrift (symptom)\n    Its own edit raised memory to 256Mi limit / 128Mi request (changes:130, changes:131) and the\n    ReplicaSet template carries those values (objects:376); the pod was mutated to 16Mi by the\n    webhook (objects:328), so nginx-thrift is the victim, not the cause.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Only a livenessProbe timeout edit (changes:2); its pod is ready with 0 restarts (objects:119)\n    and no social-network workload depends on it.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    spec.disabled -> false at 20:28:48 (changes:1) is normal cluster bring-up; all pods are\n    scheduled and networked, so it has no bearing on the OOMKills.\n\nRead: 533 objects, 750 events and 1,533 log lines, from 20:32:52 to 20:35:52. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 266.5,
+  "input_tokens": 843264,
+  "output_tokens": 29643,
+  "public_cost_usd": 0.0335,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

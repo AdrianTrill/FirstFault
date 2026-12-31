@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "internal_traffic_policy_local_astronomy_shop",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Diagnosis — `recommendation` Service is unreachable cluster-wide due to `internalTrafficPolicy: Local`**\n\n## Faulty component\n`Service/recommendation` in namespace `astronomy-shop` — specifically its `spec.internalTrafficPolicy: Local`.\n\n## Root cause\nThe `recommendation` Service is the only app service in the namespace configured with `internalTrafficPolicy: Local` (all other 22 app services are `Cluster`; only the daemonset-backed `otel-collector` is `Local`, which is expected):\n\n```\nad/cart/checkout/currency/email/frontend/...      Cluster\nrecommendation                                    Local   <-- anomaly\notel-collector                                    Local   (by design, daemonset on every node)\n```\n\nCombined with:\n- `Deployment/recommendation`: `replicas: 1` and `nodeSelector: kubernetes.io/hostname: kind-worker`, so the single endpoint (`10.244.162.138:8080`, pod `recommendation-7bcb5b9df4-nfx2d`) lives **only on node kind-worker**.\n\nWith `internalTrafficPolicy: Local`, kube-proxy on each node only DNATs the ClusterIP `10.96.84.119:8080` to node-local endpoints. Every node other than `kind-worker` has zero local endpoints, so packets to the ClusterIP are silently dropped → TCP **timeouts** (not connection-refused), while the pod itself is perfectly healthy.\n\n## Evidence\n\nAlert firing: `ServiceEndpointDown` — `recommendation.astronomy-shop:8080` unreachable since 17:23:49 (severity critical).\n\nBlackbox probe (`module: tcp_connect`, TCP connect to the ClusterIP) — times out, never gets a response: `probe_duration_seconds = 5.0006` (= probe timeout), `probe_success = 0` for recommendation while all 15 other astronomy-shop targets are `1`:\n```\nprobe_job blackbox-astronomy-shop: recommendation.astronomy-shop:8080 -> 0   (ad, cart, checkout, ... -> 1)\nprobe_http_status_code{...} -> not present (no HTTP response ever received)\n```\n\nFrontend cannot reach it — 54 `ETIMEDOUT` occurrences in `frontend-7f69f58fd9-x26ll` logs:\n```\nError: 14 UNAVAILABLE: No connection established. Last error: connect ETIMEDOUT 10.96.84.119:8080\n```\n\nSpan error metrics (last 10m) trace exactly this path — client-side only; the recommendation server emits zero spans, i.e. no request ever arrives:\n```\nfrontend  oteldemo.RecommendationService/ListRecommendations  error (client span)\nfrontend  GET /api/recommendations, executing api route (pages) /api/recommendations  error\nfrontend-proxy / load-generator GET  error\nrecommendation (server spans)  rate = 0\n```\n\nDirect in-cluster TCP tests (exec'd, read-only) prove it is the Service/Local policy, not the pod or the app:\n- from `frontend-7f69f58fd9-x26ll` (node **kind-worker2**): `10.244.162.138:8080` (pod IP) → CONNECTED 1ms; ClusterIPs of product-catalog, cart, ad, shipping → CONNECTED; `10.96.84.119:8080` (recommendation ClusterIP) → **TIMEOUT**\n- from `product-reviews-7bccd49cb7-tqb4q` (node **kind-worker**, same node as the endpoint): `10.96.84.119:8080` → **CONNECTED**\n- inside `recommendation-7bcb5b9df4-nfx2d`: `/proc/net/tcp6` shows `:::8080` in state `0A` (LISTEN), outbound connections to `otel-collector:4317` and `flagd:8013` are ESTABLISHED, and its log shows `Recommendation service started, listening on port 8080` (container Running, Ready, 0 restarts).\n\nEndpointSlice is correct: `recommendation-9tqxs` → `10.244.162.138:8080`, ready/serving, `nodeName: kind-worker`.\n\n## Entities\n\n**Affected**\n- `Service/recommendation` (ClusterIP 10.96.84.119:8080) — unreachable from every node except `kind-worker`; blackbox `probe_success=0`, `ServiceEndpointDown` firing.\n- `frontend` (`frontend-7f69f58fd9-x26ll`, kind-worker2) — `Error: 14 UNAVAILABLE ... connect ETIMEDOUT 10.96.84.119:8080`, error spans on `ListRecommendations` and `/api/recommendations`.\n- `frontend-proxy` / `load-generator` — error spans on `GET` for the recommendations route (proxy `upstream`/route errors).\n\n**Checked, healthy**\n- `recommendation-7bcb5b9df4-nfx2d` — Running, Ready, 0 restarts, listening on 8080; reachable via its pod IP and via the ClusterIP from `kind-worker`.\n- All other probed services (ad, cart, checkout, currency, email, flagd, frontend, frontend-proxy, image-provider, kafka, payment, product-catalog, product-reviews, quote, shipping) — `probe_success=1`, ClusterIP connects succeed.\n\n**Changed during the window for another reason**\n- `recommendation` pods were rolled twice (`recommendation-5bb649dccb-mfkcp` → `recommendation-74758c88-g2z2h` at ~17:22:18 → `recommendation-7bcb5b9df4-nfx2d` at 17:23:15, template annotation `kubectl.kubernetes.io/restartedAt: 2026-12-31T17:23:15Z`, `SuccessfulCreate`/`SuccessfulDelete` from the replicasets). These are externally-triggered `rollout restart`-style rollouts, not damage; they did not change the Service policy, so the outage persisted. Similarly `frontend-7f69f58fd9-x26ll` was created at 17:22:59 and `otel-collector-agent` daemonset pods were recreated at ~17:22:19 — routine rollout activity.\n- `accounting-57d9f99b74-njk69` logs `Error: libgssapi_krb5.so.2: cannot open shared object file` (startup noise in that image, container Running) — unrelated.\n\n## Fix (not applied)\nRestore the Service to cluster-wide load balancing:\n\n```bash\nkubectl patch svc recommendation -n astronomy-shop -p '{\"spec\":{\"internalTrafficPolicy\":\"Cluster\"}}'\n```\n\n(or set `internalTrafficPolicy: Cluster` in the Helm values for the recommendation service / reapply the chart). Until that is done, the blackbox probe, `frontend` and any other client not on `kind-worker` will keep timing out on `10.96.84.119:8080`, while the recommendation pod itself stays healthy.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 28,
+  "seconds": 178.6,
+  "input_tokens": 1552652,
+  "output_tokens": 14133,
+  "public_cost_usd": 0.029,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

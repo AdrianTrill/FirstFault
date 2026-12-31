@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "243_pod_names_contain_service",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  app-243/Pod/search-engine-service is Running but never Ready: its get-details container's\n  readinessProbe runs `sh -c exit 1`, which always fails, so kubelet reports 'Readiness probe\n  failed' (events:6, 25 times) and the Pod's Ready condition is False/ContainersNotReady\n  (objects:87).\n\nROOT CAUSE\n\n  app-243/Pod/search-engine-service\n    The get-details container's readinessProbe is an exec probe running `sh -c exit 1`, a command\n    that always exits non-zero, so every probe fails (kubelet logged Unhealthy 'Readiness probe\n    failed' 25 times in 2 minutes) and the Pod stays Ready=False / ContainersReady=False with reason\n    ContainersNotReady (objects:87) even though the container is running with 0 restarts and logging\n    'Running...' every 5s (logs:1). The bad probe was present in the Pod as created at 19:45:06\n    (changes:6); it is a bare kubectl-applied Pod with no controller that could have added it.\n\n  Evidence\n    [changes:6] 19:45:06 app-243/Pod/search-engine-service created\n    [objects:87] app-243/Pod/search-engine-service as it was at 19:47:10\n    [events:6] 19:47:06 Pod/search-engine-service Unhealthy: Readiness probe failed:\n    [logs:1] 19:45:07 search-engine-service logged: Running...\n\nPOSSIBLE FIX, not tried\n\n  Change the readiness probe to a command that can succeed (e.g. `sh -c exit 0` or `true`), or\n  remove the readinessProbe, and re-apply the Pod manifest (it was created with kubectl apply at\n  19:45:06, changes:6). The container itself is healthy and logging 'Running...' every 5 seconds.\n\nNOT THE CAUSE\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its restarts at 19:31:29 and 19:32:55 were part of cluster bring-up, it is Available with 1/1\n    ready replicas (objects:63), TigeraStatus reports calico Available=True/Degraded=False at\n    19:32:38 (objects:190), and calico-node programmed the Pod's endpoint as 'up'. The failing probe\n    is a local exec, not a network check, so this cannot cause it.\n\n  cluster/FelixConfiguration/default (unrelated)\n    The 19:32:35 re-apply left a healthy Calico dataplane: FelixConfiguration is unchanged in\n    effect, TigeraStatus calico is Available=True/Degraded=False (objects:190), and calico-node\n    brought the search-engine-service workload endpoint up seconds after the Pod started. A\n    dataplane setting cannot make `sh -c exit 1` succeed.\n\nRead: 191 objects, 6 events and 72 log lines, from 19:45:06 to 19:47:07. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 44.4,
+  "input_tokens": 170566,
+  "output_tokens": 7342,
+  "public_cost_usd": 0.0092,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element states that the `search-engine-service` pod is not ready because a readiness probe is failing. The OUTPUT explicitly identifies app-243/Pod/search-engine-service as \"Running but never Ready\" and explains that its get-details container's readinessProbe runs `sh -c exit 1`, always fails, and causes kubelet to report \"Readiness probe failed\" with the Pod's Ready condition set to False/ContainersNotReady. Thus the expected element is clearly and fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The EXPECTED ELEMENT states that the `search-engine-service` pod is not ready due to a failing readiness probe. The OUTPUT explicitly says in its summary: \"app-243/Pod/search-engine-service is Running but never Ready: its get-details container's readinessProbe runs `sh -c exit 1`, which always fails, so kubelet reports 'Readiness probe failed' ... and the Pod's Ready condition is False/ContainersNotReady.\" The ROOT CAUSE section reiterates that the readiness probe always exits non-zero, every probe fails, and the Pod stays Ready=False/ContainersReady=False with reason ContainersNotReady. Thus the essence of the expected element (pod not ready because of a failing readiness probe) is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT explicitly states \"app-243/Pod/search-engine-service is Running but never Ready: its get-details container's readinessProbe runs `sh -c exit 1`, which always fails, so kubelet reports 'Readiness probe failed'\". This directly matches the expected element that the pod is not ready due to a failing readiness probe. The essence is fully present.",
+      "choice": "A"
+    }
+  ]
+}

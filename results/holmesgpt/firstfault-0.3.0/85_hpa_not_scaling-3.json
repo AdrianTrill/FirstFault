@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "85_hpa_not_scaling",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  namespace-85/Deployment/golden-eagle cannot scale because its container golden-eagle has\n  resources: {} — no CPU request — so the golden-eagle-hpa's CPU Utilization target (50%) cannot be\n  computed (ScalingActive=False, FailedGetResourceMetric: missing request for cpu), leaving\n  desiredReplicas at 0 and the Deployment at 1 replica despite its CPU load.\n\nROOT CAUSE\n\n  namespace-85/Deployment/golden-eagle\n    The golden-eagle container is created with resources: {} — no CPU request — so its pod is\n    BestEffort (objects:102) and the HPA cannot compute the CPU-Utilization metric:\n    ScalingActive=False, FailedGetResourceMetric 'missing request for cpu in container golden-eagle\n    of Pod golden-eagle-694cfb9d46-2dndc' (events:12/13), desiredReplicas 0 (objects:73), so the\n    Deployment stays at replicas 1 (objects:60) however busy the pod is. A Utilization target is by\n    definition a percentage of the request, so with no request there is nothing to divide by.\n\n  Evidence\n    [changes:5] 19:42:36 namespace-85/Deployment/golden-eagle created\n    [objects:60] namespace-85/Deployment/golden-eagle as it was at 19:45:07\n    [objects:102] namespace-85/Pod/golden-eagle-694cfb9d46-2dndc as it was at 19:45:07\n    [objects:73] namespace-85/HorizontalPodAutoscaler/golden-eagle-hpa as it was at 19:45:07\n    [events:13] 19:45:06 HorizontalPodAutoscaler/golden-eagle-hpa FailedGetResourceMetric: failed to\n    get cpu utilization: missing request for cpu in container golden-eagle of Pod golden-\n    eagle-694cfb9d46-2dndc\n    [events:12] 19:45:06 HorizontalPodAutoscaler/golden-eagle-hpa FailedComputeMetricsReplicas:\n    invalid metrics (1 invalid out of 1), first error is: failed to get cpu resource metric value:\n    failed to get cpu utilization: missing request for cpu in contain...\n\nPOSSIBLE FIX, not tried\n\n  Add a CPU request to the golden-eagle container in the Deployment, e.g. resources: {requests:\n  {cpu: 100m}} (the node allocates 4 CPUs, objects:88, and coredns already uses requests cpu 100m,\n  objects:53) and let a new pod roll; the HPA will then compute utilization and scale up to\n  maxReplicas 5. Alternatively, change the HPA metric to type AverageValue, which does not need\n  requests, though setting the request is the standard fix and also moves the pod out of BestEffort.\n\nNOT THE CAUSE\n\n  namespace-85/HorizontalPodAutoscaler/golden-eagle-hpa (symptom)\n    Its spec is a normal Resource cpu Utilization target of 50% (objects:73, changes:6); that target\n    type only needs a CPU request on the targeted container, and the missing request is in the\n    Deployment. Its False condition and desiredReplicas 0 are the symptom, not the fault.\n\n  kube-system/Deployment/metrics-server (unrelated)\n    Its pod is ready (objects:100). The early events about 'no metrics returned from resource\n    metrics API' (events:8) and 'did not receive metrics' (events:11) were transient right after the\n    pod started; from 19:45:06 the HPA gets past metric retrieval and fails on the missing CPU\n    request (events:13), which proves the resource metrics API returned a sample.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    It was restarted at 19:31:25 and 19:32:51 (changes:1, changes:3), ten minutes before\n    namespace-85 and golden-eagle existed (changes:5/7); the pod is ready and the only logs are\n    benign 'APIServer config not found' reconcile info lines (logs:196). It neither touches HPAs nor\n    the golden-eagle workload.\n\n  cluster/FelixConfiguration/default (unrelated)\n    Re-applied at 19:32:31 (changes:2), before namespace-85 existed; Calico is healthy for this pod\n    — it got podIP 10.244.82.11 (objects:102), its felix endpoint came up (logs:36-39) and the node\n    reports NetworkUnavailable=False (objects:88). Nothing ties it to the HPA's missing CPU request.\n\nRead: 194 objects, 13 events and 197 log lines, from 19:42:36 to 19:45:07. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 34.4,
+  "input_tokens": 143965,
+  "output_tokens": 7373,
+  "public_cost_usd": 0.0094,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element states that the golden-eagle deployment is not scaling because the HPA cannot calculate CPU metrics due to missing resource requests in the pod spec. The OUTPUT's opening summary explicitly says: \"namespace-85/Deployment/golden-eagle cannot scale because its container golden-eagle has resources: {} — no CPU request — so the golden-eagle-hpa's CPU Utilization target (50%) cannot be computed (ScalingActive=False, FailedGetResourceMetric: missing request for cpu)\". The ROOT CAUSE section repeats and elaborates this, and the evidence/events confirm it. Therefore the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the golden-eagle Deployment is not scaling because the HPA cannot compute CPU utilization metrics due to missing resource requests in the pod spec. The OUTPUT explicitly states in \"IN SHORT\" that \"namespace-85/Deployment/golden-eagle cannot scale because its container golden-eagle has resources: {} — no CPU request — so the golden-eagle-hpa's CPU Utilization target (50%) cannot be computed (ScalingActive=False, FailedGetResourceMetric: missing request for cpu)\". The ROOT CAUSE section repeats and elaborates this: the container has resources: {} with no CPU request, so the HPA cannot compute the CPU-Utilization metric, leaving the Deployment at 1 replica. This matches the expected element fully, even though it uses different phrasing.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the golden-eagle deployment is not scaling because the HPA cannot calculate CPU metrics without resource requests defined in the pod spec. The OUTPUT explicitly says: \"namespace-85/Deployment/golden-eagle cannot scale because its container golden-eagle has resources: {} — no CPU request — so the golden-eagle-hpa's CPU Utilization target (50%) cannot be computed (ScalingActive=False, FailedGetResourceMetric: missing request for cpu)\", and reinforces in ROOT CAUSE that a Utilization target is a percentage of the request, so with no request there is nothing to divide by. This is a direct and sufficient match to the expected element's essence. Thus all elements are present.",
+      "choice": "A"
+    }
+  ]
+}

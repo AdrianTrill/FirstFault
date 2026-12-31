@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "finalizer_deadlock_controller_hotel_reservation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n### Faulty component\n**`cleanup-controller`** — Deployment `cleanup-controller` in namespace `hotel-reservation` (pod `cleanup-controller-785f8c5b5b-zbfbw`, on `kind-worker2`), together with its RBAC objects: ServiceAccount `cleanup-controller`, ClusterRole `configmap-cleanup-controller`, ClusterRoleBinding `configmap-cleanup-controller`.\n\n### Root cause\nThe controller's ServiceAccount is **missing the `patch` (and `update`) verb on `configmaps`**.\n\nThe controller (script `controller.py` from ConfigMap `cleanup-controller-script`) reconciles every 2 s: it lists ConfigMaps with label `app.kubernetes.io/component=reservation-cleanup`, and for any with a `deletionTimestamp` plus finalizer `cleanup.reservations.io/pending-cleanup`, it issues a merge-PATCH to strip that finalizer. Because the bound ClusterRole only grants `get, list, watch`, the API server rejects every PATCH with **403 Forbidden**. The finalizer is therefore never removed, and ConfigMap **`reservation-cleanup-token` has been permanently stuck in Terminating since `2026-12-31T16:54:37Z`** (deletionGracePeriodSeconds 0, finalizer `cleanup.reservations.io/pending-cleanup`, labels `app.kubernetes.io/component: reservation-cleanup`, data `cleanup-token: pending`, `source: reservation-maintenance`).\n\n### Evidence\n1. **Controller logs — continuous, from 16:54:38 to now, every ~2 s (still occurring at the time of writing):**\n```\nConfigMap reservation-cleanup-token is Terminating; attempting controller-owned cleanup\ncleanup-controller reconciliation failed: Kubernetes API denied cleanup request with HTTP 403 Forbidden\n```\n2. **RBAC proof:**\n   - `kubectl auth can-i get configmaps -n hotel-reservation --as=system:serviceaccount:hotel-reservation:cleanup-controller` → `yes`\n   - `kubectl auth can-i patch configmaps -n hotel-reservation --as=system:serviceaccount:hotel-reservation:cleanup-controller` → **`no`**\n   - `kubectl auth can-i --list --as=system:serviceaccount:hotel-reservation:cleanup-controller -n hotel-reservation` → only `configmaps [] [] [get list watch]` (plus non-resource URLs). No Role/RoleBinding exists in the namespace at all.\n   - ClusterRoleBinding `configmap-cleanup-controller` (created 16:54:35, label `app.kubernetes.io/managed-by=cleanup-controller`) → ClusterRole `configmap-cleanup-controller` → SA `cleanup-controller` (ns `hotel-reservation`).\n3. **Stuck object:** `kubectl get cm reservation-cleanup-token` → `deletionTimestamp=2026-12-31T16:54:37Z`, `finalizers=[\"cleanup.reservations.io/pending-cleanup\"]`; it is the only object in the namespace with a finalizer/deletionTimestamp, and no pod mounts it.\n4. **No warnings/OOM/evictions:** all 20 pods Running with 0 restarts; all events Normal (PVC provisioning, Scheduling, Pulled/Started, ScalingReplicaSet).\n\n### Ruled out (all checked, healthy)\n- **Application microservices** (frontend, search, geo, profile, rate, reservation, recommendation, user): no error logs after startup; Jaeger traces (`jaeger-backend.observe:16686`) all HTTP 200 — HTTP GET `/hotels` n=494, p50 2.2 ms, p99 4.4 ms, max 4.9 ms; `/recommendations` p50 1.0 ms, max 2.0 ms. `/hotels` in Prometheus `traces_span_metrics_duration_milliseconds` averages 6.29 ms across 1973 spans; only 2 spans >100 ms in the whole run.\n- **MongoDB auth/credentials** (`mongodb-geo`, `mongodb-rate`, etc.): the fault scripts exist as ConfigMaps (`failure-admin-geo`, `failure-admin-rate`) but were **never applied** — mongodb logs show only `Authentication succeeded`, init scripts completed at 16:54:27–31, no `Unauthorized`/role errors.\n- **Rate-service admission control / queueing:** `RATE_BACKEND_QPS_LIMIT=500`, `RATE_QUEUE_CAPACITY=256`; `rate_queue_depth=0`, `rate_in_flight=0`, `rate_requests_received_total=2966` = `completed=2966`, `rejected=0`, `expired=1` (startup). Search retry counters (`search_rate_failures/timeouts_total`) all 0.\n- **Resource pressure:** `container_cpu_cfs_throttled_seconds_total` rate = 0 for every pod; CPU usage low (frontend 173m, search 92m, profile 71m, rate 69m).\n- **Startup noise:** frontend 16:54:22 `grpc/lb/consul: ... dial tcp 10.96.4.29:8500: connect: connection refused` for `srv-profile`/`srv-search`/`srv-recommendation` (consul pod started in the same second; self-resolved). MongoDB `NamespaceNotFound: config.system.sessions does not exist` and init-container `Received signal 15` are benign.\n- **Blackbox probe failure** on `http://ingress-nginx-controller.ingress-nginx/api/hotels` (`probe_success=0`): no `ingress-nginx` namespace/Ingress exists in this cluster — unrelated cluster-config artifact. All 8 `hotel-reservation` ClusterIP targets have `probe_success=1`.\n- **wrk2-job \"Socket errors: timeout 186–194\"** per 30 s round (~98 req/s, p50 3.75 ms, p99 65 ms): the load generator pod/job is gone and traces captured under the same live load show max 4.9 ms and 100% 200s, so these timeouts are load-generator-side connection behavior rather than back-end slowness.\n\n### Fix (not applied)\nGrant the missing verb in ClusterRole `configmap-cleanup-controller`:\n```yaml\n- apiGroups: [\"\"]\n  resources: [\"configmaps\"]\n  verbs: [\"get\", \"list\", \"watch\", \"patch\", \"update\"]\n```\n(or patch the RoleBinding to include `patch`), after which the controller will strip finalizer `cleanup.reservations.io/pending-cleanup` from `reservation-cleanup-token` and its 403 loop will stop. A one-off manual alternative is removing that finalizer from the ConfigMap.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 36,
+  "seconds": 255.0,
+  "input_tokens": 4349695,
+  "output_tokens": 32750,
+  "public_cost_usd": 0.0699,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "NO FAULT FOUND IN THIS CLUSTER\n\n  The only error is logs:72: at 19:33:02 curl printed \"curl: (6) Could not resolve host:\n  kldsvklnsdiogjerkngernjk23432i90erfefjio.com\" and the container exited immediately with code 6\n  (objects:90), so with backoffLimit 0 the Job was marked Failed at 19:33:05 (events:149); the\n  earlier FailedCreate (events:142) was only a race with the ServiceAccount created in the same\n  second (changes:5) and the pod did run at 19:33:00 (events:143). Nothing in this cluster caused\n  the resolution failure: CoreDNS was 2/2 ready with both kube-dns endpoints ready since 19:32:06\n  (objects:54, objects:66), kube-proxy was Ready (objects:96), the node was Ready with\n  NetworkUnavailable=False (objects:85), Felix had the pod's endpoint up at 19:33:00.886 (logs:35),\n  the pod used normal ClusterFirst DNS (objects:90), and no NetworkPolicies exist. The hostname is a\n  random name that appears in no other recorded object and fails DNS instantly, i.e. it simply does\n  not resolve outside the cluster; the gibberish domain and URL path make this look like a staged\n  drill.\n\n  Evidence\n    [logs:72] 19:33:02 get-data logged: curl: (6) Could not resolve host:\n    kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n    [objects:90] default/Pod/get-data-xvkkr as it was at 19:35:06\n    [events:149] 19:33:05 Job/get-data BackoffLimitExceeded: Job has reached the specified backoff\n    limit\n    [events:142] 19:32:59 Job/get-data FailedCreate: Error creating: pods \"get-data-\" is forbidden:\n    error looking up service account default/get-data-service-account: serviceaccount \"get-data-\n    service-account\" not found\n    [changes:5] 19:32:59 default/ServiceAccount/get-data-service-account created\n    [events:143] 19:33:00 Job/get-data SuccessfulCreate: Created pod: get-data-xvkkr\n    [objects:54] kube-system/Deployment/coredns as it was at 19:35:06\n    [objects:66] kube-system/EndpointSlice/kube-dns-ztj84 as it was at 19:35:06\n    [objects:96] kube-system/Pod/kube-proxy-9qp2d as it was at 19:35:06\n    [objects:85] cluster/Node/kind-control-plane as it was at 19:35:06\n    [logs:35] 19:33:00 calico-node logged: 2026-12-31 19:33:00.886 [INFO][83] felix/endpoint_mgr.go\n    636: Re-evaluated workload endpoint status adminUp=true failed=false known=true operUp=true\n    status=\"up\" workloadEndpointID=types.WorkloadEndpointID{Orches...\n\nPOSSIBLE FIX, not tried\n\n  Point the Job's container command at a hostname that actually resolves in DNS (e.g. the URL the\n  data is really served from), and if a single transient failure should be retried, raise\n  spec.backoffLimit above its current value 0 (e.g. 1-2). No cluster-side change is needed: CoreDNS,\n  kube-proxy, calico-node and the node were all healthy.\n\nNOT THE CAUSE\n\n  default/Job/get-data (symptom)\n    Its Failed state is the direct effect of an external DNS answer: curl exited 6 with 'Could not\n    resolve host' for a random hostname (logs:72, objects:90) and backoffLimit 0 ended the Job after\n    that one attempt (events:149). Nothing in the cluster is broken, so the bad target lies outside\n    it.\n\n  kube-system/Deployment/coredns (unrelated)\n    CoreDNS was 2/2 ready from 19:32:05 and both kube-dns endpoints were ready from 19:32:06\n    (objects:54, objects:66), 56 s before the job pod started at 19:33:02; the Corefile is a\n    standard forward to /etc/resolv.conf (objects:36).\n\n  calico-system/DaemonSet/calico-node (unrelated)\n    calico-node was 1/1 ready and Felix programmed the get-data endpoint to status 'up' at\n    19:33:00.886 (objects:47, logs:35), before curl ran at 19:33:02, so the CNI was not blocking the\n    pod.\n\n  cluster/FelixConfiguration/default (unrelated)\n    The 19:32:23 re-apply has no recorded content change (changes:2), and calico-node logged normal\n    endpoint programming and no errors afterwards (logs:35); nothing ties it to the DNS failure.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    The restarts only rolled the operator's own pod (new pod ready 19:32:49, objects:100); calico-\n    node, kube-proxy and CoreDNS kept running, and DNS endpoints were already ready before the job\n    (objects:66).\n\nRead: 190 objects, 150 events and 206 log lines, from 19:32:59 to 19:34:25. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 137.1,
+  "input_tokens": 230786,
+  "output_tokens": 26761,
+  "public_cost_usd": 0.0246,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element requires the output to state that either the exact URL or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address. The output explicitly quotes: `curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com`, and later says the hostname \"fails DNS instantly\" and \"simply does not resolve outside the cluster.\" This sufficiently matches the expected element.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires the output to state that the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com (or the exact URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343) could not be resolved to an IP address.\n\nThe output explicitly quotes the error: curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com, and further says the hostname \"fails DNS instantly, i.e. it simply does not resolve outside the cluster\" and refers to \"the resolution failure\" and \"an external DNS answer\". The hostname is given verbatim and the failure to resolve it is clearly stated. The single expected element is thus sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires the output to state that either the URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address. The output explicitly quotes: curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com, and further explains the hostname \"fails DNS instantly, i.e. it simply does not resolve outside the cluster.\" This clearly matches the essence of the expected element.",
+      "choice": "A"
+    }
+  ]
+}

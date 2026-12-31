@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/orders-validator has stopped processing orders: its consumer paused the\n  orders-fulfillment partition at offset 20 after hitting a malformed JSON record, and the consumer\n  script (ConfigMap orders-pipeline-scripts) loops forever instead of skipping that record, so the\n  ~70 orders order-stream published since 20:21:24 are never consumed. The rest of the Astronomy\n  Shop demo is healthy (all pods Ready, 0 error spans, 0 service errors; the memory-near-limit\n  containers are just the chart's tight defaults with no OOMs), and the only edit, the 20:20:56\n  otel-collector-agent restart, caused no failures.\n\nROOT CAUSE\n\n  astronomy-shop/ConfigMap/orders-pipeline-scripts\n    The consumer.py in this ConfigMap has no recovery path for an invalid record: process() raises\n    on the record at offset 20 of orders-fulfillment (\"Expecting value: line 1 column 35 (char 34)\")\n    and the except branch enters a sleep loop that pauses the partition forever (\"partition remains\n    paused at offset=20\", re-logged every 15 s through 20:23:39) instead of committing/skipping it.\n    As a result orders-validator stopped at offset 20 right after committing offset 20 (last good\n    record ORD-100019) and the 71 orders order-stream published from 20:21:22 to 20:23:42 are never\n    consumed.\n\n  Evidence\n    [objects:64] astronomy-shop/ConfigMap/orders-pipeline-scripts as it was at 20:23:23\n    [logs:4566] 20:21:24 orders-validator logged: 2026-12-31 20:21:24,970 INFO processed\n    order_id=ORD-100019 committed_offset=20\n    [logs:4567] 20:21:24 orders-validator logged: 2026-12-31 20:21:24,970 ERROR record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)\n    [logs:4568] 20:21:24 orders-validator logged: 2026-12-31 20:21:24,970 ERROR partition processing\n    paused at offset=20\n    [logs:4569] 20:21:39 orders-validator logged: 2026-12-31 20:21:39,973 ERROR partition remains\n    paused at offset=20\n    [logs:4577] 20:23:39 orders-validator logged: 2026-12-31 20:23:39,984 ERROR partition remains\n    paused at offset=20\n    [logs:4544] 20:23:42 order-stream logged: 2026-12-31 20:23:42,685 INFO published\n    order_id=ORD-E16DA8032F7A\n\nPOSSIBLE FIX, not tried\n\n  Change consumer.py in astronomy-shop/ConfigMap/orders-pipeline-scripts so the validation except-\n  branch logs the bad record, commits it the same way the success path does\n  (consumer.commit(message=msg, asynchronous=False)) and 'continue's — or forwards it to a dead-\n  letter topic — instead of entering the 'while not _shutdown' pause loop; then restart astronomy-\n  shop/Deployment/orders-validator (or reset the orders-validator group offset past 20) so it\n  resumes at offset 20 and drains the backlog. Separately, add insecure_skip_verify: true to the\n  kubeletstats receiver in astronomy-shop/ConfigMap/otel-collector-agent to stop the x509 scrape\n  errors.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/orders-validator (symptom)\n    The pod is Ready with 0 restarts; it is the workload that stalls, because the script it mounts\n    (ConfigMap orders-pipeline-scripts) pauses the partition forever on the malformed record at\n    offset 20. Its committed offset stayed 20, so restarting it alone would hit the same record\n    again.\n\n  astronomy-shop/ConfigMap/otel-collector-agent (unrelated)\n    The kubeletstats receiver does lack insecure_skip_verify and fails with x509 on every scrape\n    (logs:5863, logs:5878), but that only affects the agent's metrics pipeline, which exports to\n    debug only; no service depends on it and it is not tied to any application failure in the\n    window.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    The 20:20:56 restart changed only the kubectl.kubernetes.io/restartedAt annotation (config\n    checksum unchanged); the three pods were recreated and Ready by 20:21:01 and no errors or\n    service impact follow it.\n\n  astronomy-shop/Deployment/checkout (unrelated)\n    18 MiB of 20Mi is the Helm chart's own default limit (with GOMEMLIMIT=16MiB), memory use is flat\n    and there are no restarts or OOM events; checkout's traces are 100% error-free. The same holds\n    for accounting (110/120Mi) and grafana-sc-dashboard (91/100Mi).\n\nRead: 508 objects, 804 events and 8,147 log lines, from 20:20:17 to 20:23:44. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 35,
+  "seconds": 382.7,
+  "input_tokens": 3431344,
+  "output_tokens": 59101,
+  "public_cost_usd": 0.074,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

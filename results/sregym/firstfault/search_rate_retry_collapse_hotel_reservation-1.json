@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "search_rate_retry_collapse_hotel_reservation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/rate is capped at 20 requests/s by RATE_BACKEND_QPS_LIMIT=20 with\n  RATE_QUEUE_CAPACITY=256 while search offers ~40 QPS: rate queues every call past search's 750 ms\n  deadline and then sheds it with ResourceExhausted, so search returns Unavailable and the frontend\n  fails 82% of requests.\n\nROOT CAUSE\n\n  hotel-reservation/Deployment/rate\n    The rate container is created with RATE_BACKEND_QPS_LIMIT=20 and RATE_QUEUE_CAPACITY=256, so it\n    drains requests at only 20 QPS while ~40 QPS arrive (server spans at 19:27:51 are 25 ms apart\n    and the queue wait grows 25 ms per arrival, 270 ms -> 744 ms) and only then makes a 0.14 ms\n    memcached call. Waits cross search's 750 ms deadline, the 256-slot queue fills and rate rejects\n    instantly with ResourceExhausted, so search logs 'dependency=rate grpc_code=DeadlineExceeded'\n    (1069 lines) and frontend fails 82% of requests. Rate itself is idle (20m of its 1-core limit,\n    no throttling) and its backend is fast.\n\n  Evidence\n    [changes:51] 19:26:56 hotel-reservation/Deployment/rate created\n    [spans:89] 19:27:51 rate /rate.Rate/GetRates: Unset after 270.0 ms\n    [spans:373] 19:27:51 rate /rate.Rate/GetRates: Unset after 744.0 ms\n    [spans:388] 19:29:26 rate /rate.Rate/GetRates: Error after 0.0 ms\n    [spans:88] 19:27:51 rate memcached_get_multi_rate: Unset after 0.0 ms\n    [logs:1071] 19:27:54 search logged: \u001b[90m2026-12-31T19:27:54Z\u001b[0m \u001b[31mWRN\u001b[0m\n    \u001b[1mservices/search/server.go:252\u001b[0m\u001b[36m >\u001b[0m downstream request failed\n    \u001b[36mdependency=\u001b[0mrate \u001b[36mgrpc_code=\u001b[0mDeadlineExceeded\n    [service_health:8] 19:29 rate: 3109 calls, 839 errors\n    [service_health:12] 19:29 search: 3793 calls, 2850 errors, p95 2500.0 ms\n    [service_health:2] 19:29 frontend: 1718 calls, 1406 errors, p95 2500.0 ms\n    [container_usage:15] 19:29:30 rate-c4d7bcb48-sv4sw hotel-reserv-rate used 20m CPU, 19 MiB\n    memory, throttled in 0.0% of the time\n\nPOSSIBLE FIX, not tried\n\n  Raise RATE_BACKEND_QPS_LIMIT on hotel-reservation/Deployment/rate from 20 to well above the\n  offered load - the recorded data shows ~3109 calls/min (~52 QPS, service_health:8) and a measured\n  40 QPS arrival burst (spans:89..373) - for example 200 (rate uses only 20m of its 1-core limit,\n  container_usage:15, and memcached replies in 0.14 ms, spans:88). Also shrink RATE_QUEUE_CAPACITY\n  from 256, which at 20 QPS means up to 12.8 s of queueing versus a 750 ms client deadline, to a\n  small value so overflow is shed immediately instead of timing out.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its 750 ms deadline and 3 attempts (changes:54) only produce timeouts because rate queues:\n    client spans to rate die at exactly 750 ms (spans:3) and the attempts add up to a 2.4 s\n    Unavailable Nearby (spans:6), but search's own work is ~1 ms and its client spans to\n    geo/memcached-style backends are sub-ms, so fixing rate's limit removes all its errors.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    Rate issues only about 5 mongo_rate spans a minute and mongodb-rate logs normal authentication\n    and WiredTiger checkpoints (logs:819, logs:824) with no slow or failed operations; the queue\n    wait is inside rate before any backend call (spans:88).\n\n  hotel-reservation/Deployment/memcached-rate (unrelated)\n    Every rate request's memcached get_multi takes 0.12-0.19 ms (spans:88) and the container uses 3m\n    CPU with no throttling (container_usage:6), so it is not slowing rate.\n\n  hotel-reservation/Deployment/frontend (symptom)\n    Its 82% error share (service_health:2) comes from its client calls to search returning\n    Unavailable; the Consul 'connection refused' lines (logs:274) occur only at 19:26:58 while the\n    pod starts, and the frontend's other downstream calls (profile, reservation) all succeed.\n\nRead: 453 objects, 759 events and 2,159 log lines, from 19:26:57 to 19:29:30. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 18,
+  "seconds": 198.2,
+  "input_tokens": 1067223,
+  "output_tokens": 33270,
+  "public_cost_usd": 0.0397,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 34.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "No",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 45.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 45.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

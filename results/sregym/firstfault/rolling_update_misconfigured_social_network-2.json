@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "rolling_update_misconfigured_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  social-network/Deployment/custom-service is at 0 of 3 ready because its pod template was edited at\n  19:18:32 to include an initContainer 'hang-init' running 'sleep infinity' that never completes, so\n  every pod stays in PodInitializing and the main container never starts; the same edit set maxSurge\n  0% / maxUnavailable 100%, deleting all healthy old pods immediately so nothing is left serving.\n\nROOT CAUSE\n\n  social-network/Deployment/custom-service\n    At 19:18:32 the custom-service pod template was edited to add an initContainer 'hang-init' with\n    command `/bin/sh -c 'sleep infinity'` (changes:125); it starts successfully (events:836) and\n    never terminates, so all three new pods are stuck in PodInitializing and custom-service-main\n    never runs (objects:323-325), leaving the Deployment at 0/3 ready. The same edit set maxSurge 0%\n    and maxUnavailable 100% (changes:122/123), which deleted the three healthy pods of the previous\n    ReplicaSet immediately (events:809), so there is no old version left serving either. The\n    injected 'sleep infinity' init container looks like a staged fault rather than an organic\n    misconfiguration.\n\n  Evidence\n    [changes:125] 19:18:32 social-network/Deployment/custom-service updated\n    spec.template.spec.initContainers: (not set) -> [{\"command\": [\"/bin/sh\", \"-c\", \"sleep\n    infinity\"], \"image\": \"busybox:1.36\", \"imagePullPolicy\": \"IfNotPresent\", \"name\": \"hang-init\",\n    \"re...\n    [objects:323] social-network/Pod/custom-service-6fb59b9f68-8cwz9 as it was at 19:20:32\n    [events:836] 19:18:33 Pod/custom-service-6fb59b9f68-8cwz9 Started: Started container hang-init\n    [changes:122] 19:18:32 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxSurge: (not recorded) -> 0%\n    [changes:123] 19:18:32 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxUnavailable: (not recorded) -> 100%\n\nPOSSIBLE FIX, not tried\n\n  Remove the initContainers entry (hang-init) from the custom-service Deployment's pod template — or\n  change its command to something that exits, e.g. `/bin/sh -c 'true'` — and restore a safe rollout\n  strategy (e.g. maxUnavailable: 25%, maxSurge: 25%) before re-rolling, so new pods can reach\n  Running and the old ones are only replaced as new ones become ready.\n\nNOT THE CAUSE\n\n  social-network/ReplicaSet/custom-service-5c68f797 (symptom)\n    Its replicas went 3 -> 0 only because the Deployment edit set maxUnavailable 100% (events:809,\n    objects:375); it is the victim of the same change, not a separate fault.\n\n  observe/StatefulSet/loki (unrelated)\n    Transient PVC update conflict and a 503 readiness probe during monitoring startup in the observe\n    namespace (events:560, events:565); no social-network workload depends on it and custom-\n    service's failure has a direct, separate cause.\n\n  social-network/Deployment/url-shorten-service (unrelated)\n    Its MongoDB 'No suitable servers found' error (logs:1575) lasted only 19:18:10-19:18:12 while\n    the newly created namespace's databases came up; it stopped before custom-service was even\n    created at 19:18:26, and the service reports 0 errors at 19:20.\n\nRead: 537 objects, 842 events and 1,683 log lines, from 19:18:09 to 19:20:53. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 158.7,
+  "input_tokens": 69927,
+  "output_tokens": 4697,
+  "public_cost_usd": 0.0056,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

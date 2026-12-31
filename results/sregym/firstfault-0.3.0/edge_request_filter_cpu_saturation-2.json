@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "edge_request_filter_cpu_saturation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The Astronomy Shop's edge proxy, astronomy-shop/Deployment/frontend-proxy, is broken: the 20:34:13\n  edit replaced Envoy with a single-threaded Perl \"WAF\" filter and capped the container at 100m CPU,\n  so the pod is throttled 82% of the time, every request through it queues for 12-54s while the\n  frontend answers in milliseconds, shop throughput drops from 1.8 rps to 0 and the\n  HighRequestErrorRate alert on POST /api/checkout keeps firing.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/frontend-proxy\n    At 20:34:13 the edge proxy was rewritten from Envoy to a hand-written, single-threaded Perl\n    'WAF' filter (command /usr/bin/perl -e, script in args, changes:131-134) with\n    WAF_RULE_ENABLED=true and WAF_RULE_REGEX=^([a-zA-Z]+)*$ (changes:135-136) and a 100m CPU limit\n    (changes:137); the new pod frontend-proxy-88764bfbb-jqpp4 is CPU-throttled 82% of the time at\n    that limit (container_usage:15, metrics:59,61 vs metrics:3,4). Because the script accepts and\n    serves one connection at a time, every request through it queues: 19 load-generator requests\n    after 20:34:14 wait 12-54s (spans:126,135,40,39) while the frontend itself answers in 0.5-33ms\n    (spans:112,131,41), throughput falls from 1.8 rps to 0 (metrics:7008,7044,7081) and the\n    HighRequestErrorRate alert on POST /api/checkout stays firing at 0.83 (alerts:1).\n\n  Evidence\n    [changes:131] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].args: (not set) -> [\"use IO::Socket::INET;\\nuse\n    IO::Select;\\n\\nmy $rule = $ENV{WAF_RULE_REGEX} || q{^([a-zA-Z]+)*$};\\nmy $port = $ENV{EN...\n    [changes:132] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].command[0]: /bin/sh -> /usr/bin/perl\n    [changes:134] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].command[2]: envsubst < envoy.tmpl.yaml | sed\n    '/type: STRICT_DNS/a\\ dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec envoy -c envoy....\n    [changes:135] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].env[WAF_RULE_ENABLED]: (not set) -> {\"name\":\n    \"WAF_RULE_ENABLED\", \"value\": \"true\"}\n    [changes:136] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].env[WAF_RULE_REGEX]: (not set) -> {\"name\":\n    \"WAF_RULE_REGEX\", \"value\": \"^([a-zA-Z]+)*$\"}\n    [changes:137] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].resources.limits.cpu: (not set) -> 100m\n    [container_usage:15] 20:36:00 frontend-proxy-88764bfbb-jqpp4 frontend-proxy used 82m CPU, 3 MiB\n    memory, throttled in 82.0% of the time\n    [metrics:61] 20:35:30 container_cpu_cfs_throttled_periods_total of frontend-proxy-88764bfbb-\n    jqpp4 = 539.0\n    [metrics:3] 20:35:30 container_cpu_cfs_periods_total of frontend-proxy-88764bfbb-jqpp4 = 661.0\n    [metrics:7008] 20:34:00 locust_requests_current_rps of = 1.8\n    [metrics:7044] 20:35:00 locust_requests_current_rps of = 0.0\n    [spans:126] 20:34:17 load-generator GET: Unset after 54094.0 ms\n    [spans:40] 20:35:12 load-generator POST: Unset after 53614.0 ms\n    [spans:41] 20:36:05 frontend POST /api/checkout: Unset after 33.0 ms\n    [spans:112] 20:34:35 frontend GET /api/data: Unset after 1.0 ms\n    [alerts:1] 20:34:26 alert HighRequestErrorRate: Endpoint POST /api/checkout in astronomy-shop\n    has an elevated failure ratio (current: 0.83).\n\nPOSSIBLE FIX, not tried\n\n  Revert the frontend-proxy container to its pre-change Envoy form: command\n  [\"/bin/sh\",\"-c\",\"envsubst < envoy.tmpl.yaml | sed '/type: STRICT_DNS/a\\\\ dns_lookup_family:\n  V4_PREFERRED' > envoy.yaml && exec envoy -c envoy.yaml\"] as in changes:134, drop the args script\n  and the WAF_RULE_ENABLED / WAF_RULE_REGEX env vars, and remove the 100m CPU limit that was unset\n  before changes:137 (or raise it to ~1 CPU if a filter must run, but not to a single-threaded Perl\n  process).\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/checkout (unrelated)\n    Its container only started at 20:33:34 (events:718), so the frontend's PlaceOrder got\n    ECONNREFUSED 10.96.30.122:8080 and returned 500 at 20:34:05 (spans:742); by 20:34:09.5 checkout\n    answered 200 through the proxy (spans:53) and the pod is ready now (objects:253). The alert\n    persists only because the frontend-proxy no longer completes requests.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    The grafana-sc-dashboard sidecar is at 91Mi of its 100Mi limit (container_usage:18) and the pod\n    had one readiness failure while starting (events:690), but it is ready with 0 restarts\n    (objects:260) and Grafana is not on the shopping request path; the memory pressure comes from\n    its own dashboard provisioning, not from the fault.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    It was restarted at 20:33:59 (changes:124) and its kubeletstats receiver logs TLS verification\n    errors against the node kubelet (logs:4105), but all three collector pods are ready\n    (objects:266) and this only affects telemetry scraping, not request serving.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The only edit raised its liveness probe timeout from 1s to 10s (changes:2) and its pod is ready\n    (objects:313); it plays no part in the Astronomy Shop traffic.\n\nRead: 504 objects, 750 events and 5,440 log lines, from 20:32:04 to 20:36:17. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 17,
+  "seconds": 438.0,
+  "input_tokens": 1591450,
+  "output_tokens": 65529,
+  "public_cost_usd": 0.0692,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

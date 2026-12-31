@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "internal_traffic_policy_local_astronomy_shop",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty components**\n\n1. **Service `recommendation`** (ns `astronomy-shop`) — `spec.internalTrafficPolicy: Local` (kube-proxy iptables mode). Every other application Service in the namespace is `Cluster`; only `otel-collector` is also `Local`, which is correct because it is a DaemonSet pod on every node.\n2. **Deployment `recommendation`** — pod template has `nodeSelector: kubernetes.io/hostname=kind-worker`, so its single endpoint `10.244.162.138:8080` exists only on node `kind-worker`.\n3. **Deployment `frontend`** — pod template has `nodeSelector: kubernetes.io/hostname=kind-worker2`, so the only client of `recommendation` lives on a node that has **no** `recommendation` endpoint.\n\n**Root cause**\n\n`internalTrafficPolicy: Local` makes kube-proxy only program DNAT for ClusterIP `10.96.84.119:8080` on nodes that host a ready `recommendation` endpoint. Since the sole `recommendation` pod is pinned to `kind-worker`, every connection to the ClusterIP from any other node (the frontend on `kind-worker2`, and the blackbox-exporter probe pod on `kind-control-plane`) is never translated and is silently blackholed → TCP connects hang until timeout. The `recommendation` application itself is healthy and listening on 8080 — it simply never receives a packet.\n\n**Evidence**\n\n- Frontend logs (last 10 min, filter `recommendation|UNAVAILABLE|error`, 102 of 244 lines matched, 40 shown), pod `frontend-7f69f58fd9-x26ll`:\n  `Error: 14 UNAVAILABLE: No connection established. Last error: connect ETIMEDOUT 10.96.84.119:8080 (2026-12-31T17:26:04.683Z)` — `10.96.84.119` is `svc/recommendation` clusterIP. `ETIMEDOUT` (drop), not `ECONNREFUSED`, i.e. the Service DNAT is not happening.\n- Blackbox TCP probe `blackbox-astronomy-shop`, instance `recommendation.astronomy-shop:8080`: `probe_success` flipped `1` (17:22:26) → `0` from 17:23:26 onward, `probe_duration_seconds = 5.0006` (exactly the 5 s probe timeout) while all 15 other astronomy-shop targets connect in 0.001–0.005 s. Firing alert `ServiceEndpointDown{deployment=\"recommendation\", severity=\"critical\"}` since 17:23:49.\n- Traces/span metrics: frontend → `oteldemo.RecommendationService/ListRecommendations` is 100 % error (`STATUS_CODE_ERROR` ~9/min, `STATUS_CODE_UNSET` 0/min); `service_name=\"recommendation\"` span count over the last 3 min = **0** (it was serving ~5 calls/10 min with `rpc.grpc.status_code=0` before 17:23). Frontend `GET /api/recommendations` errors ~20/min, load-generator `GET` errors ~26/min.\n- Pod/service config: `svc recommendation` → `clusterIP 10.96.84.119`, `internalTrafficPolicy: Local`, selector `opentelemetry.io/name=recommendation`; `endpoints/recommendation` = `10.244.162.138:8080`; EndpointSlice `recommendation-9tqxs` — single IPv4 endpoint, so the Service/Endpoints/selectors are all correct.\n- `recommendation-7bcb5b9df4-nfx2d` is `Running`/`Ready` on `kind-worker`, no restarts, logs show only `Recommendation service started, listening on port 8080` — the server is up. `frontend-7f69f58fd9-x26ll` is on `kind-worker2`.\n- `kubectl get netpol -A` and Calico global policies: none — so this is Service traffic policy, not firewall.\n- No node/pod/CPU/memory problem: all other 15 blackbox probes and all other service spans are healthy.\n\n**Fix**\n\n- Primary: `kubectl patch svc recommendation -n astronomy-shop --type merge -p '{\"spec\":{\"internalTrafficPolicy\":\"Cluster\"}}'` (immediately restores frontend → recommendation and the probe).\n- Or remove the artificial node pinning: drop `nodeSelector: kubernetes.io/hostname=…` from deployments `recommendation` and `frontend` so pods can co-locate.\n- Also worth adding: `recommendation` has no readiness/liveness probe, which is why the broken pod stayed `Ready` with a valid endpoint.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 33,
+  "seconds": 219.4,
+  "input_tokens": 2316021,
+  "output_tokens": 20208,
+  "public_cost_usd": 0.0399,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

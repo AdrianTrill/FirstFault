@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "duplicate_pvc_mounts_social_network",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The jaeger Deployment in social-network is stuck at 1 of 2 ready replicas (Available=False): its\n  second pod (jaeger-9fd7cdb7c-zsttd) is unschedulable because the Deployment requires its two\n  replicas on different nodes (required podAntiAffinity on kubernetes.io/hostname) while the only\n  volume it can mount is a single ReadWriteOnce, node-local openebs-hostpath PVC whose PV is pinned\n  to kind-worker2 — the node the anti-affinity forbids to the second pod. All 51 other workloads and\n  the Social Network services themselves are healthy.\n\nROOT CAUSE\n\n  social-network/Deployment/jaeger\n    Deployment jaeger requests replicas: 2 with a required podAntiAffinity on kubernetes.io/hostname\n    (changes:153), but its only volume is the single ReadWriteOnce PVC jaeger-pvc (changes:154),\n    which the openebs-hostpath WaitForFirstConsumer provisioner bound to a PV whose nodeAffinity is\n    pinned to kind-worker2 (changes:155, objects:261). The first pod was scheduled on kind-worker2\n    (events:843), and the second pod (jaeger-9fd7cdb7c-zsttd) can then be placed on no node: kind-\n    worker2 is excluded by the anti-affinity, kind-worker and kind-worker3 fail the volume node\n    affinity conflict, and kind-control-plane is tainted (events:845). The Deployment is therefore\n    stuck at 1 of 2 replicas with Available=False (objects:125, objects:317).\n\n  Evidence\n    [objects:125] social-network/Deployment/jaeger as it was at 19:11:03\n    [changes:153] 19:09:00 social-network/Deployment/jaeger created\n    [events:845] 19:09:04 Pod/jaeger-9fd7cdb7c-zsttd FailedScheduling: 0/4 nodes are available: 1\n    node(s) didn't match pod anti-affinity rules, 1 node(s) had untolerated taint {node-\n    role.kubernetes.io/control-plane: }, 2 node(s) had volume node affinity con...\n    [events:843] 19:09:04 Pod/jaeger-9fd7cdb7c-l7d2l Scheduled: Successfully assigned social-\n    network/jaeger-9fd7cdb7c-l7d2l to kind-worker2\n    [changes:155] 19:09:03 cluster/PersistentVolume/pvc-47a590d1-1e45-4b68-83f0-81de54fb63c0 created\n    [objects:261] cluster/PersistentVolume/pvc-47a590d1-1e45-4b68-83f0-81de54fb63c0 as it was at\n    19:11:03\n    [objects:317] social-network/Pod/jaeger-9fd7cdb7c-zsttd as it was at 19:11:03\n\nPOSSIBLE FIX, not tried\n\n  Set the jaeger Deployment's spec.replicas to 1 (it mounts one ReadWriteOnce, node-local volume),\n  or change the required podAntiAffinity to preferredDuringSchedulingIgnoredDuringExecution so the\n  second pod can be scheduled on kind-worker2 next to the running replica, which is the only node\n  where the jaeger-pvc volume can be mounted.\n\nNOT THE CAUSE\n\n  social-network/PersistentVolumeClaim/jaeger-pvc (symptom)\n    The RWO claim is bound and healthy (objects:267); it is pinned to kind-worker2 only because that\n    is where the scheduler placed the first consumer (events:840, changes:155), which is correct\n    WaitForFirstConsumer behaviour. It would be fine with a single replica or a non-required anti-\n    affinity.\n\n  cluster/StorageClass/openebs-hostpath (unrelated)\n    The default class is a normal node-local hostpath provisioner (objects:520) and provisioned the\n    volume successfully (events:840); other single-replica workloads on openebs-hostpath run fine.\n\n  cluster/Node/kind-worker2 (symptom)\n    The node is Ready with no memory/disk/PID pressure and runs 16 pods including the healthy jaeger\n    replica (objects:316, objects:257). It is simply where the volume got pinned, so the\n    Deployment's anti-affinity rules it out for the second replica.\n\nRead: 523 objects, 845 events and 1,785 log lines, from 19:08:53 to 19:11:28. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 214.9,
+  "input_tokens": 256798,
+  "output_tokens": 15468,
+  "public_cost_usd": 0.017,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

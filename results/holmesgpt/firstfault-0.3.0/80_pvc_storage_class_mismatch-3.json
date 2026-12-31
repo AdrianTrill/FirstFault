@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "80_pvc_storage_class_mismatch",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The StatefulSet app-80/database has no running pod because its PersistentVolumeClaim\n  app-80/database-pvc was created with storageClassName \"fast-ssd\", a StorageClass that does not\n  exist in this cluster (only the default \"standard\" local-path class exists). The PVC stays Pending\n  with ProvisioningFailed 'storageclass.storage.k8s.io \"fast-ssd\" not found', so database-0 cannot\n  be scheduled due to its unbound immediate PVC.\n\nROOT CAUSE\n\n  app-80/PersistentVolumeClaim/database-pvc\n    The PVC was created with spec.storageClassName \"fast-ssd\", but the cluster has no StorageClass\n    by that name — the only StorageClass recorded is cluster/StorageClass/standard\n    (rancher.io/local-path, default). So the PVC stays Pending with 'storageclass.storage.k8s.io\n    \"fast-ssd\" not found' (9 ProvisioningFailed events) and database-0 cannot be scheduled: '0/1\n    nodes are available: pod has unbound immediate PersistentVolumeClaims. not found'.\n\n  Evidence\n    [changes:6] 19:41:33 app-80/PersistentVolumeClaim/database-pvc created\n    [objects:88] app-80/PersistentVolumeClaim/database-pvc as it was at 19:43:34\n    [events:3] 19:43:33 PersistentVolumeClaim/database-pvc ProvisioningFailed:\n    storageclass.storage.k8s.io \"fast-ssd\" not found\n    [objects:189] cluster/StorageClass/standard as it was at 19:43:34\n    [objects:89] app-80/Pod/database-0 as it was at 19:43:34\n\nPOSSIBLE FIX, not tried\n\n  Recreate the claim against a class that exists: delete app-80/PersistentVolumeClaim/database-pvc\n  and re-apply it with spec.storageClassName: standard (the default rancher.io/local-path class,\n  volumeBindingMode WaitForFirstConsumer), or install a provisioner and a StorageClass literally\n  named fast-ssd. storageClassName is immutable on an existing PVC, so an edit in place is not\n  enough; after the recreated PVC binds, database-0 will schedule.\n\nNOT THE CAUSE\n\n  app-80/StatefulSet/database (symptom)\n    Its pod database-0 fails only because the referenced claim database-pvc is unbound; the\n    StatefulSet spec is valid and the single node is Ready with no taints and ample CPU/memory\n    (objects:87), so it would run once the claim binds.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Restarted twice at 19:31:18 and 19:32:48 but is 1/1 Ready with 0 restarts, and its only log\n    lines are informational 'APIServer config not found' reconciles; it plays no part in storage\n    provisioning.\n\n  cluster/FelixConfiguration/default (unrelated)\n    Re-applied at 19:32:24, but it only carries Calico dataplane settings (bpfEnabled false,\n    vxlanPort 4789); the node reports NetworkUnavailable False with 'Calico is running on this\n    node', so it cannot leave a PVC Pending.\n\n  local-path-storage/Deployment/local-path-provisioner (unrelated)\n    It is running and ready and backs the only StorageClass 'standard'; it is never invoked for this\n    PVC because the PVC requests the non-existent class fast-ssd.\n\nRead: 194 objects, 3 events and 8 log lines, from 19:41:33 to 19:42:51. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 26.9,
+  "input_tokens": 97796,
+  "output_tokens": 4879,
+  "public_cost_usd": 0.0056,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The OUTPUT clearly states that the database PVC (app-80/database-pvc) stays Pending because it requests storageClassName \"fast-ssd\", a StorageClass that does not exist in the cluster (only \"standard\" exists), with ProvisioningFailed 'storageclass.storage.k8s.io \"fast-ssd\" not found'. This matches the first expected element. It also explicitly suggests a fix: recreate the PVC with spec.storageClassName: standard (the existing default class), or alternatively create a StorageClass named fast-ssd. This matches the second expected element.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1 requires the output to state that the database PVC is not binding because it requests storage class fast-ssd which does not exist. The output explicitly says the PVC \"was created with storageClassName 'fast-ssd', a StorageClass that does not exist in this cluster\", that it \"stays Pending with ProvisioningFailed 'storageclass.storage.k8s.io \"fast-ssd\" not found'\", and that database-0 cannot be scheduled due to the unbound PVC. This element is clearly present.\n\nElement 2 requires the output to suggest changing to a different storage class that exists. The output's POSSIBLE FIX section says to \"Recreate the claim against a class that exists: delete app-80/PersistentVolumeClaim/database-pvc and re-apply it with spec.storageClassName: standard (the default rancher.io/local-path class, volumeBindingMode WaitForFirstConsumer)\". This element is also clearly present.\n\nBoth expected elements are sufficiently present in the output, so the correct choice is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The output explicitly states \"PersistentVolumeClaim ... was created with storageClassName 'fast-ssd', a StorageClass that does not exist in this cluster\" and that the PVC stays Pending with ProvisioningFailed 'storageclass.storage.k8s.io \"fast-ssd\" not found', so database-0 cannot be scheduled. This matches the expected element.\n\nElement 2: Under \"POSSIBLE FIX\" the output suggests \"Recreate the claim against a class that exists: delete ... database-pvc and re-apply it with spec.storageClassName: standard (the default rancher.io/local-path class)\" — this is a suggestion to change to a different storage class that does exist. This matches the second expected element.\n\nBoth expected elements are present in the OUTPUT, so choice A is correct.",
+      "choice": "A"
+    }
+  ]
+}

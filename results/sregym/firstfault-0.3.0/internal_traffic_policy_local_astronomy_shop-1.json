@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "internal_traffic_policy_local_astronomy_shop",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Service/recommendation is unreachable: its spec.internalTrafficPolicy was set to\n  Local at 20:33:08 (changes:121), so kube-proxy only forwards the ClusterIP to endpoints on the\n  caller's node, while the only endpoint sits on kind-worker (objects:187). The blackbox probe on\n  kind-control-plane and the frontend on kind-worker2 (moved there at 20:33:03) therefore time out —\n  probe_success 0 with a 5s duration from 20:34, 504s on /api/recommendations, and the\n  ServiceEndpointDown alert — even though the recommendation pod itself is Ready and listening on\n  8080.\n\nROOT CAUSE\n\n  astronomy-shop/Service/recommendation\n    spec.internalTrafficPolicy was changed from the Cluster default to Local at 20:33:08\n    (changes:121; objects:403 was created without the field, objects:404/405 record Local). With\n    Local, kube-proxy only routes ClusterIP 10.96.211.50 to endpoints on the client's own node, and\n    the Service's only ready endpoint is on kind-worker (objects:187). So the blackbox probe on\n    kind-control-plane (objects:298) times out at 5s (metrics:8710 = 1 at 20:33 before the edit;\n    metrics:8726 and metrics:8742 = 0 at 20:34/20:35 with probe_duration_seconds 5.0 in\n    metrics:8302/metrics:8318), raising ServiceEndpointDown at 20:33:49 (alerts:1), and the frontend\n    on kind-worker2 gets 504 Gateway Timeout on /api/recommendations (metrics:6660, metrics:6676)\n    plus 500s on product/cart pages that call it. Recommendation itself is healthy: the pod is\n    Ready, 0 restarts, logged 'listening on port 8080' at 20:33:10 (logs:8448), and its last served\n    span was 20:33:03 with none afterwards.\n\n  Evidence\n    [changes:121] 20:33:08 astronomy-shop/Service/recommendation updated spec.internalTrafficPolicy:\n    (not recorded) -> Local\n    [objects:403] astronomy-shop/Service/recommendation as it was at 20:30:43\n    [objects:404] astronomy-shop/Service/recommendation as it was at 20:33:08\n    [objects:187] astronomy-shop/EndpointSlice/recommendation-9qgbz as it was at 20:35:08\n    [objects:298] observe/Pod/prometheus-prometheus-blackbox-exporter-6cdc44b585-74rzx as it was at\n    20:35:08\n    [metrics:8710] 20:33:00 probe_success of = 1.0\n    [metrics:8726] 20:34:00 probe_success of = 0.0\n    [metrics:8742] 20:35:00 probe_success of = 0.0\n    [metrics:8302] 20:34:00 probe_duration_seconds of = 5.00147535\n    [alerts:1] 20:33:49 alert ServiceEndpointDown: Service endpoint recommendation.astronomy-\n    shop:8080 in astronomy-shop is unreachable.\n    [metrics:6660] 20:34:00 locust_errors of = 1.0\n    [logs:8448] 20:33:10 recommendation logged: 2026-12-31 20:33:10,259 INFO [main]\n    [recommendation_server.py:172] [trace_id=0 span_id=0 resource.service.name=recommendation\n    trace_sampled=False] - Recommendation service started, listening on port 8080\n\nPOSSIBLE FIX, not tried\n\n  Put spec.internalTrafficPolicy back to Cluster on astronomy-shop/Service/recommendation (the value\n  every other astronomy-shop Service has, e.g. objects:379/380): kubectl -n astronomy-shop patch svc\n  recommendation --type=merge -p '{\"spec\":{\"internalTrafficPolicy\":\"Cluster\"}}'. If Local is really\n  wanted, every node that must reach the ClusterIP needs its own ready endpoint (e.g. one\n  recommendation replica per node, or a DaemonSet), and the blackbox probe must run on a node that\n  hosts one.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/recommendation (unrelated)\n    Pinning the pod to kind-worker (changes:118) and restarting it (changes:120) does not break\n    anything by itself: the pod is Ready, 0 restarts, and serving on 8080 (objects:270, logs:8448),\n    and other pods on kind-worker remain reachable across nodes through ClusterIP services at 20:35\n    (spans:201, spans:203, spans:208). It only becomes unreachable because the Service was switched\n    to internalTrafficPolicy Local.\n\n  astronomy-shop/Deployment/frontend (unrelated)\n    Moving the frontend to kind-worker2 (changes:119) left it Ready and every other outbound call it\n    makes succeeds at 20:35 (spans:1884, spans:1892, spans:1541); only its calls to recommendation\n    fail, and that is caused by the Service's Local policy leaving no endpoint on kind-worker2.\n\n  astronomy-shop/Deployment/accounting (unrelated)\n    Memory is close to the 120Mi limit (container_usage:1) but the pod has 0 restarts, is Ready, and\n    keeps processing orders normally through 20:35 (logs:115, logs:116). No OOM kill or failure is\n    recorded.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    It was restarted at 20:32:15 (changes:113) and its kubeletstats receiver logs TLS errors\n    scraping 172.18.0.3:10250 (logs:5090); all three pods are Ready (objects:90) and this only\n    degrades telemetry collection, not any request path.\n\nRead: 504 objects, 772 events and 8,455 log lines, from 20:30:47 to 20:35:11. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 134.3,
+  "input_tokens": 615686,
+  "output_tokens": 20241,
+  "public_cost_usd": 0.0306,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

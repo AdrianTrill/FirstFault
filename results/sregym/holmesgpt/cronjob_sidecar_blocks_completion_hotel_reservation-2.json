@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "cronjob_sidecar_blocks_completion_hotel_reservation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Final diagnosis\n\n### Faulty component\n**`CronJob/audit-log-archiver` in namespace `hotel-reservation`** (labels `app.kubernetes.io/name: audit-log-archiver`, `app.kubernetes.io/part-of: compliance`) — specifically its Job pod template, which contains a **never-terminating sidecar container `fluent-bit-sidecar`**.\n\n### Root cause\nA Kubernetes **Job** only reaches `Completed` when *all* containers in the pod terminate. The pod template has two containers:\n\n| container | command | behaviour |\n|---|---|---|\n| `archiver` | busybox sh script: sends a record to `127.0.0.1:24224`, then exits | **succeeds, exit code 0** after ~3 s |\n| `fluent-bit-sidecar` | `exec nc -lk -p 24224 -e cat` (+ `startupProbe` tcpSocket 24224) | **listens forever, never exits** |\n\nSo every Job created by the CronJob sticks at `COMPLETIONS 0/1` and its pod at `READY 1/2` / `phase Running`, because the completed `archiver` container is never enough for the pod to become Ready or for the Job to finish.\n\nThat defect is amplified by the CronJob's settings:\n- `schedule: \"* * * * *\"` (fires every minute)\n- `concurrencyPolicy: Allow` → **no protection against overlapping runs**\n- `backoffLimit: 0`, **no `activeDeadlineSeconds`** → the stuck Jobs are never marked failed/timed out\n- `successfulJobsHistoryLimit: 3` never applies, since no Job is ever successful → the stuck Jobs are never garbage-collected either\n\nNet effect: **one new immortal Job + Pod every minute** (unbounded leak: ~1,440 pods/day), and the archive workflow never reports success.\n\n### Evidence (all read-only observations)\n\n1. **Pods 1/2 NotReady, 0 restarts, one new one per minute** (`kubectl get pods -n hotel-reservation`, 16:05:50 UTC):\n```\naudit-log-archiver-29978879-krj9g  1/2  NotReady  0  15:59  kind-worker2\naudit-log-archiver-29978880-j6b52  1/2  NotReady  0  16:00  kind-worker2\naudit-log-archiver-29978881-j5tn9  1/2  NotReady  0  16:01  kind-worker3\naudit-log-archiver-29978882-58wtr  1/2  NotReady  0  16:02  kind-worker\naudit-log-archiver-29978883-b5s4w  1/2  NotReady  0  16:03  kind-worker2\naudit-log-archiver-29978884-5ws5p  1/2  NotReady  0  16:04  kind-worker2\naudit-log-archiver-29978885-…      1/2  NotReady  0  16:05\n```\nAll other 19 pods: `1/1 Running`. The namespace now has 7 pods `1/2` and 7 Jobs.\n\n2. **7 Jobs, all `Running 0/1`, `cronjob.status.active` lists all 7**; `job.status = {\"active\":1,\"ready\":0}` (never any `succeeded`).\n\n3. **Root cause in the container states/logs** — pod `audit-log-archiver-29978884-5ws5p`:\n```\narchiver:            [16:04:01] starting audit log archive\n                     [16:04:03] audit record forwarded\n                     [16:04:04] upload complete (0 bytes archived); record=audit-archive-ready\n                     → container state: Terminated, exitCode 0, reason \"Completed\"\nfluent-bit-sidecar:  [16:04:02] fluent-bit: binding to forward port 24224\n                     [16:04:02] fluent-bit: ready to receive log streams\n                     → container state: Running (exec nc -lk -p 24224 -e cat)\npod conditions:      Ready=False ContainersNotReady; ContainersReady=False ContainersNotReady\n```\n`kubectl get cronjob audit-log-archiver -o yaml` confirms `concurrencyPolicy: Allow`, `backoffLimit: 0`, no `activeDeadlineSeconds`, `schedule: '* * * * *'`, and the `nc -lk` sidecar with the tcpSocket 24224 startupProbe.\n\n4. **Only CPU-throttled containers in the whole namespace are these sidecars** (Prometheus, `container_cpu_cfs_throttled_periods_total / container_cpu_cfs_periods_total`, last 5m at 16:05:24): `fluent-bit-sidecar` pods = **0.33 / 0.33 / 0.17** (limit 50m CPU, request 10m). Every hotel-reservation app/MongoDB/memcached/consul container = **0**.\n\n5. **CronJob event stream** shows the repeating `SuccessfulCreate cronjob/audit-log-archiver → job audit-log-archiver-299788xx` + `Scheduled/Created/Started` for `archiver` and `fluent-bit-sidecar` each minute, and **no `Completed`/`SuccessfulCreate`-free termination or `BackoffLimitExceeded`/`DeadlineExceeded` events**.\n\n### Ruled out (checked, not the cause)\n\n- **Application request path is healthy.** `curl` from inside `frontend-68745cb99c-nqgmr` (16:04): `/hotels` 200 in **3.2 ms**, `/recommendations` 200 in **2.3 ms**. Jaeger traces for the same window: `HTTP POST /user` 200 (~0.35 ms), `HTTP POST /reservation` 200 (**2.0–6.2 ms**, `MakeReservation` server span 1.4–5.7 ms), `HTTP GET /hotels` 200 (~3–4 ms). Every HTTP span sampled had `http.status_code = 200`; all span-metric status codes are `STATUS_CODE_UNSET` (no errors).\n- **Probes:** `probe_success = 1` for all 8 `blackbox-hotel-reservation` targets (frontend 5000, search 8082, geo 8083, rate 8084, profile 8081, recommendation 8085, user 8086, reservation 8087), durations 1–17 ms. The single `probe_success = 0` is `blackbox-ingress-hotel-reservation` (`probe_http_status_code = 0`) targeting `ingress-nginx-controller.ingress-nginx` — there is **no `ingress-nginx` namespace and no Ingress object** in this cluster, so it is an environment artifact, not an app fault.\n- **No crashes/resource pressure:** 0 restarts on all app pods, no `OOMKilled`/`Evicted`/`BackOff`; app memory 5–11 MB flat; nodes 2–4 % CPU; no FailedScheduling for any current pod (only two stale events for already-deleted rollout pods `mongodb-geo-78487c9767-…` / `mongodb-rate-6747cb74bf-…`).\n- **No service-discovery issue:** all 7 services registered in Consul; the only `connection refused` lines are frontend→Consul at 15:58:08 (startup race, 1 s, self-resolved).\n- **Rate limiter / retry path idle:** `rate_queue_depth 0`, `rate_in_flight 0`, `rate_requests_rejected_total 0`, `rate_requests_expired_total 0`; `search_rate_attempts_total 10498 = successes 10498`, `failures 0`, `timeouts 0` (`RATE_BACKEND_QPS_LIMIT=500`, `RATE_QUEUE_CAPACITY=256` never approached).\n- **MongoDB auth/privilege fault injection is NOT active:** `mongodb-geo-5ff578bcb8-dlng5` → `db.getSiblingDB(\"admin\").getUser(\"admin\").roles = [readWrite@geo-db, userAdminAnyDatabase@admin]`; `mongodb-rate-56cc8659c9-lvn7t` → `[readWrite@rate-db, userAdminAnyDatabase@admin]` (both intact, 16:05 UTC). No `not authorized`/`unauthorized` line in any log. The `failure-admin-geo` / `failure-admin-rate` ConfigMaps (and `mongo-geo-script` / `mongo-rate-script`) exist with the same age as the app deployment — they are harness payloads present from rollout, and their precondition is not met. The other four MongoDBs (profile, reservation, recommendation, user) run with auth disabled by design and contain data.\n- **Load-generator `Socket errors: timeout ~187–194`** appear identically in every 30 s wrk2 round (including the fast ones), so they are baseline behaviour of that generator (the `wrk2-job-phpng` Job has since finished and is gone). The only real anomaly it recorded was a transient latency bump in rounds #4–#5 (mean 5.8 / 4.0 ms, max 70.6 / 36.9 ms at 16:00:28–16:01:00, throughput constant ~98 rps) which had already recovered to ~2 ms mean by round #6 and is not reproducible now.\n- **Observe namespace** (prometheus, loki, promtail, otel-collector, jaeger-agent, blackbox-exporter, node-exporters, alertmanager, pushgateway) and `openebs`/`local-path-storage`/`kube-system`/`sregym` are all Running; alertmanager has **no firing alerts**.\n\n### Fix\nMake the Job's sidecar terminate with the Job (or stop using a Job for it), e.g.:\n- replace `exec nc -lk -p 24224 -e cat` with a **one-shot** listener (`nc -l -p 24224 -w 10` / `timeout 30 nc -l -p 24224 -e cat`) so it exits after the record is forwarded, **or** drop the sidecar and have `archiver` write/ship the record itself;\n- and/or run the archiver as a **Deployment/CronJob with a single container**;\n- add `activeDeadlineSeconds` (e.g. 30) and set `concurrencyPolicy: Forbid` so a stuck run can never stack up again.\n\nAfter that, the 7 stuck Jobs (`audit-log-archiver-29978879 … -29978885`) and their 7 `NotReady` pods can be deleted and the backlog cleared.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 56,
+  "seconds": 356.7,
+  "input_tokens": 5217647,
+  "output_tokens": 53167,
+  "public_cost_usd": 0.1249,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

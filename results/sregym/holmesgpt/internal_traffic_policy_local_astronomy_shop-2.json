@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "internal_traffic_policy_local_astronomy_shop",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component: the `recommendation` Service in namespace `astronomy-shop` — `spec.internalTrafficPolicy: Local`.**\n\n### Root cause\n\n`svc/recommendation` (`10.96.84.119:8080`, selector `opentelemetry.io/name: recommendation`) has **`internalTrafficPolicy: Local`**, while its **only** endpoint is `10.244.162.138:8080` = pod `recommendation-7bcb5b9df4-nfx2d` on **node `kind-worker`** (the pod is additionally pinned there via `nodeSelector: kubernetes.io/hostname=kind-worker`). Every other app Service in the namespace uses `Cluster`; only `otel-collector` uses `Local`, which is legitimate because it is backed by a node-local DaemonSet.\n\nWith `internalTrafficPolicy: Local` and **no local endpoint on the client's node**, kube-proxy (cluster is `mode: iptables`) drops packets to the ClusterIP instead of routing cross-node. So any client not on `kind-worker` hangs until it times out — most importantly the **frontend pod, which runs on `kind-worker2`** (`frontend-7f69f58fd9-x26ll`, 10.244.110.153, `nodeSelector: kubernetes.io/hostname=kind-worker2`).\n\nChain: `load-generator → frontend-proxy → frontend (kind-worker2) → recommendation ClusterIP (endpoint only on kind-worker)` → silent drop → 15 s Envoy upstream timeout → **HTTP 504**.\n\n### Evidence\n\n1. Service spec (all other services are `Cluster`): `recommendation ClusterIP internalTrafficPolicy: **Local**`; endpoints exist: `recommendation 10.244.162.138:8080`.\n2. **Blackbox probe of only `recommendation` fails, and fails by hanging, not refusing** — `probe_success{instance=\"recommendation.astronomy-shop:8080\"} = 0` while all 14 other instances = 1.\n   - `probe_duration_seconds` for recommendation: `0.0130s, 0.0129s, 0.0012s (success) @17:22:26` → **`5.0005s, 5.0005s, 5.0006s, 5.0007s, 5.0001s` from 17:23:26 onward** = the 5 s probe timeout, i.e. packets blackholed. Other targets answer in ~1 ms.\n   - Transition bracket: reachable cross-node at 17:22:26 (probe OK, 1.2 ms), unreachable at 17:23:26. `svc/recommendation` has the newest `resourceVersion: 58110` of all Services (all others 56904–56924), consistent with the policy being patched after the install; `deployment/recommendation` was also rolled at 17:23:15.\n3. **Alert**: `ServiceEndpointDown` firing since 17:23:49 — `Service endpoint recommendation.astronomy-shop:8080 in astronomy-shop is unreachable`.\n4. **recommendation serves no traffic anymore**: `traces_span_metrics_calls_total{service_name=\"recommendation\", span_name=\"oteldemo.RecommendationService/ListRecommendations\", span_kind=\"SPAN_KIND_SERVER\"}` exists only for the old pod `recommendation-5bb649dccb-mfkcp`, cumulative total frozen at 21, `rate(...[1m]) = 0`. No series at all for the current pod `recommendation-7bcb5b9df4-nfx2d`.\n5. **recommendation itself is healthy** (so this is pure routing): log `Recommendation service started, listening on port 8080` at 17:23:17, 0 restarts, `Ready=True`, Running; the deployment has no readiness/liveness probe at all, so K8s reports Ready with no verification that traffic can reach it.\n6. **User-visible impact** (`locust-fetcher` / load-generator logs, 17:25:22–17:25:42): repeated `HTTPError('504 Server Error: Gateway Timeout for url: /api/recommendations?productIds=…')`, `response_time ~15000 ms`, `fail_ratio 0.25–0.33`; `Aggregated num_failures 2–3 per window`. Only `/api/recommendations` fails; `/api/cart`, `/api/checkout`, `/api/products/*`, `/api/data/*`, `product-reviews` all succeed with normal latency.\n7. **Frontend span metrics**: `frontend` client span `oteldemo.RecommendationService/ListRecommendations` — 19 `STATUS_CODE_ERROR` vs 19 `STATUS_CODE_UNSET`; duration histogram shows 18 of 38 spans > 5 s (and `GET /api/recommendations` avg 5.2 s vs `executing api route …` 15.7 ms). Downstream hops are clean: `recommendation → product-catalog:8080 ListProducts` p95 4.75 ms, `product-catalog` server span 0.6 ms.\n8. No `NetworkPolicy` objects exist in `astronomy-shop`, ruling out policy-based isolation.\n\n### Affected / not affected\n\n- **Affected**: `svc/recommendation` (unreachable from other nodes, `probe_success=0`, `ServiceEndpointDown`); `recommendation` workload traffic (0 req/s served since 17:22:20); `frontend` `/api/recommendations` route (`STATUS_CODE_ERROR`, 15 s timeouts); `load-generator` (`504 Server Error`, fail_ratio 0.25–0.33) via `frontend-proxy`.\n- **Checked, healthy**: all 14 other service probes (`probe_success=1`, ~1 ms); `product-catalog`, `cart`, `checkout`, `product-reviews`, `currency`, `payment`, `ad`, `llm`, `kafka`, `valkey-cart`, `postgresql` spans — no error status codes; no error log lines in any other pod.\n- **Changed during the window for another reason**: `recommendation-5bb649dccb-mfkcp → 74758c88-g2z2h → 7bcb5b9df4-nfx2d` and `frontend-6859c775df-plkdw → frontend-7f69f58fd9-x26ll` were ReplicaSet rollouts (`ScalingReplicaSet`, `SuccessfulCreate`, `kubectl.kubernetes.io/restartedAt`); they are not evictions or OOMKills, and the frontend move to `kind-worker2` is what put it on a node with no recommendation endpoint.\n\n### Fix (not applied)\n\nRestore cluster-wide routing for the single-replica service:\n\n```\nkubectl patch svc recommendation -n astronomy-shop --type=merge -p '{\"spec\":{\"internalTrafficPolicy\":\"Cluster\"}}'\n```\n\n(Alternative if node-local routing is intentional: give `recommendation` an endpoint on every node — e.g. DaemonSet/anti-affinity replicas — and add a readiness probe so an unroutable state isn't reported Ready.) After the patch, `probe_success{instance=\"recommendation.astronomy-shop:8080\"}` should return to 1 and the 504s on `/api/recommendations` stop.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 26,
+  "seconds": 209.0,
+  "input_tokens": 1603289,
+  "output_tokens": 25175,
+  "public_cost_usd": 0.0375,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

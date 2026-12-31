@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "duplicate_pvc_mounts_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  social-network/Deployment/jaeger is stuck at 1 of 2 replicas because its second pod\n  jaeger-9fd7cdb7c-zsttd is unschedulable: the Deployment requires 2 replicas spread by host-level\n  pod anti-affinity, but its ReadWriteOnce openebs-hostpath PVC (jaeger-pvc) is pinned to a single\n  node (kind-worker2), so the first pod occupies kind-worker2 and the second has nowhere to run. The\n  application services themselves are healthy (0 span/log errors); only jaeger availability is\n  affected.\n\nROOT CAUSE\n\n  social-network/Deployment/jaeger\n    Deployment jaeger has replicas=2 and a requiredDuringScheduling podAntiAffinity on\n    kubernetes.io/hostname, yet its pod mounts the ReadWriteOnce openebs-hostpath PVC jaeger-pvc,\n    whose local PV is pinned by nodeAffinity to kind-worker2 (objects:125, objects:267,\n    objects:261). The first pod jaeger-9fd7cdb7c-l7d2l takes kind-worker2 (objects:316), so the\n    second pod jaeger-9fd7cdb7c-zsttd is rejected on kind-worker2 by anti-affinity, on kind-\n    worker/kind-worker3 by volume node affinity conflict, and on kind-control-plane by its taint —\n    it stays Pending and the Deployment is 1/2 ready (events:845, objects:317, alerts:1, alerts:2).\n\n  Evidence\n    [objects:125] social-network/Deployment/jaeger as it was at 19:11:03\n    [changes:153] 19:09:00 social-network/Deployment/jaeger created\n    [objects:267] social-network/PersistentVolumeClaim/jaeger-pvc as it was at 19:11:03\n    [objects:261] cluster/PersistentVolume/pvc-47a590d1-1e45-4b68-83f0-81de54fb63c0 as it was at\n    19:11:03\n    [changes:155] 19:09:03 cluster/PersistentVolume/pvc-47a590d1-1e45-4b68-83f0-81de54fb63c0 created\n    [events:839] 19:09:02 Pod/jaeger-9fd7cdb7c-zsttd FailedScheduling: 0/4 nodes are available: 1\n    node(s) didn't match pod anti-affinity rules, 1 node(s) had untolerated taint {node-\n    role.kubernetes.io/control-plane: }, 2 node(s) didn't find available persis...\n    [events:845] 19:09:04 Pod/jaeger-9fd7cdb7c-zsttd FailedScheduling: 0/4 nodes are available: 1\n    node(s) didn't match pod anti-affinity rules, 1 node(s) had untolerated taint {node-\n    role.kubernetes.io/control-plane: }, 2 node(s) had volume node affinity con...\n    [objects:317] social-network/Pod/jaeger-9fd7cdb7c-zsttd as it was at 19:11:03\n    [objects:316] social-network/Pod/jaeger-9fd7cdb7c-l7d2l as it was at 19:11:03\n    [alerts:1] 19:10:09 alert PendingPodsDetected: Pod jaeger-9fd7cdb7c-zsttd in namespace social-\n    network is stuck in Pending state.\n    [alerts:2] 19:10:09 alert PodSchedulingFailure: Pod jaeger-9fd7cdb7c-zsttd in namespace social-\n    network is unschedulable.\n\nPOSSIBLE FIX, not tried\n\n  Either scale Deployment jaeger to replicas=1 (or relax its podAntiAffinity from\n  requiredDuringScheduling to preferredDuringScheduling so both pods may share kind-worker2, where\n  the PV is bound), or remove the jaeger-volume PVC/volumeMount from the pod template so both\n  replicas are stateless and can be spread across nodes; this cluster has no ReadWriteMany storage\n  class (openebs-hostpath, openebs-device and standard are all local RWO).\n\nNOT THE CAUSE\n\n  social-network/PersistentVolumeClaim/jaeger-pvc (symptom)\n    It is an ordinary ReadWriteOnce openebs-hostpath claim (objects:267); its PV got nodeAffinity to\n    kind-worker2 only because the scheduler placed the first jaeger pod there\n    (volume.kubernetes.io/selected-node=kind-worker2). The unsatisfiable constraint is the\n    Deployment's 2 replicas + required hostname anti-affinity, not the claim itself.\n\n  cluster/PersistentVolume/pvc-47a590d1-1e45-4b68-83f0-81de54fb63c0 (symptom)\n    The local PV pinning to kind-worker2 (objects:261) is normal behaviour for openebs.io/local with\n    WaitForFirstConsumer; it was provisioned after the first jaeger pod was selected on kind-\n    worker2, so it is a consequence, not the cause.\n\n  cluster/StorageClass/openebs-hostpath (unrelated)\n    The default local provisioner works correctly for the other claims (prometheus-server, storage-\n    loki-0, storage-prometheus-alertmanager-0, objects:264-266); no ReadWriteMany class exists here\n    (openebs-hostpath, openebs-device and standard are all local ReadWriteOnce), so the class did\n    not cause this.\n\nRead: 523 objects, 845 events and 1,772 log lines, from 19:08:53 to 19:11:27. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 221.5,
+  "input_tokens": 254856,
+  "output_tokens": 18819,
+  "public_cost_usd": 0.0189,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

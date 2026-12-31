@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "service_wrong_pod_selection_hotel_reservation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Service/frontend is misrouting traffic: its selector was changed to service-\n  route: frontend (a label that was also added to the search Deployment), so its endpoint list\n  contains the search pod alongside the frontend pod, and the search pod does not listen on the\n  Service's targetPort 5000. About half of the connections to frontend.hotel-reservation:5000 are\n  therefore refused.\n\nROOT CAUSE\n\n  hotel-reservation/Service/frontend\n    The Service's spec.selector was changed at 20:33:43 from the kompose default\n    (io.kompose.service: frontend, the selector every other Service here still uses) to {service-\n    route: frontend}, and that same label had just been added to both the frontend and the search\n    pod templates (changes:109, changes:110). As a result its EndpointSlice frontend-kkwgm\n    (objects:139) lists two ready endpoints for port 5000: frontend-5566ddfbfb-lvnh7 and\n    search-9cd459687-cqvft, but the search container only listens on 8082/9092 (objects:155,\n    objects:243, logs:1235), so every connection to frontend.hotel-reservation:5000 that kube-proxy\n    sends to the search pod is refused (roughly half of them). A refused connection never reaches\n    the frontend, which is why no error span, log line or service_health error exists for it.\n\n  Evidence\n    [changes:111] 20:33:43 hotel-reservation/Service/frontend updated spec.selector: (not recorded)\n    -> {\"service-route\": \"frontend\"}\n    [changes:110] 20:33:41 hotel-reservation/Deployment/search updated\n    spec.template.metadata.labels.service-route: (not set) -> frontend\n    [objects:139] hotel-reservation/EndpointSlice/frontend-kkwgm as it was at 20:35:43\n    [objects:155] hotel-reservation/EndpointSlice/search-plrg6 as it was at 20:35:43\n    [objects:243] hotel-reservation/Pod/search-9cd459687-cqvft as it was at 20:35:43\n    [objects:349] hotel-reservation/Service/frontend as it was at 20:35:43\n\nPOSSIBLE FIX, not tried\n\n  Restore hotel-reservation/Service/frontend spec.selector to {io.kompose.service: frontend} (the\n  value every other Service in the namespace uses and the label the frontend pods still carry), or,\n  equivalently, remove the service-route: frontend label from the search Deployment's pod template\n  (changes:110). Either change leaves the frontend Service's EndpointSlice with only the frontend\n  pod on port 5000; verify with kubectl get endpointslice -n hotel-reservation -l\n  kubernetes.io/service-name=frontend.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its service-route: frontend label (changes:110) is the other half of the same edit and is\n    harmless by itself; it only puts the search pod into the frontend Service's endpoints because\n    the Service selector was pointed at that label. The routing rule that is wrong lives in the\n    Service, and restoring the selector to io.kompose.service: frontend drops the search pod from\n    the endpoints without touching search.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The failure-admin-geo ConfigMap is only mounted at /scripts (changes:95, changes:96); its\n    remove-admin script was never run - the admin user authenticates successfully (logs:648) and geo\n    serves traffic with 0 errors (service_health:4).\n\n  hotel-reservation/Deployment/frontend (unrelated)\n    Its new service-route: frontend label (changes:109) is what keeps the frontend pod in the new\n    selector's endpoint list; the pod serves HTTP on 5000 (logs:357) and all its recorded spans are\n    200, so it is not the failing part.\n\n  hotel-reservation/Deployment/profile (symptom)\n    The 'no reachable servers' panic at 20:33:28 (logs:1067) was a startup race - the pod started\n    before its MongoDB was ready. It restarted, is ready, and at 20:35 served 11212 calls with 0\n    errors (service_health:6), as did all the other app services that panicked once.\n\nRead: 461 objects, 731 events and 1,285 log lines, from 20:32:44 to 20:35:39. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 17,
+  "seconds": 273.2,
+  "input_tokens": 1274641,
+  "output_tokens": 31657,
+  "public_cost_usd": 0.0407,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

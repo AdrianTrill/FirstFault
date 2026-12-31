@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "internal_traffic_policy_local_astronomy_shop",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Service/recommendation broke because its spec.internalTrafficPolicy was switched to\n  Local (changes:122) while its only endpoint sits on kind-worker (objects:190) and its only client,\n  the frontend pod, sits on kind-worker2 (objects:258); kube-proxy on kind-worker2 has no local\n  endpoint, so /api/recommendations hangs 15s and returns 504 (spans:1948, spans:1951), firing\n  ServiceEndpointDown and HighRequestErrorRate (alerts:1, alerts:2).\n\nROOT CAUSE\n\n  astronomy-shop/Service/recommendation\n    At 17:23:15 spec.internalTrafficPolicy was changed from the default (Cluster) to Local\n    (changes:122, objects:409). The Service's only ready endpoint is on kind-worker (objects:190)\n    while its only caller, the frontend pod, runs on kind-worker2 (objects:258, changes:120). With\n    Local, kube-proxy on kind-worker2 has no local endpoint, so requests to recommendation:8080 are\n    dropped: the frontend GET /api/recommendations spans run 15 000 ms with no child recommendation\n    span (spans:1952, spans:1948) and frontend-proxy returns 504 (spans:1951), recommendation calls\n    fall 49 -> 15 -> 0 (service_health:67-70) and ServiceEndpointDown/HighRequestErrorRate fire\n    (alerts:1, alerts:2).\n\n  Evidence\n    [changes:122] 17:23:15 astronomy-shop/Service/recommendation updated spec.internalTrafficPolicy:\n    (not recorded) -> Local\n    [objects:409] astronomy-shop/Service/recommendation as it was at 17:25:15\n    [objects:190] astronomy-shop/EndpointSlice/recommendation-9tqxs as it was at 17:25:15\n    [objects:258] astronomy-shop/Pod/frontend-7f69f58fd9-x26ll as it was at 17:25:15\n    [spans:1948] 17:25:22 load-generator GET: Error after 15003.0 ms\n    [spans:1951] 17:25:22 frontend-proxy GET: Error after 15001.0 ms\n    [spans:1952] 17:25:22 frontend GET /api/recommendations: Unset after 15001.0 ms\n    [alerts:1] 17:23:49 alert ServiceEndpointDown: Service endpoint recommendation.astronomy-\n    shop:8080 in astronomy-shop is unreachable.\n    [alerts:2] 17:24:26 alert HighRequestErrorRate: Endpoint GET\n    /api/recommendations?productIds=L9ECAV7KIM in astronomy-shop has an elevated failure ratio\n    (current: 1.00).\n    [service_health:69] 17:25 recommendation: 0 calls, 0 errors\n\n  astronomy-shop/Deployment/recommendation\n    nodeSelector kubernetes.io/hostname=kind-worker pins the single recommendation pod to kind-\n    worker, so no endpoint of this Service exists on the node where the frontend client runs (kind-\n    worker2).\n\n  Evidence\n    [changes:119] 17:22:26 astronomy-shop/Deployment/recommendation updated\n    spec.template.spec.nodeSelector.kubernetes.io/hostname: (not set) -> kind-worker\n    [objects:274] astronomy-shop/Pod/recommendation-7bcb5b9df4-nfx2d as it was at 17:25:15\n\n  astronomy-shop/Deployment/frontend\n    nodeSelector kubernetes.io/hostname=kind-worker2 places the only caller of recommendation on a\n    node with no recommendation endpoint, which is what makes internalTrafficPolicy=Local fail.\n\n  Evidence\n    [changes:120] 17:22:59 astronomy-shop/Deployment/frontend updated\n    spec.template.spec.nodeSelector.kubernetes.io/hostname: (not set) -> kind-worker2\n    [objects:258] astronomy-shop/Pod/frontend-7f69f58fd9-x26ll as it was at 17:25:15\n\n  astronomy-shop/DaemonSet/otel-collector-agent\n    Restarted at 17:22:15 and emitting kubeletstats TLS errors, but not part of the failure.\n\n  Evidence\n    [changes:118] 17:22:15 astronomy-shop/DaemonSet/otel-collector-agent updated\n    spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt: (not recorded) ->\n    2026-12-31T17:22:15Z\n    [logs:4546] 17:22:17 otel-collector-agent logged: 2026-12-31T17:22:17.759Z error\n    kubeletstatsreceiver@v0.142.0/scraper.go:106 call to /stats/summary endpoint failed {\"resource\":\n    {\"service.instance.id\": \"5864a188-7575-4a09-85d1-311c476eb99a\", \"service.n...\n\n  astronomy-shop/Deployment/payment\n    Payment memory sits at its 140Mi limit, but it is not failing.\n\n  Evidence\n    [container_usage:32] 17:26:00 payment-556cf8d457-llf2h payment used 5m CPU, 140 MiB memory\n\nPOSSIBLE FIX, not tried\n\n  Set astronomy-shop/Service/recommendation spec.internalTrafficPolicy back to Cluster (the default\n  it had before changes:122, and what every working ClusterIP Service here such as frontend or ad\n  uses); alternatively, remove the nodeSelector pins so the frontend and recommendation pods share a\n  node (e.g. run recommendation on kind-worker2), since Local only works when an endpoint is on the\n  client's node - as Service/otel-collector shows, which is Local but backed by an agent DaemonSet\n  on every node.\n\nRead: 508 objects, 910 events and 8,989 log lines, from 17:21:33 to 17:25:41. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 135.8,
+  "input_tokens": 270044,
+  "output_tokens": 11169,
+  "public_cost_usd": 0.0134,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

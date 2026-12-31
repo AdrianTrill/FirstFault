@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "valkey_auth_disruption",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/cart is down: its only pod was deleted at 20:35:38 (events:750) and the\n  single-replica replacement, marked Ready immediately because the Deployment has no readinessProbe,\n  had still not opened port 8080 by 20:37 (metrics:3670, metrics:3673), so Service/cart\n  10.96.5.108:8080 refused connections (spans:301, logs:839) and checkout/frontend calls failed\n  (alerts:1, metrics:8590). Nothing in the cluster explains the deletion — no change row, eviction,\n  OOM or node-pressure event — so it looks like an external pod kill (possibly a drill); the app was\n  already starting and should recover on its own.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/cart\n    The Deployment runs one replica with no readinessProbe (objects:101), and its only pod\n    cart-5556fb494c-2ms5z was deleted at 20:35:38 (events:750); the replacement\n    cart-5556fb494c-p874h (events:754) started its cart container at 20:35:43 (events:759) and was\n    marked Ready at once, but the app had not opened port 8080 — working set was 2.6 MB at 20:36:30\n    and only 29.8 MB at 20:37:00 (metrics:3670, metrics:3673) and no cart server spans exist after\n    20:35:36. Service/cart 10.96.5.108:8080 therefore refused connections (span:301 in checkout,\n    frontend logs:839), the blackbox tcp probe returned 0 at 20:37 (metrics:8590), and cart,\n    checkout and frontend error rates rose (alerts:1, service_health:6, service_health:8).\n\n  Evidence\n    [events:750] 20:35:38 Pod/cart-5556fb494c-2ms5z Killing: Stopping container cart\n    [events:754] 20:35:38 ReplicaSet/cart-5556fb494c SuccessfulCreate: Created pod:\n    cart-5556fb494c-p874h\n    [events:759] 20:35:43 Pod/cart-5556fb494c-p874h Started: Started container cart\n    [metrics:3670] 20:36:30 container_memory_working_set_bytes of cart-5556fb494c-p874h = 2625536.0\n    [metrics:3673] 20:37:00 container_memory_working_set_bytes of cart-5556fb494c-p874h = 29827072.0\n    [spans:301] 20:37:20 checkout oteldemo.CartService/GetCart: Error after 0.0 ms connection error:\n    desc = \"transport: Error while dialing: dial tcp 10.96.5.108:8080: connect: connection refused\"\n    [logs:839] 20:37:25 frontend logged: Error: 14 UNAVAILABLE: No connection established. Last\n    error: connect ECONNREFUSED 10.96.5.108:8080 (2026-12-31T20:36:56.288Z)\n    [metrics:8590] 20:37:00 probe_success of = 0.0\n    [objects:101] astronomy-shop/Deployment/cart as it was at 20:37:22\n\nPOSSIBLE FIX, not tried\n\n  Wait for the replacement cart pod to finish starting (it was already initialising at 20:37,\n  metrics:3673); to avoid repeating the outage, run cart with more than one replica and add a\n  readinessProbe (e.g. tcpSocket on port 8080) so the Service does not route to the pod before the\n  app listens, and find out who issued the pod delete at 20:35:38.\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    Its 20:35:22 rollout restart (changes:124) is 16 s before the cart pod deletion but all 3 pods\n    are Ready (objects:90) and it only logs kubeletstats TLS scrape errors (logs:5093); a DaemonSet\n    restart cannot delete a Deployment pod or make cart's port 8080 refuse connections.\n\n  astronomy-shop/Service/cart (symptom)\n    ClusterIP 10.96.5.108:8080, targetPort and selector are correct and the EndpointSlice has a\n    Ready endpoint (objects:168); it refuses connections only because the cart container behind it\n    was not listening (span:301).\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    The sidecars run near their 100 MiB limit (container_usage:18) but the pod is Ready with 0\n    restarts and no OOM (objects:256); grafana plays no part in the cart request path.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The 1 -> 10 s livenessProbe timeout edit at 20:29:33 (changes:2) was a fix; the pod is running\n    (objects:309) and has nothing to do with cart.\n\nRead: 499 objects, 759 events and 6,231 log lines, from 20:33:13 to 20:37:27. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 18,
+  "seconds": 411.2,
+  "input_tokens": 1793938,
+  "output_tokens": 83406,
+  "public_cost_usd": 0.0922,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 23.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "No",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "No",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 11.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "No",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "No",
+          "D3-Q3": "No"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 11.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "No",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "No",
+          "D3-Q3": "No"
+        }
+      ]
+    }
+  ]
+}

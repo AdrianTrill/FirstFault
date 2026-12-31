@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "rolling_update_misconfigured_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `Deployment/custom-service` in namespace `social-network` (pods `custom-service-6fb59b9f68-{8cwz9,p56nv,wxhmv}`).\n\n**Root cause:** The deployment's pod template contains an **init container `hang-init` that never terminates** — `busybox:1.36` running `/bin/sh -c \"sleep infinity\"`. Init containers must exit successfully before the main container can start, so `custom-service-main` (python `http.server 8080`) never launches and every pod is permanently stuck in `Init:0/1`.\n\n### Evidence\n\nPod state (all 3 replicas, one per node — not a scheduling problem):\n```\ncustom-service-6fb59b9f68-8cwz9   0/1  Init:0/1  0  74s  kind-worker\ncustom-service-6fb59b9f68-p56nv   0/1  Init:0/1  0  74s  kind-worker2\ncustom-service-6fb59b9f68-wxhmv   0/1  Init:0/1  0  74s  kind-worker3\n```\n`kubectl describe`:\n```\nInit Containers:\n  hang-init:\n    Image: busybox:1.36\n    Command: /bin/sh -c sleep infinity\n    State: Running            <- still running, never exits\nContainers:\n  custom-service-main:\n    State: Waiting  Reason: PodInitializing\nConditions: Initialized False, Ready False, ContainersReady False\nEvents: Scheduled / Pulled / Created / Started hang-init  (no errors, no OOM, no evictions)\n```\nDeployment status (generation 3, revision 3): `replicas: 3`, `updatedReplicas: 3`, `unavailableReplicas: 3`, `READY: <none>`. Events show three ReplicaSets rolled out in ~6 seconds (`custom-service-5c68f797` → `5d95dbc564` → `6fb59b9f68`, with `kubectl.kubernetes.io/restartedAt: 2026-12-31T19:18:32Z` and `maxSurge: 0% / maxUnavailable: 100%`). Revision 1's pods did start `custom-service-main`; the `hang-init` init container appears only in the current revision, i.e. the rollout that introduced it is what broke the deployment.\n\nRuled out for this workload: nodes are `Ready=True`, `MemoryPressure=False`, `DiskPressure=False`; the image `busybox:1.36` was already present/pulled successfully; the scheduler bound all 3 pods; `kubectl top` shows negligible CPU/memory; there is no Service, Ingress, PVC, quota, LimitRange or NetworkPolicy in the namespace at all, and no Service selects `app=custom-service` (the only Service-less/endpoint-less workload in `social-network`).\n\n### Impact classification\n\n- **Affected:** `Deployment/custom-service` — 0/3 available, `unavailableReplicas: 3`; pods `custom-service-6fb59b9f68-8cwz9`, `-p56nv`, `-wxhmv` stuck with container state `Waiting`/`Reason: PodInitializing` and pod condition `Initialized False`.\n- **Checked, healthy:** the entire DeathStarBench social-network stack — all 26 other Deployments are 1/1 `READY` with populated Endpoints; the `wrk2` load job reported `1024 requests in 10.00s` at ~102 req/s against `http://10.96.36.176:8080/wrk2-api/post/compose` with **no `Non-2xx` responses and no socket errors**; Jaeger traces show HTTP `status_code: 200` on `/wrk2-api/post/compose`, `/wrk2-api/home-timeline/read`, `/wrk2-api/user-timeline/read`; no `STATUS_CODE_ERROR` spans in Prometheus span metrics; no firing alerts.\n- **Not impact (startup noise only):** `<error>: ... Failed to create mongodb index, try again` in `post-storage-service`, `url-shorten-service`, `user-service`, `user-timeline-service`, `social-graph-service` at 19:18:10–19:18:12 while the Mongo pods were still booting — all of them log `Starting the ... server ...` right afterwards and are serving traffic; and the `social-graph-service` `<warning>: (SocialGraphHandler.h:612:GetFollowers) user_id: N not found` stream, which is the expected miss for uncreated user IDs from the write workload.\n\n### Fix\n\nRemove the blocking init container from the pod template, e.g.:\n```\nkubectl patch deployment custom-service -n social-network --type=json \\\n  -p='[{\"op\":\"remove\",\"path\":\"/spec/template/spec/initContainers\"}]'\n```\nThe 3 pods will then start `custom-service-main` (`python3 -m http.server 8080`) and the deployment will report 3/3 available.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 72.1,
+  "input_tokens": 829034,
+  "output_tokens": 7236,
+  "public_cost_usd": 0.0232,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

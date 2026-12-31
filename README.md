@@ -2,7 +2,7 @@
 
 **When a cluster breaks, everything looks guilty. FirstFault finds what broke first.**
 
-It is an AI agent that finds the root cause of Kubernetes incidents. Plain code gathers the facts, the model only interprets them, and every answer cites the rows that support it. It was measured on two public benchmarks, one of which [turned out to be partly wrong](#what-is-wrong-with-some-of-the-answers), and against HolmesGPT, [which won](#results-against-holmesgpt). It works on your own cluster.
+It is an AI agent that finds the root cause of Kubernetes incidents. Plain code gathers the facts, the model only interprets them, and every answer cites the rows that support it. It was measured on two public benchmarks, one of which [turned out to be partly wrong](#what-is-wrong-with-some-of-the-answers), and twice against HolmesGPT, [which stayed ahead](#the-rematch-with-holmesgpt). It works on your own cluster, and only ever reads it.
 
 [Play an investigation](https://adriantrill.github.io/FirstFault/#play) · [Watch the film](https://adriantrill.github.io/FirstFault/#film) (98 seconds, with sound) · [See the page it makes](https://adriantrill.github.io/FirstFault/example.html) · [Read the results](#results-on-itbench-aa)
 
@@ -36,7 +36,8 @@ ITBench-AA is a public benchmark of Kubernetes incidents that comes with its own
 - **Better tools help.** SQL, a dependency graph and a timeline add about 10 points and need less time.
 - **More steps hurt.** Testing every suspect in a conversation of its own sounded better, but it cost 7 points. So version 2 works in one conversation.
 - **A second benchmark ends in a tie.** On [RCAEval](#results-on-rcaeval), every agent with a language model finds every fault. It is too easy to tell them apart.
-- **HolmesGPT won on everyday faults.** On 47 of its own test cases, it passes 89.4% and FirstFault 76.6%. The main reason was simple: FirstFault read only the newest 3,000 lines of each log. Version 0.2 reads them all and passes 93.6%, but it was made after seeing these cases. [Why it lost, and what changed](#results-against-holmesgpt)
+- **HolmesGPT is better at finding the cause.** FirstFault played against this well-known tool twice. On 47 of HolmesGPT's own test cases, it was 76.6% against 89.4%. On 17 faults of a neutral benchmark, it was 76.5% against 90.2%. The first gap is clear, the second can still be chance. [The first match](#results-against-holmesgpt) · [The rematch](#the-rematch-with-holmesgpt)
+- **But FirstFault never touches anything.** HolmesGPT ran 267 commands inside containers. They helped it to find one cause. And once, three runs at the same time crashed a message queue. [What happened](#reading-is-not-the-same-as-touching)
 
 ## How it works
 
@@ -108,9 +109,9 @@ firstfault investigate "The shop's home page shows an error" --open
 
 It reads the cluster of your current `kubectl` context and changes nothing. The answer appears in the terminal, and `--open` also shows it as a page: what was changed, which suspects were ruled out and why, and how the failure spread. The page is one file that works offline and sends nothing anywhere. Everything is kept in `~/.firstfault`, which only you can read.
 
-In this recording, someone has given the cart service of Google's [demo shop](https://github.com/GoogleCloudPlatform/microservices-demo) a wrong Redis port. FirstFault finds it in about two minutes:
+In this recording, someone has given the cart service of Google's [demo shop](https://github.com/GoogleCloudPlatform/microservices-demo) a wrong Redis port. FirstFault finds it in about half a minute:
 
-<img src="docs/live.gif" width="640" alt="A terminal: the shop answers with error 500, and FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380. It also says why four other suspects are not the cause.">
+<img src="docs/live.gif" width="640" alt="A terminal: the shop answers with error 500, and FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380. It also says why three other suspects are not the cause.">
 
 - **It answers in three lines.** They name what fails, in what way, and what made it fail. The evidence, a possible fix and the suspects that it ruled out come after that.
 - **It starts from what is wrong.** Before the model asks its first question, code has listed every edit, everything that doesn't work, and all that is known about the objects in question.
@@ -119,11 +120,13 @@ In this recording, someone has given the cart service of Google's [demo shop](ht
 - **It reads what extensions add,** such as certificates, routes and network pools.
 - **It doesn't need a culprit.** If everything works, or if the cause lies outside the cluster, it says so. It also tells you if a name in your question doesn't exist.
 - **It knows what was edited.** Kubernetes only shows how things are now. FirstFault rebuilds earlier versions from old replica sets, events and edit records. For some edits, such as those of config maps, only the time is known. To know the old values too, leave `firstfault record` running.
-- **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces. With metrics, it also tells which containers are throttled or almost out of memory, and which pod does the work of all others.
+- **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces. With metrics, it also tells which containers are throttled or almost out of memory, which pod does the work of all others, which services don't answer a probe, and what changed most in the numbers that your applications keep themselves. With traces, it notices calls that are repeated after they failed.
+- **It says how to make sure.** Some things only a running program knows, such as a password that somebody set by hand. FirstFault never runs a command in your containers. If reading isn't enough, it names the command that would settle it.
+- **It looks once.** What happens while it thinks isn't in its answer. If a failure has only just begun, ask again a few minutes later.
 - **It works with limited access.** Whatever you may not read is left out, and it tells you so. If you can only read some namespaces, name them with `--namespace`.
-- **It takes minutes.** `--thorough` gives it the benchmark's 100 turns and more thinking.
+- **Most answers take one to five minutes.** `--thorough` gives it the benchmark's 100 turns and more thinking.
 - **It was only tried with one model,** DeepSeek V4.1 Flash. If another server refuses a setting, such as the reasoning effort, FirstFault does without it. If your model can't read 262,144 tokens at once, also set `MODEL_CONTEXT_WINDOW`.
-- **What the model gets to see.** Objects, events and logs of the last hour. Of secrets, it only takes the public certificates, to see when they expire. Values with confidential names, such as `DB_PASSWORD`, are hidden. Logs are sent as they are, so use a model that you trust with them.
+- **What the model gets to see.** Objects, events and logs of the last hour. Of secrets, it only takes the public certificates, to see when they expire. Passwords, tokens and keys are hidden wherever a name gives them away: in variables, config files, commands and addresses. Logs are sent as they are, so use a model that you trust with them.
 
 ### How it differs from HolmesGPT and K8sGPT
 
@@ -132,9 +135,9 @@ Two much bigger projects help with the same work:
 - [HolmesGPT](https://github.com/HolmesGPT/holmesgpt) is also an agent that investigates incidents. It connects to dozens of sources, such as Grafana, Datadog and AWS, and can keep watch around the clock.
 - [K8sGPT](https://github.com/k8sgpt-ai/k8sgpt) scans a cluster for known problems with fixed rules. A model explains what the rules found.
 
-FirstFault is small and asks one question: what broke first? It rebuilds what was edited, puts the edits on one timeline with the failures, and has to account for every suspect.
+FirstFault is small and asks one question: what broke first? It rebuilds what was edited, puts the edits on one timeline with the failures, and has to account for every suspect. And it only reads, while HolmesGPT can also run commands in your containers.
 
-If you want an established tool with many integrations, use HolmesGPT. It also [won the direct comparison](#results-against-holmesgpt). FirstFault was never compared with K8sGPT.
+If you want an established tool with many integrations, use HolmesGPT. It also did better in [both](#results-against-holmesgpt) [direct comparisons](#the-rematch-with-holmesgpt). If nothing may touch your cluster, FirstFault is the safer choice. It was never compared with K8sGPT.
 
 ## Results on ITBench-AA
 
@@ -290,11 +293,13 @@ It reads every line of the last hour, points out rare errors, and tells the mode
 | --- | --- | --- | --- | --- | --- | --- |
 | Release candidate, 0.2.0rc1 | 84.4% | 74% to 94% | 38 of 47 | 75 | 17 | $0.012 |
 | **FirstFault 0.2.0** | **93.6%** | 88% to 99% | 41 of 47 | 86 | 21 | $0.016 |
+| **FirstFault 0.3.0** | **92.9%** | 87% to 98% | 40 of 47 | 59 | 9 | $0.013 |
 
-**This is no fair comparison with HolmesGPT,** because both versions were made after seeing answers to these cases. It only shows that the known mistakes are fixed. Whether 0.2.0 is the better tool would take cases that FirstFault has never seen.
+**This is no fair comparison with HolmesGPT,** because all three versions were made after seeing answers to these cases. It only shows that the known mistakes are fixed. Which tool is better takes cases that FirstFault has never seen, as in [the rematch](#the-rematch-with-holmesgpt).
 
 - **The release candidate** played in the same match, right after the other two. In 10 of its 22 failed runs, it had found the error in the logs, but dismissed it because a script had written it. That is true, because these are tests, but it is not what the cases expect. The same happened in 4 of HolmesGPT's 15 failed runs.
 - **Version 0.2.0** was measured later. The same scripts broke clusters on GitHub's computers, FirstFault saved what it reads there, and the model investigated each copy three times. [Any new version can be measured like this](#measure-a-new-version). It is told to treat a drill like a real outage, and to add that it looks staged. In 3 of its 9 failed runs, it still dismissed the error.
+- **Version 0.3.0** was measured in the same way. It is as good, but needs fewer than half of the model calls.
 
 Version 0.2.0 has a few more changes:
 
@@ -311,6 +316,62 @@ Version 0.2.0 has a few more changes:
 - **It took three attempts.** The first was stopped after 22 cases because of two mistakes in the setup: old log lines from other cases were still in the cluster, and the tools started before every fault had had time to show. The second was stopped after 19 cases because other work had overloaded the computer, and then the computer crashed and took the runs with it. In both, HolmesGPT was ahead too: 93.9% against 75.8% on the first 22 cases, and 100% against 89.6% on the 16 cases that survived the crash. What is left of them is in [results/holmesgpt](results/holmesgpt).
 - **The computer was overloaded at times, and that left traces.** It made programs of the cluster itself restart. They were replaced between the cases, and FirstFault 0.1.0 took that for the cause in 9 runs. 6 of them failed, but 5 of those lacked the log line that mattered anyway. So this cost it at most one run.
 - **The times are rough,** for the same reason.
+
+## The rematch with HolmesGPT
+
+The first match was on HolmesGPT's own test cases, so the rematch is on neutral ground. [SREGym](https://github.com/SREGym/SREGym), a benchmark by university researchers, breaks an application in a running cluster and asks an agent what is wrong. HolmesGPT is one of its official agents.
+
+I locked all 17 faults of SREGym's standard set, let FirstFault practise on 20 others, froze it as 0.3.0rc1 and published the [plan](https://github.com/AdrianTrill/FirstFault/releases/tag/frozen-sregym). Then both tools played the 17 faults. For each one, SREGym broke the cluster once, and six investigations started at that moment, three for each tool. Both had the same model with the same settings, 60 turns and half an hour. SREGym's own judge graded the answers.
+
+| Tool | Found the cause | 95% interval | In all 3 runs | Seconds | Model calls | Cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| **HolmesGPT 0.50.0** | **90.2%** | 80% to 98% | 13 of 17 | 211 | 28 | $0.045 |
+| FirstFault 0.3.0rc1 | 76.5% | 53% to 94% | 13 of 17 | 271 | 17 | $0.041 |
+
+HolmesGPT is 13.7 points ahead (-2 to 33). With 17 faults, that can still be chance, so by the plan it counts as a draw. But FirstFault did not win, although it had practised on this benchmark and HolmesGPT had not. Every run, with its answer and the judge's votes, is in [results/sregym](results/sregym).
+
+### Why FirstFault lost points
+
+It found 13 faults in all three runs, and the other 4 in none:
+
+| Fault | What happened |
+| --- | --- |
+| Somebody gave a running cache a password | FirstFault saw that nobody could connect, but not why. Only the running program knew. HolmesGPT asked it, with a command inside the container. |
+| Repeated requests keep an overload going | FirstFault blamed the limit that was exceeded, and not the repeats that exceed it. The application counts them itself, but FirstFault didn't read such metrics. |
+| A webhook gives every new pod far too little memory | FirstFault explained it completely, but blamed the program behind the webhook instead of its configuration. HolmesGPT failed 2 of its 3 runs here. |
+| One broken message blocks a Kafka queue | FirstFault found it every time, but it also blamed Kafka for running out of memory. That was true, but [HolmesGPT had caused it](#reading-is-not-the-same-as-touching). |
+
+HolmesGPT failed 5 runs. In one of them, it waited half an hour for a search that never ended, because its [time limit](https://github.com/HolmesGPT/holmesgpt/blob/0.50.0/holmes/plugins/toolsets/bash/common/bash.py#L54) doesn't stop commands with a pipe.
+
+### Reading is not the same as touching
+
+FirstFault only reads. HolmesGPT also runs commands inside containers: 267 of them in this match, in 32 of its 51 runs. That is how it found the password.
+
+It also has a price. On the Kafka fault, all three of its runs started programs inside the Kafka container at the same time. The memory ran out, Kafka was killed twice, and its queue was empty afterwards. Two of the runs noticed and said so. FirstFault was looking at the same cluster, and took the crash for a second fault. That cost it all three runs.
+
+Letting all runs share a cluster was my idea, not HolmesGPT's. So I played this fault once more afterwards, with the tools apart: first FirstFault, then one HolmesGPT after another. Now [both found the cause in all three runs](results/sregym-apart), and HolmesGPT crashed nothing. This doesn't change the result above, because I did it after seeing the scores. Counted this way, it would be 82% against 92%.
+
+### What version 0.3 does better
+
+- It reads the metrics that applications keep about themselves, and lists what changed most.
+- It names the services that don't answer the monitoring's probes.
+- It notices calls that are repeated after they failed.
+- If reading isn't enough, it names the command that would settle it.
+- It asks whether an overload would go on without the repeated calls, and leaves out faults that have nothing to do with the problem.
+- It hides passwords in more places, and no longer mistakes the work of extensions for edits. Two code reviews during the match found 39 bugs, which are fixed.
+
+On the same 17 faults, saved on GitHub's computers, version 0.3.0 finds the cause in 88.2% of its runs, about as often as HolmesGPT did. **This is no fair comparison,** because it was made after seeing these faults. Three of them still cause trouble: it never explains the cache's password, blames the repeated requests in only one of three runs, and the Kafka message in two of three.
+
+On HolmesGPT's own 47 cases, it passes [92.9%](#what-version-02-does-better), and in a last round it solved 17 of the 20 practice faults.
+
+### How far to trust the rematch
+
+- **I practised on this benchmark, HolmesGPT didn't.** FirstFault was improved on 20 other faults of SREGym until it solved 18 of them. HolmesGPT 0.50.0 played as its makers published it, with the prompt and the tools that SREGym's makers gave it.
+- **I knew the names of the 17 faults.** SREGym's documentation lists them, and some say a lot, such as `network_policy_block`. I added nothing because of them and didn't read their definitions before the match, but nobody can prove such a thing.
+- **Two faults were played twice.** Three runs of HolmesGPT crashed within 15 seconds, because its copies shared a file that they shouldn't have. That was a mistake of the match. So I [published the reason](https://github.com/AdrianTrill/FirstFault/releases/tag/frozen-sregym-2), gave every copy a folder of its own, and let both tools play both faults again, before any answer was graded.
+- **A model is the judge,** the same one that both tools use. As a check, another model read all 102 answers without knowing which tool wrote them. It agrees on 96 of them, and comes to exactly the same two percentages.
+- **It is one model and 17 faults.** With another model, both tools could do better or worse.
+- **Only the diagnosis counts.** SREGym also asks agents to repair the cluster. HolmesGPT can do that. FirstFault never changes anything.
 
 ## Where this differs from ITBench-AA's official setup
 
@@ -392,15 +453,13 @@ All of these only play cases that are meant for trying things out. To repeat a t
 | RCAEval | [`frozen-rcaeval-firstfault`](https://github.com/AdrianTrill/FirstFault/tree/frozen-rcaeval-firstfault) |
 | The simple rule on RCAEval: `rcaeval run --agent growth` | [`frozen-rcaeval-growth`](https://github.com/AdrianTrill/FirstFault/tree/frozen-rcaeval-growth) |
 | FirstFault against HolmesGPT | [`frozen-holmesgpt-3`](https://github.com/AdrianTrill/FirstFault/tree/frozen-holmesgpt-3) |
-| The rematch on SREGym | [`frozen-sregym`](https://github.com/AdrianTrill/FirstFault/tree/frozen-sregym) |
+| The rematch on SREGym | [`frozen-sregym`](https://github.com/AdrianTrill/FirstFault/tree/frozen-sregym), and for faults 11 and 12 [`frozen-sregym-2`](https://github.com/AdrianTrill/FirstFault/tree/frozen-sregym-2) |
 
 ### Measure a new version
 
-A new version can be measured on the same 47 faults without a cluster on your own computer:
+A new version can be measured without a cluster on your own computer. GitHub's computers break the clusters and save what FirstFault reads there, which needs no key. Then your model investigates the copies. Raise the version in `pyproject.toml` first, because the results are stored under it.
 
-1. Raise the version in `pyproject.toml`, because the results are stored under it.
-2. In your fork, start the workflow [Broken clusters](.github/workflows/clusters.yml) under *Actions*. It breaks clusters on GitHub's computers and saves what FirstFault reads there. That takes about 20 minutes and needs no key.
-3. Let your model investigate them:
+For the 47 faults of HolmesGPT's cases, start the workflow [Broken clusters](.github/workflows/clusters.yml) in your fork. It takes about 20 minutes.
 
 ```sh
 gh run download RUN_ID --name clusters --dir data/holmesgpt/clusters
@@ -408,6 +467,13 @@ uv run firstfault holmes download --cases-only
 uv run firstfault holmes investigate    # three runs per case; continues where it stopped
 uv run firstfault holmes score
 uv run firstfault holmes report
+```
+
+For SREGym's faults, start [Practice faults](.github/workflows/practice.yml). It takes about 40 minutes, and plays the 20 practice faults unless you name others. SREGym's judge needs a copy of SREGym with its Python environment, which `integrations/sregym/setup.sh` prepares.
+
+```sh
+gh run download RUN_ID --name faults --dir data/sregym/saved
+uv run firstfault sregym investigate data/sregym/saved --sregym data/sregym/source
 ```
 
 ## Where to find what
@@ -434,7 +500,9 @@ The incidents, the agent prompt and the grading prompt come from [ITBench-AA](ht
 
 The second benchmark is [RCAEval](https://zenodo.org/records/14590730) by Luan Pham and others. Its own agent and BARO run with [its code](https://github.com/phamquiluan/RCAEval).
 
-The cases of the match, and the prompt of its judge, come from [HolmesGPT](https://github.com/HolmesGPT/holmesgpt) 0.50.0, licensed under [Apache 2.0](https://github.com/HolmesGPT/holmesgpt/blob/0.50.0/LICENSE).
+The cases of the first match, and the prompt of its judge, come from [HolmesGPT](https://github.com/HolmesGPT/holmesgpt) 0.50.0, licensed under [Apache 2.0](https://github.com/HolmesGPT/holmesgpt/blob/0.50.0/LICENSE).
+
+The faults of the rematch and its judge come from [SREGym](https://github.com/SREGym/SREGym) by [Jackson Clark, Yiming Su and others](https://arxiv.org/abs/2605.07161), licensed under MIT.
 
 Both datasets are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [results](results) and the [website](https://adriantrill.github.io/FirstFault/) quote short excerpts from them.
 

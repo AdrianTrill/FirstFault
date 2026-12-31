@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "service_dns_resolution_failure_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The social-network compose path is failing: nginx-thrift returns HTTP 500 on\n  /wrk2-api/post/compose and user-service is reported unreachable, because kube-\n  system/ConfigMap/coredns was edited to synthesize NXDOMAIN for user-service.social-\n  network.svc.cluster.local, so no pod can resolve user-service any more.\n\nROOT CAUSE\n\n  kube-system/ConfigMap/coredns\n    At 17:33:37 data.Corefile was edited to add `template ANY ANY user-service.social-\n    network.svc.cluster.local { match \"^user-service.social-network.svc.cluster.local\\.$\" rcode\n    NXDOMAIN fallthrough }` in front of the kubernetes plugin, so CoreDNS now answers NXDOMAIN for\n    user-service.social-network.svc.cluster.local. Every client lookup of user-service:9090 fails\n    after the restarted coredns pods load the Corefile (17:33:38), so compose-post-service cannot\n    reach user-service, nginx-thrift returns 500 on /wrk2-api/post/compose, and ServiceEndpointDown\n    fires for user-service.\n\n  Evidence\n    [changes:121] 17:33:37 kube-system/ConfigMap/coredns updated data.Corefile: (not recorded) ->\n    .:53 { errors health { lameduck 5s } ready template ANY ANY user-service.social-\n    network.svc.cluster.local { match \"^user-service.social-network.svc.cluster.loca...\n    [changes:122] 17:33:37 kube-system/Deployment/coredns updated\n    spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt: (not set) ->\n    2026-12-31T17:33:37Z\n    [logs:2] 17:33:48 compose-post-service logged: Thrift: Thu Dec 31 17:33:48 2026 TSocket::open()\n    getaddrinfo() <Host: user-service Port: 9090>Name or service not known\n    [logs:2491] 17:35:59 compose-post-service logged: Thrift: Thu Dec 31 17:35:59 2026\n    TSocket::open() getaddrinfo() <Host: user-service Port: 9090>Name or service not known\n    [logs:2580] 17:33:48 nginx-thrift logged: 2026/12/31 17:33:48 [error] 21#21: *20 [lua]\n    compose.lua:62: ComposePost(): compost_post failure: Could not resolve host for client socket.,\n    client: 10.244.195.249, server: localhost, request: \"POST http://loca...\n    [alerts:1] 17:34:49 alert ServiceEndpointDown: Service endpoint user-service.social-network:9090\n    in social-network is unreachable.\n    [spans:119] 17:33:41 user-service compose_creator_server: Unset after 0.0 ms\n\nPOSSIBLE FIX, not tried\n\n  Remove the `template ANY ANY user-service.social-network.svc.cluster.local { ... rcode NXDOMAIN\n  ... }` block from kube-system/ConfigMap/coredns data.Corefile, restoring the plain Corefile\n  (health, ready, kubernetes, prometheus, forward, cache, loop, reload, loadbalance), then let\n  coredns reload or restart kube-system/Deployment/coredns so user-service.social-\n  network.svc.cluster.local resolves via the kubernetes plugin again.\n\nNOT THE CAUSE\n\n  kube-system/Deployment/coredns (symptom)\n    The Deployment only got a restartedAt annotation (changes:122) and rolled its pods at 17:33:38\n    (events:818), which merely activated the broken Corefile from the ConfigMap. The\n    misconfiguration was introduced in kube-system/ConfigMap/coredns, not in the Deployment.\n\n  social-network/Deployment/user-service (symptom)\n    Its pod is ready with 0 restarts and its server started normally at 17:33:33 (logs:4136,\n    objects:334), and its EndpointSlice is ready (objects:226). It simply stops receiving traffic\n    after 17:33:41 (spans:119) because callers can no longer resolve its DNS name; nothing is wrong\n    with the workload itself.\n\n  social-network/Deployment/compose-post-service (symptom)\n    It fails only at name resolution: all 1244 errors are getaddrinfo() <Host: user-service Port:\n    9090> Name or service not known starting 17:33:48 (logs:2, logs:2491), which is a consequence of\n    the CoreDNS NXDOMAIN template, not a fault of its own config or code.\n\n  social-network/Deployment/nginx-thrift (symptom)\n    Its HTTP 500s on /wrk2-api/post/compose (logs:2580, spans:191) are the propagated failure of the\n    downstream compose-post -> user-service call that cannot resolve user-service; it has no defect\n    of its own.\n\nRead: 519 objects, 824 events and 4,189 log lines, from 17:33:30 to 17:35:59. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 175.6,
+  "input_tokens": 234185,
+  "output_tokens": 7868,
+  "public_cost_usd": 0.0119,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "network_policy_block",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/recommendation is unreachable: the NetworkPolicy deny-all-\n  recommendation, created at 20:31:49, selects the recommendation pod and denies all ingress and\n  egress (policyTypes [Ingress, Egress], no rules), so the Service recommendation:8085 probe fails\n  and frontend's GetRecommendations gRPC calls return Unavailable (23% of frontend requests fail\n  with HTTP 500) even though the pod and its endpoint are healthy.\n\nROOT CAUSE\n\n  hotel-reservation/NetworkPolicy/deny-all-recommendation\n    This NetworkPolicy, created at 20:31:49, selects pods with io.kompose.service=recommendation and\n    declares policyTypes [Ingress, Egress] with no ingress or egress rules, which in Kubernetes\n    denies all inbound and outbound traffic for the recommendation pod. The pod and its Service\n    endpoint are healthy (EndpointSlice address 10.244.162.144:8085 is ready=true, the pod\n    registered in Consul at 20:31:44 and has 0 restarts), so the blackbox probe to\n    recommendation.hotel-reservation:8085 fails (probe_success 0) from the exact second the policy\n    is created, and frontend's /recommendation.Recommendation/GetRecommendations gRPC calls return\n    Unavailable, producing the 23% frontend HTTP 500 error rate. Egress denial would also cut\n    recommendation off from mongodb-recommendation, Consul and Jaeger.\n\n  Evidence\n    [changes:105] 20:31:49 hotel-reservation/NetworkPolicy/deny-all-recommendation created\n    [objects:201] hotel-reservation/NetworkPolicy/deny-all-recommendation as it was at 20:33:49\n    [alerts:1] 20:31:49 alert ServiceEndpointDown: Service endpoint recommendation.hotel-\n    reservation:8085 in hotel-reservation is unreachable.\n    [metrics:4477] 20:33:00 probe_success of = 0.0\n    [spans:191] 20:33:54 frontend /recommendation.Recommendation/GetRecommendations: Error after 0.0\n    ms\n    [spans:192] 20:33:54 frontend HTTP GET /recommendations: Error after 0.0 ms\n    [objects:154] hotel-reservation/EndpointSlice/recommendation-7swkg as it was at 20:33:49\n    [logs:1063] 20:31:44 recommendation logged: \u001b[90m2026-12-31T20:31:44Z\u001b[0m \u001b[32mINF\u001b[0m\n    \u001b[1mservices/recommendation/server.go:97\u001b[0m\u001b[36m >\u001b[0m Successfully registered in consul\n    [service_health:2] 20:33 frontend: 18457 calls, 4336 errors, p95 5.0 ms\n\nPOSSIBLE FIX, not tried\n\n  Delete the NetworkPolicy hotel-reservation/deny-all-recommendation (kubectl -n hotel-reservation\n  delete networkpolicy deny-all-recommendation). If isolation is wanted, keep the policy but add\n  ingress from the frontend/blackbox-exporter pods and egress to mongodb-recommendation:27017,\n  consul:8500 and jaeger:6831 on TCP.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/frontend (symptom)\n    Its restart at 20:31:49 left it healthy (new pod ready, serving HTTP); only its\n    GetRecommendations calls fail with gRPC Unavailable, so its 23% error rate is caused by\n    recommendation being isolated by the NetworkPolicy.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The failure-script volume mount at 20:31:11 broke nothing: the pod is ready, admin\n    authentication succeeds and the rate service handles 7000 calls with 0 errors.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    Same failure-script mount edit; the pod is ready and the geo service handles 3496 calls with 0\n    errors, so it plays no part in the recommendation outage.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Its livenessProbe timeout change (1 to 10 s) at 20:27:54 predates hotel-reservation, the\n    provisioner is ready and all hotel-reservation PVCs are Bound, so it is unrelated.\n\nRead: 460 objects, 712 events and 1,121 log lines, from 20:31:13 to 20:33:46. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 166.8,
+  "input_tokens": 466643,
+  "output_tokens": 7684,
+  "public_cost_usd": 0.0161,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

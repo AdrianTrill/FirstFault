@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "rolling_update_misconfigured_social_network",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `Deployment/custom-service` in namespace `social-network` (pods `custom-service-6fb59b9f68-8cwz9`, `-p56nv`, `-wxhmv`)\n\n### Root cause\nThe pod template of `custom-service` has an **init container `hang-init`** that never terminates:\n\n```yaml\ninitContainers:\n- name: hang-init\n  image: busybox:1.36\n  command: [\"/bin/sh\", \"-c\", \"sleep infinity\"]\n```\n\n`sleep infinity` runs forever → the pod's `Initialized` condition never becomes true → the real container `custom-service-main` (`python3 -m http.server 8080`, image `python:3.9-slim`) is never created. All 3 pods sit in `Init:0/1` / `Pending` indefinitely and the Deployment has **0 available replicas**.\n\n### Evidence\n- Pod describe (`custom-service-6fb59b9f68-8cwz9`): `Status: Pending`, init container `hang-init` `State: Running, Started: 19:18:33Z`, `custom-service-main` `State: Waiting, Reason: PodInitializing`; Conditions: `Initialized False, Ready False, ContainersReady False`; `PodScheduled True` — so this is **not** a scheduling/resource problem.\n- Deployment status: `replicas: 3, updatedReplicas: 3, unavailableReplicas: 3`; `kube_deployment_status_replicas_available{deployment=\"custom-service\"}=0`; `kubectl get deploy custom-service` → `0/3`.\n- ReplicaSet history confirms the change that broke it:\n  - rev 1 `custom-service-5c68f797` — container `custom-service-main` only, **no init containers**; its 3 pods were `Running 1/1 READY` at 19:18:26–19:18:31 on `kind-worker`/`kind-worker2`/`kind-worker3`.\n  - rev 2 `custom-service-5d95dbc564` — `initContainers: [hang-init]` added.\n  - rev 3 `custom-service-6fb59b9f68` — same, annotation `kubectl.kubernetes.io/restartedAt: 2026-12-31T19:18:32Z` (rollout restart).\n- Events show the outage sequence: `ScalingReplicaSet ... Scaled up replica set custom-service-5c68f797 from 0 to 3` → pods Ready → `ScalingReplicaSet ... Scaled up custom-service-6fb59b9f68 to 3 / Scaled down custom-service-5c68f797 to 0` and `SuccessfulDelete/Killing` of the working rev‑1 pods, `Created/Started container hang-init`, then nothing further.\n\n### Aggravating factors found\n1. **Rollout strategy causes full downtime and masks it.** `custom-service` has `strategy.rollingUpdate: {maxSurge: 0%, maxUnavailable: 100%}`, so the controller killed all 3 working rev‑1 pods *before* any new pod was Ready (visible in the events above). Because min-availability is computed as 0, the Deployment still reports `Available=True / MinimumReplicasAvailable` with 0 ready pods, so nothing alerted (`get_alerts` → no firing alerts).\n2. **No Service exists for it.** No `Service` in `social-network` has a selector matching `app=custom-service` (30 Services exist; none match), so there is no ClusterIP/Endpoint through which the HTTP server on port 8080 could be reached even once pods start.\n\n### Suggested fix (not applied)\n```bash\n# remove the blocking init container (or change it to a command that exits, e.g. \"true\")\nkubectl patch deploy custom-service -n social-network --type=json \\\n  -p='[{\"op\":\"remove\",\"path\":\"/spec/template/spec/initContainers\"}]'\n\n# make the rollout strategy able to keep old pods serving\nkubectl patch deploy custom-service -n social-network --type=json \\\n  -p='[{\"op\":\"replace\",\"path\":\"/spec/strategy/rollingUpdate\",\"value\":{\"maxSurge\":\"25%\",\"maxUnavailable\":0}}]'\n```\nAnd add a `Service` selecting `app=custom-service` on port 8080 if external access is intended.\n\n### Ruled out / checked healthy\n- All other 31 social-network pods are `Running 1/1` with 0 restarts; no node CPU/memory pressure (`kubectl top`).\n- Blackbox probes: `probe_success=1` for all 13 targets (`nginx-thrift`, `compose-post-service`, `home-timeline-service`, `media-frontend`, `media-service`, `post-storage-service`, `social-graph-service`, `text-service`, `unique-id-service`, `url-shorten-service`, `user-mention-service`, `user-service`, `user-timeline-service`), all ~1–3 ms.\n- Jaeger dependency graph (last 10 min) shows the complete normal chain `nginx-web-server → {compose-post, home-timeline, user-timeline} → …` with no gaps.\n- Load generator `wrk2-job-z4ksq` against `nginx-thrift:8080/wrk2-api/post/compose`: steady ~102 req/s, 1024 requests/10 s each round, no non‑2xx/socket-error lines.\n- Loki logs (last 15 min, filtered for error/exception/fatal/panic/refused/timeout/failed across `social-network`): only benign MongoDB startup message `NamespaceNotFound: config.system.sessions does not exist`; the only other log anomaly is expected `social-graph-service ... GetFollowers user_id: N not found` warnings for users not in the graph.\n- The single `FailedMount` warning (`home-timeline-service`, \"failed to sync configmap cache: timed out waiting for the condition\") is a startup transient 57 s into the namespace's rollout; the pod is `Running 1/1` and probed successfully.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 78.6,
+  "input_tokens": 843428,
+  "output_tokens": 9461,
+  "public_cost_usd": 0.0226,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

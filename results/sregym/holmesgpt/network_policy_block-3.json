@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "network_policy_block",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** the `recommendation` service in namespace `hotel-reservation` (pod `recommendation-86cf75495d-rjfk2`, cluster IP `10.244.110.174:8085`) — it is network-isolated, so every booking-flow call to it fails.\n\n**Root cause:** a NetworkPolicy named **`deny-all-recommendation`** in `hotel-reservation` (created `2026-12-31T16:24:23Z`):\n\n```yaml\nkind: NetworkPolicy\nmetadata: {name: deny-all-recommendation, namespace: hotel-reservation}\nspec:\n  podSelector: {matchLabels: {io.kompose.service: recommendation}}\n  policyTypes: [Ingress, Egress]     # no ingress: / egress: rules at all\n```\n\nIt selects the recommendation pod (labels `io.kompose.service=recommendation,pod-template-hash=86cf75495d`) and has **zero allow rules for both Ingress and Egress**, i.e. it drops all traffic to and from that pod. It is the only NetworkPolicy in the namespace.\n\n### Evidence\n\n1. **Traces (Jaeger, `frontend`, last 15 min)** — exactly the recommendation path is broken:\n   - 10/10 `HTTP GET /recommendations` server spans → `http.status_code: 500`\n   - each with child gRPC client span `/recommendation.Recommendation/GetRecommendations` failing in 17–926 µs: `rpc error: code = Unavailable desc = there is no connection available`\n   - 28 other spans (`HTTP GET /hotels`, `POST /reservation`, `/search.Search/Nearby`, `/profile.Profile/GetProfiles`, `/reservation.Reservation/CheckAvailability`) all `200`.\n2. **Direct connectivity probe** (read-only `kubectl exec` from pod `memcached-rate-5b59cb5d9d-9zctp`, which is not covered by the policy):\n   - TCP to `recommendation:8085` → **timeout/dropped** (`rc=124`, blackhole signature of policy drop)\n   - TCP to `search:8082` → **connected** (`rc=0`)\n3. **Discovery is intact, transport is not:** `recommendation` logged `Successfully registered in consul` at 16:24:18 (`srv-recommendation` → `10.244.110.174:8085`); Consul still returns that instance, and the Service `recommendation` has endpoint `10.244.110.174:8085`. So the frontend resolves the address and then gets dropped → gRPC \"no connection available\".\n4. **Pod itself is healthy, 0 restarts**, startup log clean (`New session successfull...` against `mongodb-recommendation:27017`, `Generating test data...`, `Starting server...`), and it logs **no request activity at all** after registration — requests never arrive. Its egress is denied too, so it also cannot reach `mongodb-recommendation` or the trace collector (no `recommendation` spans appear in Jaeger).\n5. **Everything else checked healthy:** all 19 deployments 1/1 available, 0 restarts, no OOM/eviction events, no firing alerts. App metrics: `rate` 2616 received = 2616 completed, `rate_requests_rejected_total=0`, `rate_requests_expired_total=0`, `rate_queue_depth=0`; `search` 819/819 rate calls successful, 0 failures/timeouts. All PVCs Bound.\n\n**Ruled out:** MongoDB/Memcached dependencies, Consul registration, gRPC client config, rate limiter, search/geo/profile/reservation/user services, node pressure (all pods Running, no restarts). The pod rollouts visible at 16:24:11–24 (`frontend`, `mongodb-geo`, `mongodb-rate` — new ReplicaSets) are controller rollouts from re-applying manifests (`ScalingReplicaSet`/`SuccessfulCreate`), not failures; the current frontend pod serves `/hotels` and `/reservation` correctly.\n\n### Fix (not applied, per instructions)\n\nRemove the isolating policy so the recommendation service can receive and make calls:\n\n```\nkubectl -n hotel-reservation delete networkpolicy deny-all-recommendation\n```\n\nIf isolation is actually desired, it must at minimum allow ingress to UDP/TCP 8085 from the frontend pods and egress to `mongodb-recommendation:27017`, `consul:8500` and the trace collector (`otel-collector.observe:6831`).",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 94.6,
+  "input_tokens": 1256263,
+  "output_tokens": 9624,
+  "public_cost_usd": 0.031,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

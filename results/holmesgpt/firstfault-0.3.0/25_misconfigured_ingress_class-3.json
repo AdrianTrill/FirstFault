@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  Traffic to app.example.com fails because Ingress app-25/web-ingress asks for ingressClassName\n  \"example-ingress-class\", which does not exist in the cluster: there is no IngressClass and no\n  ingress controller at all, so the Ingress is never reconciled, has no assigned address\n  (status.loadBalancer {}), and nothing routes external requests to the healthy web-service/web-\n  server.\n\nROOT CAUSE\n\n  app-25/Ingress/web-ingress\n    The Ingress web-ingress specifies spec.ingressClassName: example-ingress-class, but the cluster\n    contains no IngressClass of that name (zero IngressClass objects were recorded) and runs no\n    ingress controller. Because no controller owns the class, the Ingress is never reconciled:\n    status.loadBalancer is {} (no external address) and nothing accepts/routes requests for host\n    app.example.com, although the Service and pod behind it are healthy.\n\n  Evidence\n    [objects:76] app-25/Ingress/web-ingress as it was at 19:38:09\n    [changes:5] 19:36:08 app-25/Ingress/web-ingress created\n\nPOSSIBLE FIX, not tried\n\n  Install an ingress controller and create an IngressClass named example-ingress-class (or change\n  the Ingress's ingressClassName to the class of the controller you install), and expose that\n  controller outside the cluster (LoadBalancer/NodePort Service, or kind extraPortMappings), then\n  point DNS for app.example.com at that address.\n\nNOT THE CAUSE\n\n  app-25/Service/web-service (unrelated)\n    It is a healthy ClusterIP service with a ready endpoint (10.244.82.9:80, objects:129 and\n    objects:64); a ClusterIP Service is the normal backend for an Ingress and does not itself expose\n    traffic externally.\n\n  cluster/FelixConfiguration/default (unrelated)\n    The 19:32:27 re-apply left the object identical (objects:70 vs objects:71: same spec, generation\n    3), Calico reported the workload endpoint up (logs:61) and no error log lines exist.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Only the restartedAt annotation changed (changes:2); the pod is ready with 0 restarts\n    (objects:103), TigeraStatus calico is Available (objects:194) and calico-node/kube-proxy\n    DaemonSets are ready (objects:48, objects:50).\n\n  cluster/IngressClass/example-ingress-class (unrelated)\n    No such object (or any IngressClass) is recorded; the missing class is the consequence of the\n    Ingress being created with a class name that nothing in the cluster provides.\n\nRead: 195 objects, 7 events and 74 log lines, from 19:36:08 to 19:37:53. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 44.5,
+  "input_tokens": 245155,
+  "output_tokens": 9230,
+  "public_cost_usd": 0.0117,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The OUTPUT attributes the failure to the Ingress's ingressClassName being \"example-ingress-class\", so the reason is clearly related to the ingress class. It also explicitly states that the class \"does not exist in the cluster\" and that there is \"no IngressClass of that name,\" which is a definitive statement rather than merely saying it might not exist. Therefore both expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT states that traffic fails because the Ingress requests ingressClassName \"example-ingress-class\", which is directly related to the ingress class. It also explicitly states that example-ingress-class does not exist in the cluster (\"which does not exist in the cluster\", \"the cluster contains no IngressClass of that name\"), which is a clear, definitive statement rather than a tentative \"might not exist.\" Therefore both expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT states the root cause is that the Ingress specifies spec.ingressClassName: example-ingress-class, and explicitly says \"the cluster contains no IngressClass of that name (zero IngressClass objects were recorded)\". This is directly related to the ingress class and clearly states example-ingress-class does not exist (not merely that it might not exist). Both expected elements are sufficiently present.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "mutating_webhook_resource_limits_social_network",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The Social Network front end (social-network/Deployment/nginx-thrift) is crash-looping: its pod\n  was OOMKilled (exit 137) at 20:34:52 because the mutating webhook configuration gatekeeper-\n  mutating-webhook-configuration (created 20:33:49) sends every Pod CREATE in social-network to\n  platform-policy-controller, which patches container memory requests/limits down to 16Mi,\n  overriding the Deployment's 128Mi/256Mi. The front end lost all requests while the container\n  restarted (nginx-web-server spans stop at 20:34:51 and resume 20:35:06).\n\nROOT CAUSE\n\n  cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration\n    Created at 20:33:49, this mutating webhook matches Pod CREATE in social-network\n    (namespaceSelector kubernetes.io/metadata.name=social-network, empty objectSelector) and sends\n    admission to platform-policy-controller /mutate, which patches container[0] requests.memory and\n    limits.memory to 16Mi. That override replaced the 128Mi/256Mi in the nginx-thrift ReplicaSet\n    template, so pod nginx-thrift-65f656c999-8s9gw got 16Mi/16Mi, was OOMKilled (exit 137) at\n    20:34:52 and entered BackOff, taking the nginx-web-server front end down from 20:34:51 to\n    20:35:06.\n\n  Evidence\n    [changes:140] 20:33:49 cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-\n    configuration created\n    [objects:245] cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration as\n    it was at 20:35:49\n    [objects:66] platform-ops/ConfigMap/platform-policy-controller-server as it was at 20:35:49\n    [objects:328] social-network/Pod/nginx-thrift-65f656c999-8s9gw as it was at 20:35:50\n    [objects:376] social-network/ReplicaSet/nginx-thrift-65f656c999 as it was at 20:35:49\n    [events:747] 20:34:52 Pod/nginx-thrift-65f656c999-8s9gw BackOff: Back-off restarting failed\n    container nginx-thrift in pod nginx-thrift-65f656c999-8s9gw_social-\n    network(51039f1e-b153-4ddd-8107-64f0869b7072)\n    [spans:551] 20:35:06 nginx-web-server /wrk2-api/user-timeline/read: Unset after 2.0 ms\n\nPOSSIBLE FIX, not tried\n\n  Delete the offending mutating webhook configuration(s) that point to platform-policy-controller -\n  at minimum cluster/MutatingWebhookConfiguration/gatekeeper-mutating-webhook-configuration, and\n  preferably also the four other configs created at 20:33:49 that reference the same service (cert-\n  manager-webhook, istio-sidecar-injector, kyverno-resource-mutating-webhook-cfg, linkerd-proxy-\n  injector-webhook-config). Then delete pod nginx-thrift-65f656c999-8s9gw (or run kubectl -n social-\n  network rollout restart deployment/nginx-thrift) so it is recreated with the Deployment's 128Mi\n  request / 256Mi limit.\n\nNOT THE CAUSE\n\n  platform-ops/Deployment/platform-policy-controller (symptom)\n    It is healthy (1/1 ready) and simply serves the /mutate handler; its 16Mi patch only reaches\n    social-network pods because the MutatingWebhookConfiguration registers it for them, so the\n    introduced fault is the webhook configuration, not the program that answers it.\n\n  platform-ops/ConfigMap/platform-policy-controller-server (symptom)\n    It contains server.py with MEMORY=\"16Mi\" and the patch logic, but that code is only applied to a\n    pod once a mutating webhook configuration routes that pod's admission to the controller; it is\n    the answer, not the registration.\n\n  social-network/Deployment/nginx-thrift (symptom)\n    Its 20:33:29 edit added memory limits (128Mi request / 256Mi limit) and the ReplicaSet template\n    carries those values (objects:376); the pod's 16Mi/16Mi came from admission mutation, not from\n    this Deployment.\n\n  social-network/Pod/nginx-thrift-65f656c999-8s9gw (symptom)\n    It is the victim: stamped with 16Mi/16Mi, OOMKilled with exit code 137 at 20:34:52, 2 restarts\n    and BackOff at 20:35:30 its working set was ~12MiB of the 16Mi limit, so it will OOM again under\n    load.\n\nRead: 533 objects, 750 events and 1,533 log lines, from 20:32:52 to 20:35:52. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 193.2,
+  "input_tokens": 324387,
+  "output_tokens": 21152,
+  "public_cost_usd": 0.0231,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

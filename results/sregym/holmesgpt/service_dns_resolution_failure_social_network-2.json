@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "service_dns_resolution_failure_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component: cluster DNS — the CoreDNS `Corefile` in `kube-system` (ConfigMap `kube-system/coredns`).** It contains an injected rule that answers `NXDOMAIN` for the name `user-service.social-network.svc.cluster.local`. Every consumer of `user-service` therefore fails to resolve it, which breaks the \"compose post\" flow in the Social Network app.\n\n### Root cause — the poisoned Corefile\n\n```\n.:53 {\n    errors\n    health { lameduck 5s }\n    ready\n    template ANY ANY user-service.social-network.svc.cluster.local {\n        match \"^user-service.social-network.svc.cluster.local\\.$\"\n        rcode NXDOMAIN\n        fallthrough\n    }\n    kubernetes cluster.local in-addr.arpa ip6.arpa { pods insecure ... ttl 30 }\n    prometheus :9153\n    forward . /etc/resolv.conf { max_concurrent 1000 }\n    cache 30 { disable success cluster.local; disable denial cluster.local }\n    loop\n    reload\n    loadbalance\n}\n```\n\nThe `template … rcode NXDOMAIN` stanza (plus the removed caching for `cluster.local`) is not part of a normal kind/kubeadm Corefile; it was applied with the config (CoreDNS was re-rolled onto ReplicaSet `coredns-59f8fc4ff9` ~5 min before the app namespace came up).\n\n### Verified evidence\n\n| Check | Result |\n|---|---|\n| `kubectl get cm coredns -n kube-system -o yaml` | `template ANY ANY user-service.social-network.svc.cluster.local { rcode NXDOMAIN }` |\n| `getent hosts user-service` / `user-service.social-network.svc.cluster.local` from `nginx-thrift` and `compose-post-service` | rc=2 (fails), repeatedly |\n| `getent hosts compose-post-service / post-storage-service / social-graph-service` from the same pod | resolve fine (10.96.96.151 / 10.96.65.178 / 10.96.250.163) → only `user-service` is poisoned |\n| TCP from `compose-post-service` pod to `user-service` ClusterIP `10.96.230.85:9090` | **connects OK** — `user-service` pod and Service/Endpoints are healthy (`user-service-7b68c97449-q9jgr` Running, 0 restarts, endpoints `10.244.195.207:9090`, zero errors in its logs) — only *name resolution* is broken |\n| `compose-post-service` logs (last 4 min) | 1295 lines of `TSocket::open() getaddrinfo() <Host: user-service Port: 9090>Name or service not known` + `(ClientPool.h:114:Pop) Failed to connect user-service-client` |\n| `nginx-thrift` logs (last 2–4 min) | 656 errors: `compose.lua:62: ComposePost(): compost_post failure: Could not resolve host for client socket.` on `POST /wrk2-api/post/compose` |\n| Provenance of that message | `/usr/local/lib/libthrift.so.0.12.0` in `compose-post-service` contains `Could not resolve host for client socket` — the Apache Thrift C++ `TSocket` resolution error, i.e. compose-post-service's own `user-service` lookup failure propagated back to nginx as a Thrift exception |\n| Direct probe of `POST /api/user/register` via nginx | HTTP 500, `TTransportException: Could not connect to user-service.social-network.svc.cluster.local:9090 (user-service.social-network.svc.cluster.local could not be resolved (3: Host not found))` |\n| Jaeger dependency graph (10 min) | `nginx-web-server → compose-post-service: 31`, `compose-post-service → unique-id/media/text: 31 each`, but `compose-post-service → user-service: 2` (attempted, no server span) |\n| Jaeger traces of `/wrk2-api/post/compose` | root span `http.status_code=500`, `otel.status_code=ERROR`, `error=true`; child spans show `compose_unique_id_client`, `compose_media_client`, `compose_text_client`, `compose_creator_client` but **no `user-service` server span** — the flow dies at the user-service step |\n\n### Impact (per entity, own evidence)\n\n- **Affected — `compose-post-service`** (`compose-post-service-659bfc5898-s9qvq`): its Thrift client cannot open a connection to `user-service`; every `ComposePost` fails (`Failed to connect user-service-client`).\n- **Affected — `nginx-thrift`** (`nginx-thrift-68bc7d94df-sgt8r`, tracing service `nginx-web-server`): `POST /wrk2-api/post/compose` returns 500 with `compost_post failure: Could not resolve host for client socket.`; `POST /api/user/register` returns 500 with `user-service… could not be resolved (3: Host not found)`.\n- **Checked, healthy**: `user-service`, `text-service`, `url-shorten-service`, `unique-id-service`, `media-service`, `user-mention-service`, `post-storage-service`, `social-graph-service`, `home-timeline-service`, `user-timeline-service` — all Running, 0 restarts, no error lines; the view/timeline paths still succeed in traces (`home-timeline-service → post-storage-service: 125`, `user-timeline-service → post-storage-service: 62`). Their pods/endpoints and Redis/Mongo backends are fine. No NetworkPolicies exist in the namespace; all pods Ready; no CPU/memory pressure.\n\n### Fix\n\nRemove the `template` block (and restore the original `cache 30` stanza) from the `kube-system/coredns` ConfigMap — e.g. edit `kubectl -n kube-system edit cm coredns` and delete:\n\n```\ntemplate ANY ANY user-service.social-network.svc.cluster.local { ... }\n```\n\nthen let the `reload` plugin pick it up (~2 min) or force it with `kubectl -n kube-system rollout restart deployment/coredns`. After that, `compose-post-service` will resolve `user-service` again and `/wrk2-api/post/compose` plus `/api/user/register` should return 200. (I made no changes to the cluster.)",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 54,
+  "seconds": 294.9,
+  "input_tokens": 3272300,
+  "output_tokens": 36674,
+  "public_cost_usd": 0.0529,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

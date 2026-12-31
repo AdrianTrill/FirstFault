@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "service_wrong_pod_selection_hotel_reservation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Service/frontend is broken: its selector was changed to {\"service-route\":\n  \"frontend\"} at 18:08:30 (changes:105), and because the search pod was given that same label at\n  18:08:29 (changes:104), the frontend Service's EndpointSlice now includes search-9cd459687-kmt2f\n  (10.244.162.187), which only listens on 8082/9092, so connections to frontend.hotel-\n  reservation:5000 are refused and ServiceEndpointDown fires (alerts:1).\n\nROOT CAUSE\n\n  hotel-reservation/Service/frontend\n    The Service's spec.selector was changed at 18:08:30 to {\"service-route\": \"frontend\"}\n    (changes:105) instead of the label that only the frontend pod carries. Because\n    Deployment/search's pod template was given the same service-route: frontend label at 18:08:29\n    (changes:104), the frontend EndpointSlice frontend-7f424 now lists two endpoints on port 5000:\n    frontend-5566ddfbfb-k2477 (10.244.162.182) and search-9cd459687-kmt2f (10.244.162.187)\n    (objects:146). The search container only listens on 8082 and 9092 (objects:120), so traffic\n    load-balanced to it on port 5000 is refused, the blackbox tcp_connect probe to frontend.hotel-\n    reservation:5000 fails for 1m (objects:73 shows the probe module/target) and ServiceEndpointDown\n    fires at 18:09:49 (alerts:1), while the frontend pod itself still serves HTTP 200 (spans:7).\n\n  Evidence\n    [changes:105] 18:08:30 hotel-reservation/Service/frontend updated spec.selector: (not recorded)\n    -> {\"service-route\": \"frontend\"}\n    [changes:104] 18:08:29 hotel-reservation/Deployment/search updated\n    spec.template.metadata.labels.service-route: (not set) -> frontend\n    [objects:146] hotel-reservation/EndpointSlice/frontend-7f424 as it was at 18:10:30\n    [objects:120] hotel-reservation/Deployment/search as it was at 18:10:30\n    [alerts:1] 18:09:49 alert ServiceEndpointDown: Service endpoint frontend.hotel-reservation:5000\n    in hotel-reservation is unreachable.\n    [objects:73] observe/ConfigMap/prometheus-server as it was at 18:10:30\n\nPOSSIBLE FIX, not tried\n\n  Restore the frontend Service's spec.selector to the label only the frontend pod carries, i.e.\n  {\"io.kompose.service\": \"frontend\"} (the selector every other Service in hotel-reservation uses and\n  which the frontend pod has, objects:234); equivalently, remove the service-route: frontend label\n  from the search Deployment's pod template (changes:104). Either change leaves only\n  frontend-5566ddfbfb-k2477 in the Service's EndpointSlice.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its new service-route: frontend pod label (changes:104) is what pulled its pod into the frontend\n    Service's endpoint list (objects:146), but that only breaks routing because the Service selector\n    was switched to that label at 18:08:30 (changes:105); with the selector restored to the frontend\n    pod's own label, the search label is inert. Search itself serves its own Service on 8082\n    correctly (service_health:14 shows 0 errors at 18:10).\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The failure-script volume mount (changes:91, changes:92) only rolled the pod at 18:08:22; it is\n    Ready, authenticates the admin user successfully (logs:915) and the rate service shows 0 errors\n    at 18:10 (service_health:8), so it plays no part in the frontend endpoint failure.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The failure-script volume mount (changes:89, changes:90) only rolled the pod; it came back\n    Ready, completed its index builds (logs:649) and the geo service shows 0 errors at 18:10\n    (service_health:4), so it plays no part.\n\n  kube-system/ConfigMap/coredns (unrelated)\n    The Corefile edit and restart at 18:03:18 (changes:2, changes:3) finished with both coredns pods\n    Ready (objects:257, objects:258) well before the app was created at 18:08:13, and every hotel-\n    reservation service resolves and serves traffic with 0 errors (service_health:2-16).\n\nRead: 470 objects, 636 events and 1,186 log lines, from 18:08:14 to 18:10:43. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 294.7,
+  "input_tokens": 1005130,
+  "output_tokens": 42730,
+  "public_cost_usd": 0.0438,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

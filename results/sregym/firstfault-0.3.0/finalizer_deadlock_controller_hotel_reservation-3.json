@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "finalizer_deadlock_controller_hotel_reservation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/ConfigMap/reservation-cleanup-token is stuck in Terminating because its\n  finalizer cleanup.reservations.io/pending-cleanup can never be removed: the cleanup-controller's\n  ClusterRole (configmap-cleanup-controller) only allows get/list/watch on configmaps, so every\n  PATCH to strip the finalizer gets HTTP 403 Forbidden. All 45 other workloads are healthy; the\n  application path itself has no failures.\n\nROOT CAUSE\n\n  cluster/ClusterRole/configmap-cleanup-controller\n    The ClusterRole grants only get/list/watch on configmaps (objects:11, changes:107; all recorded\n    versions objects:9-11 are identical), while the cleanup-controller's reconcile loop sends an\n    application/merge-patch+json PATCH to remove the finalizer cleanup.reservations.io/pending-\n    cleanup from ConfigMap reservation-cleanup-token (objects:46). Because the patch verb on\n    configmaps is missing, the Kubernetes API answers HTTP 403 Forbidden on every attempt (logs:3,\n    starting 20:33:40 and repeating every 2s), so the finalizer is never removed and the ConfigMap\n    stays Terminating (objects:52).\n\n  Evidence\n    [objects:11] cluster/ClusterRole/configmap-cleanup-controller as it was at 20:35:38\n    [changes:107] 20:33:32 cluster/ClusterRole/configmap-cleanup-controller created\n    [objects:46] hotel-reservation/ConfigMap/cleanup-controller-script as it was at 20:35:38\n    [logs:3] 20:33:40 cleanup-controller logged: cleanup-controller reconciliation failed:\n    Kubernetes API denied cleanup request with HTTP 403 Forbidden\n    [objects:52] hotel-reservation/ConfigMap/reservation-cleanup-token as it was at 20:35:38\n\nPOSSIBLE FIX, not tried\n\n  Add the patch (and update) verb for configmaps to cluster/ClusterRole/configmap-cleanup-\n  controller, i.e. verbs: [get, list, watch, patch, update]. The cleanup-controller will then\n  successfully merge-patch the ConfigMap's finalizers to [] and reservation-cleanup-token will be\n  deleted.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/cleanup-controller (symptom)\n    The pod is Ready and its script does the right thing: it successfully lists the labelled\n    ConfigMap and then PATCHes the finalizer list (objects:46, logs:2). The PATCH is rejected with\n    403 Forbidden because of the read-only ClusterRole (logs:3), so its state is caused by the RBAC\n    role, not by the Deployment.\n\n  hotel-reservation/ConfigMap/reservation-cleanup-token (symptom)\n    It is Terminating with finalizer cleanup.reservations.io/pending-cleanup since 20:33:38\n    (objects:52, changes:113), stuck only because the controller cannot patch it. No workload mounts\n    or references it, so it is the victim of the missing permission rather than the cause.\n\n  hotel-reservation/Deployment/frontend (unrelated)\n    Only one SearchHandler CheckAvailability error was logged at 20:34:36, and the span metrics show\n    1 error out of 4739 CheckAvailability calls (logs:413, metrics:5082, metrics:5086); all services\n    report 0 errors and no span is in Error status, so this is transient noise not tied to the stuck\n    cleanup ConfigMap.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The failure-admin-geo ConfigMap was mounted at /scripts on 20:32:53 (changes:93, changes:94,\n    objects:47), but these are benchmark admin scripts that nothing runs; the mongo pod is Ready,\n    admin authentication succeeds and the geo service reports 0 errors.\n\nRead: 465 objects, 710 events and 1,214 log lines, from 20:32:55 to 20:35:42. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 192.0,
+  "input_tokens": 404650,
+  "output_tokens": 16597,
+  "public_cost_usd": 0.0211,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

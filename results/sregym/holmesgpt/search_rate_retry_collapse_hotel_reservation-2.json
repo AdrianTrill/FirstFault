@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "search_rate_retry_collapse_hotel_reservation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component(s): `search` deployment (`search-7769dfc66b-jmxnj`) and `rate` deployment (`rate-c4d7bcb48-sv4sw`) — a self-sustaining retry-amplification loop between them. Only user-facing flow hit: `frontend` `GET /hotels`.**\n\n### Root cause\n\n`search` retries every failed `rate.Rate/GetRates` RPC up to 3 times — including on backpressure (`ResourceExhausted`) — against `rate`'s admission control of **20 req/s** (`RATE_BACKEND_QPS_LIMIT=20`) with a **256-deep queue** (`RATE_QUEUE_CAPACITY=256`), while its client deadline is only **750 ms** (`RATE_RPC_TIMEOUT_MS=750`).\n\n1. Baseline demand is **8 `search.Search/Nearby` req/s** → ~8 `GetRates` calls/s, well under the 20 QPS limit (2.5× headroom).\n2. Once the queue builds (a queue of 254 at 20/s ≈ **12.7 s** wait vs a 750 ms client deadline), *every* dequeued request is already past its deadline — so nothing succeeds and every call times out.\n3. Each timeout/rejection is retried up to 3× (`RATE_RPC_MAX_ATTEMPTS=3`, backoff 50 ms × 2.0, jitter 0.2), so offered load to `rate` becomes **~24 req/s > 20 req/s capacity**. The queue can then never drain → permanent, metastable 100 % failure.\n4. `search` gives up and returns gRPC `Unavailable: search dependency unavailable` → `frontend` returns HTTP **500** on `/hotels`.\n\nThe retry count is exactly what tips it over: 8 req/s × 3 attempts = 24 req/s vs the 20 req/s limit. With 1–2 attempts (≤16 req/s) the queue would drain and the service would recover.\n\n### Evidence (all timestamps UTC, 2026-12-31)\n\n**Traces (Jaeger, last 10 min, 34 traces — 100 % of sampled `/hotels` requests failed):**\n- `HTTP GET /hotels?...` → `http.status_code=500` (34/34)\n- `/search.Search/Nearby` → `Unavailable desc = search dependency unavailable` (72 spans)\n- `/rate.Rate/GetRates` server span → `ResourceExhausted desc = rate request queue is full`, returning in **7–25 µs** (immediate rejection)\n- `/rate.Rate/GetRates` client span from search → `DeadlineExceeded desc = context deadline exceeded` at exactly **750 ms**, then retried within the same parent request (trace `5b3534f2...`: attempt 2 = `ResourceExhausted`, attempt 3 = `DeadlineExceeded`)\n- `geo.Geo/Nearby` healthy: 20–26 µs\n\n**Metrics (`job=\"hotel-reservation-application\"`):**\n| Metric | Value |\n|---|---|\n| `rate_backend_qps_limit` / `rate_queue_capacity` | 20 / 256 |\n| `rate_queue_depth` | **254 / 256** (permanently full) |\n| `rate_requests_received_total` | 4702 → **24.0 req/s** |\n| `rate_requests_completed_total` | 3250 → **exactly 20.0 req/s** (pinned at the limiter) |\n| `rate_requests_rejected_total` | 1198 → **4.0 req/s** = 24 − 20 |\n| `rate_requests_expired_total` | **2895 of 3250 completed (89 %) already expired when dequeued** |\n| `search_rate_attempts_total` | 4486 vs `search_requests_total` 1737 → **2.58 attempts/request** |\n| `search_rate_timeouts_total` / `failures_total` | 2953 / 1366 |\n| `search_rate_successes_total` | **frozen at 355** — zero successes in the last >90 s |\n| `search_requests_total` | 8.0 req/s (baseline demand) |\n\n**Logs:**\n- `search-7769dfc66b-jmxnj` (last ~30 min, filtered `error|fail|refused|timeout|panic`, hit the 200-line limit, still logging): `WRN services/search/server.go:252 downstream request failed dependency=rate grpc_code=DeadlineExceeded` ×84 and `grpc_code=ResourceExhausted` ×16 in the sampled window. First error at **19:27:54Z** (55 s after the 19:26:59Z start — it worked briefly, then collapsed).\n- No error lines in `rate`, `geo`, `profile`, `recommendation`, `reservation`, `user`, any `mongodb-*` or `memcached-*` pod (`rate` logs only startup; `mongodb-rate` only checkpoint/connection messages).\n\n**Ruled out:**\n- Not `rate`'s backend: `mongodb-rate` and `memcached-rate` are healthy and essentially idle; `rate` completes exactly 20.0 req/s = the configured limit, showing its own limiter — not the DB/cache — is the throughput cap.\n- Not resource pressure: all 19 pods `Running`, 0 restarts, no K8s warning events; `rate` uses 22 m CPU and `search` 25 m CPU against a 1-core limit; no OOM/throttle evidence.\n- Not service discovery: the `consul` `connection refused` lines are only at startup (19:26:58Z, before consul was up); both services registered successfully and Consul lookups are resolving.\n- Not other endpoints: `geo`, `profile`, `recommendation`, `reservation`, `user` show no errors and near-zero CPU — they received no load, so they are **not exercised** (neither confirmed healthy nor broken under traffic).\n\n### Suggested fix\nBreak the amplification loop: set `search` `RATE_RPC_MAX_ATTEMPTS=1` (and/or make `ResourceExhausted` non-retryable). Optionally also raise `rate` `RATE_BACKEND_QPS_LIMIT` (≥ 60 gives 2.5× headroom over the amplified 24 req/s) and shrink `RATE_QUEUE_CAPACITY` from 256 to ~15 so excess load fails fast instead of parking requests far past the 750 ms deadline.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 20,
+  "seconds": 147.4,
+  "input_tokens": 1527978,
+  "output_tokens": 19698,
+  "public_cost_usd": 0.0361,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

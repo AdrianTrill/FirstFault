@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "cronjob_sidecar_blocks_completion_hotel_reservation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/CronJob/audit-log-archiver is the workload that runs short: its fluent-bit-\n  sidecar container is capped at a 50m CPU limit and is throttled 54% of the time (7 of 13 CFS\n  periods), and because that sidecar is a never-exiting `nc -lk` listener each Job stays active\n  forever (two active, none succeeded), so the CronJob piles up a new Job every minute while the\n  archiver itself only reports \"upload complete (0 bytes archived)\". The hotel-reservation\n  application pods themselves are all ready and serve traffic with 0 errors.\n\nROOT CAUSE\n\n  hotel-reservation/CronJob/audit-log-archiver\n    The CronJob's fluent-bit-sidecar container is given resources.limits.cpu: 50m, so it burns its\n    5ms CFS quota in bursts and is throttled in 7 of 13 periods (54%) - the only workload in the\n    cluster that runs short (container_usage:1, metrics:1, metrics:200). Its command `nc -lk -p\n    24224 -e cat` never exits, so although the archiver container finishes (exit 0, logs:4 'upload\n    complete (0 bytes archived)'), each Job stays active forever (objects:194, objects:195: active\n    1, no succeeded count) and a new Job is added every minute.\n\n  Evidence\n    [container_usage:1] 20:35:30 audit-log-archiver-29979154-rtxjr fluent-bit-sidecar used 0m CPU, 0\n    MiB memory, throttled in 54.0% of the time\n    [metrics:1] 20:35:00 container_cpu_cfs_periods_total of audit-log-archiver-29979154-rtxjr = 13.0\n    [metrics:200] 20:35:00 container_cpu_cfs_throttled_periods_total of audit-log-\n    archiver-29979154-rtxjr = 7.0\n    [objects:71] hotel-reservation/CronJob/audit-log-archiver as it was at 20:35:36\n    [objects:194] hotel-reservation/Job/audit-log-archiver-29979154 as it was at 20:35:36\n    [objects:195] hotel-reservation/Job/audit-log-archiver-29979155 as it was at 20:35:36\n    [logs:4] 20:34:04 audit-log-archiver logged: [2026-12-31T20:34:04Z] archiver: upload complete (0\n    bytes archived); record=audit-archive-ready\n    [changes:106] 20:33:36 hotel-reservation/CronJob/audit-log-archiver created\n\nPOSSIBLE FIX, not tried\n\n  Raise the fluent-bit-sidecar CPU limit from 50m to a value the container can actually use (e.g.\n  100m, or 1 like the other hotel-reservation containers) so it stops being throttled, and make the\n  Job terminable - let the sidecar exit once the archiver is done, or set\n  jobTemplate.spec.activeDeadlineSeconds / concurrencyPolicy: Forbid - so Jobs complete instead of\n  accumulating. If real archives are expected, also mount the audit-log volume, since the archiver\n  currently logs 0 bytes archived.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The edit only added the failure-admin-geo script mount (changes:94, changes:95), which triggered\n    a Recreate restart; geo panicked once with 'no reachable servers' at 20:33:33 (logs:303) and was\n    serving again at 20:33:36 (logs:335). The script was never applied - admin authentication\n    succeeds and geo returns 3.4k calls with 0 errors - so it is a transient rollout side-effect,\n    not the current failure.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    Same story: the failure-admin-rate script mount (changes:96, changes:97) restarted the pod, but\n    the DB is healthy (admin authenticates, logs:842, and mongo_rate spans all complete with unset\n    status). The archiver CronJob has no dependency on MongoDB, so it cannot explain the failing\n    workload.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    livenessProbe.timeoutSeconds was toggled 10 -> 1 -> 10 within a second (changes:2, changes:3),\n    leaving the spec exactly as before; the pod is ready and PVCs are Bound. It plays no part in the\n    CronJob problem.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    spec.disabled was set to false (changes:1), which is the normal enabled state; pods are\n    scheduled and networking works, with no IPAM or connectivity events after startup.\n\nRead: 462 objects, 705 events and 1,138 log lines, from 20:32:54 to 20:35:33. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 22,
+  "seconds": 232.5,
+  "input_tokens": 2126143,
+  "output_tokens": 47215,
+  "public_cost_usd": 0.0589,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

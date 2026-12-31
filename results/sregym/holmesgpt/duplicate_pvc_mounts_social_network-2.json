@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "duplicate_pvc_mounts_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `social-graph-service` and its persistent store `social-graph-mongodb` (namespace `social-network`)\n\n**Root cause:** the social graph is not persisted — the MongoDB collection `social-graph.social-graph` contains **0 documents**. Follow relationships exist only transiently in the `social-graph-redis` cache. As a result `SocialGraphHandler::GetFollowers` fails with `user_id not found` for every workload user, so `compose-post-service`'s `write_home_timeline` fan‑out resolves zero followers and **home timelines are permanently empty**. The failure is silent (HTTP 200 everywhere), which is why nothing looks broken at the infrastructure level.\n\n### Evidence\n\n1. **social-graph-service logs** (live, ~40–50 lines/sec during the wrk2 traffic at 19:11:55–19:12:05) — every user id in the workload is missing from the graph:\n```\n(social-graph-service) <warning>: (SocialGraphHandler.h:612:GetFollowers) user_id: 363 not found\n(social-graph-service) <warning>: (SocialGraphHandler.h:612:GetFollowers) user_id: 758 not found\n(social-graph-service) <warning>: (SocialGraphHandler.h:612:GetFollowers) user_id: 636 not found   ... (hundreds of distinct ids)\n```\nNo other errors in that pod (only the harmless startup `CreateIndex … try again` before mongod was ready).\n\n2. **The database is empty, while mongod itself is healthy** (`kubectl exec … mongo`):\n```\nsocial-graph-mongodb : social-graph.social-graph = 0\nuser-mongodb         : user.user                  = 0\npost-storage-mongodb : post.post                  = 1859     <- writes work elsewhere\n```\nCollection + indexes (`user_id_1`) exist and mongod accepted connections from `social-graph-service`, so this is not a connectivity/DB-down issue.\n\n3. **The write path is the defect, confirmed by a direct test:** `POST /api/user/follow user_id=2&followee_id=1` → `social-graph-redis` now has `2:followees`, `1:followers` (DBSIZE=2), but MongoDB still shows **0 documents** → `Follow` updates the Redis cache but the MongoDB upsert is not persisting.\n\n4. **Functional impact confirmed at the API** (from inside `nginx-thrift`):\n- `POST /wrk2-api/post/compose` → `200 Successfully upload post`; `GET /wrk2-api/user-timeline/read?user_id=1` returns the post → post write/read path is fine.\n- `GET /wrk2-api/home-timeline/read?...` → `200` with `{}` → fan-out to home timelines produces nothing.\n\n5. **Traces corroborate:** in `home-timeline-service` traces, `read_home_timeline_server` → `post_storage_read_posts_server` completes in 3–5 µs with **no MongoDB child span** (empty post-id list), whereas `user-timeline-service` traces do contain `user_timeline_mongo_find_client`. All spans sampled are HTTP 200 with <10 ms latency, so there is no error/latency signal — only missing data.\n\n6. **Ruled out:** all 28 pods Running, 0 restarts, no OOMs, no throttling, all 13 `blackbox-social-network` probes `up`, all `service-config.json` ConfigMaps byte-identical, all Services have ready Endpoints, no NetworkPolicies/quotas; the `CreateIndex`/\"sessions\" messages are normal cold-start noise.\n\n### Suggested fix\nRepair `social-graph-service`'s MongoDB write path (the `Follow`/`InsertFollow` upsert into `social-graph.social-graph`), then reload/rebuild the follow-edge dataset (register users + follow edges, or restore the social-graph dump) and restart `social-graph-service`; verify by watching for disappearance of the `GetFollowers … not found` warnings and non-empty `/wrk2-api/home-timeline/read` responses.\n\n*Minor, non-impacting side finding:* `deployment/jaeger` asks for 2 replicas with required pod anti-affinity while mounting the RWO OpenEBS PVC `jaeger-pvc` (node-pinned), so pod `jaeger-9fd7cdb7c-zsttd` is stuck `Pending` (`FailedScheduling: … volume node affinity conflict / didn't match pod anti-affinity`). Traces are still exported via `otel-collector.observe`, so this does not affect the app.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 42,
+  "seconds": 217.8,
+  "input_tokens": 4721777,
+  "output_tokens": 25974,
+  "public_cost_usd": 0.0609,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 33.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "No"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

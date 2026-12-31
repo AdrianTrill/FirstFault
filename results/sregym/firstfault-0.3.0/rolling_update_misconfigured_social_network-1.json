@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "rolling_update_misconfigured_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  social-network/Deployment/custom-service is down (0/3 ready, alert DeploymentNotReady) because its\n  pod template was edited at 20:31:35 to add an initContainer 'hang-init' running 'sleep infinity',\n  together with a restart and maxUnavailable 100%/maxSurge 0%: the healthy old pods were killed and\n  every new pod is stuck in Init.\n\nROOT CAUSE\n\n  social-network/Deployment/custom-service\n    At 20:31:35 the Deployment's pod template was given an initContainer 'hang-init' running /bin/sh\n    -c 'sleep infinity' (changes:166) and restarted (changes:165), with rollingUpdate maxSurge 0% /\n    maxUnavailable 100% (changes:163,164). The three healthy pods of the previous ReplicaSet custom-\n    service-5c68f797 (Ready since 20:31:31-33) were scaled 3->0 and killed immediately\n    (events:713,717-719,726-728), while the three new pods of custom-service-67d89664db never get\n    past Init because hang-init never exits (objects:314-316, events:741), leaving 0 of 3 replicas\n    available (objects:123, alerts:1). The maxUnavailable 100% edit is what removed the healthy\n    replicas, turning a stalled rollout into a total outage.\n\n  Evidence\n    [changes:166] 20:31:35 social-network/Deployment/custom-service updated\n    spec.template.spec.initContainers: (not set) -> [{\"command\": [\"/bin/sh\", \"-c\", \"sleep\n    infinity\"], \"image\": \"busybox:1.36\", \"imagePullPolicy\": \"IfNotPresent\", \"name\": \"hang-init\",\n    \"re...\n    [changes:165] 20:31:35 social-network/Deployment/custom-service updated\n    spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt: (not set) ->\n    2026-12-31T20:31:35Z\n    [changes:163] 20:31:35 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxSurge: (not recorded) -> 0%\n    [changes:164] 20:31:35 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxUnavailable: (not recorded) -> 100%\n    [objects:314] social-network/Pod/custom-service-67d89664db-cr5h7 as it was at 20:33:35\n    [events:713] 20:31:35 Deployment/custom-service ScalingReplicaSet: Scaled down replica set\n    custom-service-5c68f797 from 3 to 0\n    [events:741] 20:31:36 Pod/custom-service-67d89664db-cr5h7 Started: Started container hang-init\n    [objects:123] social-network/Deployment/custom-service as it was at 20:33:35\n    [alerts:1] 20:32:26 alert DeploymentNotReady: Deployment custom-service in namespace social-\n    network has 0 available replicas.\n\nPOSSIBLE FIX, not tried\n\n  Remove the 'hang-init' initContainer from the custom-service Deployment's pod template (restore\n  the original template with only custom-service-main: python3 -m http.server 8080) and set a safe\n  rolling update (e.g. maxSurge 25%, maxUnavailable 25%), then let the rollout finish; the new pods\n  will become Ready.\n\nNOT THE CAUSE\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Its livenessProbe timeoutSeconds change (changes:2) left it healthy: 1/1 ready with 0 restarts\n    (objects:298), and no social-network workload depends on it.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    spec.disabled false (changes:1) is normal Calico bootstrap; networking came up, all 52 other\n    workloads are ready and their spans show zero errors.\n\n  social-network/Deployment/social-graph-service (unrelated)\n    Its MongoDB connection errors at 20:30:50-20:31:02 (logs:195) were startup ordering noise while\n    mongodb came up; by 20:33 it serves 15 calls with 0 errors (service_health:12) and all its pods\n    are ready.\n\nRead: 526 objects, 749 events and 1,582 log lines, from 20:30:49 to 20:33:37. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 148.6,
+  "input_tokens": 150184,
+  "output_tokens": 7407,
+  "public_cost_usd": 0.0092,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "network_policy_block",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/recommendation is unreachable: the blackbox probe for\n  recommendation.hotel-reservation:8085 times out at 5 s (probe_success 0 while every other service\n  is 1) and the frontend's /recommendation.Recommendation/GetRecommendations calls return gRPC\n  Unavailable (HTTP 500, ~23% of frontend calls), because NetworkPolicy hotel-reservation/deny-all-\n  recommendation was created at 20:31:49 selecting the recommendation pod with policyTypes [Ingress,\n  Egress] and no allow rules, so all traffic to and from it is dropped. The pod itself is healthy\n  and Ready with a valid endpoint, which is why the outage is invisible to Kubernetes.\n\nROOT CAUSE\n\n  hotel-reservation/NetworkPolicy/deny-all-recommendation\n    This NetworkPolicy was created at 20:31:49 with podSelector io.kompose.service=recommendation\n    and policyTypes [Ingress, Egress] but no ingress or egress rules, so every packet to or from the\n    recommendation pod (10.244.162.144:8085) is dropped. Because the pod itself is healthy (no\n    readiness probe, no errors, registered in Consul, present as a ready endpoint) it stays Ready\n    while being unreachable: the blackbox probe now runs into its 5s timeout (probe_duration_seconds\n    5.0008, probe_success 0, while all other services answer in 1-3 ms with probe_success 1) and the\n    frontend's GetRecommendations gRPC calls return Unavailable (500 on HTTP GET /recommendations),\n    giving the 23% frontend error share. The alert ServiceEndpointDown started at 20:31:49.025, the\n    same second the policy was created, and the NetworkPolicy's managedFields show manager 'OpenAPI-\n    Generator', so it looks like an injected drill fault.\n\n  Evidence\n    [changes:105] 20:31:49 hotel-reservation/NetworkPolicy/deny-all-recommendation created\n    [objects:201] hotel-reservation/NetworkPolicy/deny-all-recommendation as it was at 20:33:49\n    [alerts:1] 20:31:49 alert ServiceEndpointDown: Service endpoint recommendation.hotel-\n    reservation:8085 in hotel-reservation is unreachable.\n    [metrics:4290] 20:33:00 probe_duration_seconds of = 5.000829705\n    [metrics:4477] 20:33:00 probe_success of = 0.0\n    [metrics:4476] 20:33:00 probe_success of = 1.0\n    [spans:191] 20:33:54 frontend /recommendation.Recommendation/GetRecommendations: Error after 0.0\n    ms\n    [spans:192] 20:33:54 frontend HTTP GET /recommendations: Error after 0.0 ms\n    [logs:1062] 20:31:44 recommendation logged: \u001b[90m2026-12-31T20:31:44Z\u001b[0m \u001b[32mINF\u001b[0m\n    \u001b[1mregistry/registry.go:91\u001b[0m\u001b[36m >\u001b[0m Trying to register service [ name: srv-\n    recommendation, id: e8eccdd1-a3f7-4cee-8ad5-756adcd3458a, address: 10.244.162.144:8...\n    [objects:154] hotel-reservation/EndpointSlice/recommendation-7swkg as it was at 20:33:49\n\nPOSSIBLE FIX, not tried\n\n  Delete the NetworkPolicy (kubectl -n hotel-reservation delete networkpolicy deny-all-\n  recommendation), or if it is wanted, add ingress rules allowing port 8085 from the frontend pods\n  and the blackbox prober and egress rules allowing mongodb-recommendation:27017, consul:8500 and\n  the otel collector; the recommendation pod then becomes reachable again without a restart.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/recommendation (symptom)\n    Pod recommendation-86cf75495d-chwtn is Ready, logged a clean startup and registered in Consul at\n    20:31:44 on 10.244.162.144:8085 (matching the ready EndpointSlice) with no error lines; it\n    simply receives no traffic after 20:31:49, so its unreachability is caused by the NetworkPolicy\n    that selects it.\n\n  hotel-reservation/Deployment/frontend (symptom)\n    Only the restartedAt annotation changed at 20:31:49; the new pod is Ready and serves /hotels,\n    /user and /reservation with 0 errors (service_health 0 errors for all other services), failing\n    only its GetRecommendations calls with gRPC Unavailable because recommendation is blocked.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The 20:31:11 edit only mounts ConfigMap failure-admin-rate at /scripts; the remove-admin-\n    mongo.sh script is never executed (no dropUser/'Removing admin user' logs, admin authentication\n    still succeeds at 20:31:53) and the rate service reports 0 errors, so it has no part in the\n    recommendation outage.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The 20:31:11 edit only mounts ConfigMap failure-admin-geo at /scripts; the script is never run,\n    the mongo admin login still succeeds and geo serves its calls with 0 errors, so it is a dormant\n    fault-injection artifact, not the cause of recommendation being unreachable.\n\nRead: 460 objects, 712 events and 1,121 log lines, from 20:31:13 to 20:33:46. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 14,
+  "seconds": 191.9,
+  "input_tokens": 804579,
+  "output_tokens": 14609,
+  "public_cost_usd": 0.0243,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

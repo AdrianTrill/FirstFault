@@ -14,7 +14,7 @@ const BUTTON =
 
 export function TryIt() {
   return (
-    <section id="try" className="bg-slate-50 px-4 py-20 sm:px-6 lg:py-28">
+    <section id="try" className="px-4 py-20 sm:px-6 lg:py-28">
       <div className="mx-auto max-w-7xl space-y-20 lg:space-y-28">
         <div className="grid items-center gap-x-16 gap-y-10 lg:grid-cols-[1fr_1.3fr]">
           <div className="min-w-0 space-y-5 text-pretty">
@@ -42,7 +42,7 @@ export function TryIt() {
             <img
               src={page}
               width="1440"
-              height="1010"
+              height="1180"
               loading="lazy"
               alt="The page of an investigation. It names payment as the root cause, shows that its BANK_URL was changed from port 8080 to 8081, suggests to change it back, and draws how the failure reached checkout and web."
               className="h-auto w-full"
@@ -75,16 +75,16 @@ export function TryIt() {
               playsInline
               preload="none"
               poster={answer}
-              width="906"
-              height="1108"
-              aria-label="Recording of a terminal. The shop answers with error 500. After two minutes, FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380."
+              width="856"
+              height="1392"
+              aria-label="Recording of a terminal. The shop answers with error 500. After half a minute, FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380."
               className="h-auto w-full rounded-2xl border border-slate-900/10 bg-[#171b22] shadow-xl shadow-slate-900/10"
             >
               <source src={recording} type="video/mp4" />
             </video>
             <figcaption className="mt-3 text-sm text-slate-500">
               A real cluster with Google’s demo shop, after someone mistyped one port. The answer
-              came after two minutes. Play it to see the whole run, sped up to 37 seconds.
+              came after 32 seconds. Play it to see the whole run, with shorter pauses.
             </figcaption>
           </figure>
         </div>

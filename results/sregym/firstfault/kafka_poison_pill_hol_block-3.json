@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/kafka's broker container (1Gi memory limit, -Xmx400M/-Xms400M heap plus\n  the OTel javaagent) was OOMKilled (exit 137) and restarted twice around 17:06:35-17:07:03, so the\n  broker refused connections until ~17:07:20, checkout could not publish orders and requests\n  returned 504; separately, astronomy-shop/Deployment/orders-validator has been stuck since 17:05:13\n  on a malformed record at offset 20 of orders-fulfillment because its consumer pauses the partition\n  forever (the script-style logs suggest a staged drill).\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/kafka\n    Kafka's single broker container - 1Gi memory limit, 600Mi request, KAFKA_HEAP_OPTS=-Xmx400M\n    -Xms400M plus the OTel javaagent 2.23.0 - was OOMKilled with exit code 137 and restarted twice\n    (pod restartCount=2, last termination started 17:06:37 and finished 17:06:51; restart counter\n    goes 0 at 17:06:30 to 1 at 17:07:00; working set was 489 MiB at 17:06:30). While the broker was\n    down, every client got 'Connect to ipv4#10.96.140.31:9092 failed: Connection refused', checkout\n    failed to publish orders with 'kafka: client has run out of available brokers to talk to ...\n    connection refused', and load-generator/frontend-proxy POST spans ended as 504 errors. The 1Gi\n    limit is too tight for this JVM plus javaagent (this looks like a staged drill: script-style\n    logs and an OOM at only ~489 MiB working set), but as recorded it is the failure chain.\n\n  Evidence\n    [objects:280] astronomy-shop/Pod/kafka-6fb5bb8f77-b6x55 as it was at 17:07:17\n    [events:990] 17:06:52 Pod/kafka-6fb5bb8f77-b6x55 BackOff: Back-off restarting failed container\n    kafka in pod kafka-6fb5bb8f77-b6x55_astronomy-shop(ac0abc90-da62-4c9d-b090-52f1ed8b081c)\n    [spans:1534] 17:06:48 checkout publish orders: Error after 17870.0 ms kafka: client has run out\n    of available brokers to talk to: dial tcp 10.96.140.31:9092: connect: connection refused\n    [spans:93] 17:07:10 checkout publish orders: Error after 9387.0 ms circuit breaker is open\n    [spans:1525] 17:06:48 load-generator POST: Error after 15002.0 ms\n    [logs:4581] 17:06:36 order-stream logged: %3|1798736796.322|FAIL|rdkafka#producer-1|\n    [thrd:kafka:9092/bootstrap]: kafka:9092/1: Connect to ipv4#10.96.140.31:9092 failed: Connection\n    refused (after 1ms in state CONNECT)\n    [logs:118] 17:06:36 accounting logged: %3|1798736796.252|FAIL|rdkafka#consumer-1|\n    [thrd:kafka:9092/1]: kafka:9092/1: Connect to ipv4#10.96.140.31:9092 failed: Connection refused\n    (after 5ms in state CONNECT)\n    [changes:72] 17:03:57 astronomy-shop/Deployment/kafka created\n    [metrics:3296] 17:06:00 container_memory_working_set_bytes of kafka-6fb5bb8f77-b6x55 =\n    512335872.0\n    [metrics:5034] 17:07:00 kube_pod_container_status_restarts_total of kafka-6fb5bb8f77-b6x55 = 1.0\n    [container_usage:20] 17:07:30 kafka-6fb5bb8f77-b6x55 kafka used 49m CPU, 489 MiB memory\n\n  astronomy-shop/Deployment/orders-validator\n    Its consumer stopped at offset 20 of orders-fulfillment at 17:05:13 on a malformed JSON record\n    ('record validation failed at offset=20: Expecting value: line 1 column 35 (char 34)') and the\n    script (consumer.py in ConfigMap orders-pipeline-scripts) then pauses the partition forever,\n    logging 'partition remains paused at offset=20' every 15 s through 17:07:28, so no further\n    orders are validated or forwarded to orders-processed. This began 80 s before the Kafka OOM and\n    does not depend on the broker being down, so it would still be broken after Kafka is fixed.\n\n  Evidence\n    [logs:4617] 17:05:13 orders-validator logged: 2026-12-31 17:05:13,409 ERROR record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)\n    [logs:4618] 17:05:13 orders-validator logged: 2026-12-31 17:05:13,409 ERROR partition processing\n    paused at offset=20\n    [logs:4619] 17:05:28 orders-validator logged: 2026-12-31 17:05:28,411 ERROR partition remains\n    paused at offset=20\n    [logs:4639] 17:07:28 orders-validator logged: 2026-12-31 17:07:28,430 ERROR partition remains\n    paused at offset=20\n    [changes:120] 17:05:08 astronomy-shop/Deployment/orders-validator created\n    [objects:64] astronomy-shop/ConfigMap/orders-pipeline-scripts as it was at 17:07:08\n\nPOSSIBLE FIX, not tried\n\n  Raise the kafka container's memory limit above 1Gi (e.g. 2Gi, or at least the 1100Mi used by\n  opensearch, the largest limit in this cluster) and/or lower KAFKA_HEAP_OPTS from -Xmx400M/-Xms400M\n  so the JVM plus the javaagent fits, and give it a persistent log dir (it writes /tmp/kafka-logs\n  and lost its topics on restart); for orders-validator, change consumer.py in ConfigMap orders-\n  pipeline-scripts to skip/commit a record that fails validation instead of pausing the partition\n  forever, then restart the Deployment.\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    Its 17:04:40 rolling restart replaced 3 pods that were Ready by 17:04:46 with 0 restarts\n    (objects:95); the only effect was a few seconds of OTLP connection refused at 17:04:44\n    (logs:2960). It does not explain the Kafka OOM at 17:06:35 or the validator stall at 17:05:13.\n\n  astronomy-shop/ConfigMap/otel-collector-agent (unrelated)\n    Its kubeletstats receiver scrapes https://NODE_IP:10250 without tls.insecure_skip_verify, so\n    every scrape logs an x509 IP-SAN verification error (logs:5750, logs:5765); only kubelet metrics\n    collection is affected and no application depends on it.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    Its sidecars use 88-92 MiB of their 100Mi limit (container_usage:16) but the pod is Ready with 0\n    restarts and no OOMKill event, and it appears in none of the failing paths.\n\nRead: 525 objects, 993 events and 8,740 log lines, from 17:03:59 to 17:07:37. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 50,
+  "seconds": 665.3,
+  "input_tokens": 4796400,
+  "output_tokens": 137323,
+  "public_cost_usd": 0.1447,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 33.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "No"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 67.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

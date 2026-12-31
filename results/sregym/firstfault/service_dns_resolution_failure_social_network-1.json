@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "service_dns_resolution_failure_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The Social Network post-compose path fails because kube-system/ConfigMap/coredns now contains a\n  template rule that answers NXDOMAIN for user-service.social-network.svc.cluster.local; user-\n  service itself is up and has a ready endpoint, but compose-post-service and nginx-thrift can no\n  longer resolve its name (\"Name or service not known\" / \"Could not resolve host\").\n\nROOT CAUSE\n\n  kube-system/ConfigMap/coredns\n    At 17:33:37 data.Corefile was edited to add `template ANY ANY user-service.social-\n    network.svc.cluster.local { match \"^user-service.social-network.svc.cluster.local\\.$\" rcode\n    NXDOMAIN fallthrough }` ahead of the `kubernetes cluster.local` block, so CoreDNS now answers\n    NXDOMAIN for that exact name instead of returning the Service's clusterIP. Because of that,\n    callers can no longer resolve user-service: compose-post-service logs getaddrinfo <Host: user-\n    service Port: 9090> 'Name or service not known' (1222 lines, starting 17:33:48, i.e. right after\n    the CoreDNS pods rolled out the new Corefile at 17:33:38) and nginx-thrift logs 'Could not\n    resolve host for client socket' on /wrk2-api/post/compose, which is why the ServiceEndpointDown\n    alert fires for user-service even though its endpoint is ready.\n\n  Evidence\n    [changes:121] 17:33:37 kube-system/ConfigMap/coredns updated data.Corefile: (not recorded) ->\n    .:53 { errors health { lameduck 5s } ready template ANY ANY user-service.social-\n    network.svc.cluster.local { match \"^user-service.social-network.svc.cluster.loca...\n    [changes:122] 17:33:37 kube-system/Deployment/coredns updated\n    spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt: (not set) ->\n    2026-12-31T17:33:37Z\n    [logs:2] 17:33:48 compose-post-service logged: Thrift: Thu Dec 31 17:33:48 2026 TSocket::open()\n    getaddrinfo() <Host: user-service Port: 9090>Name or service not known\n    [logs:3] 17:33:48 compose-post-service logged: [2026-Dec-31 17:33:48.790537] <error>:\n    (ClientPool.h:114:Pop) Failed to connect user-service-client\n    [logs:2534] 17:33:48 nginx-thrift logged: 2026/12/31 17:33:48 [error] 21#21: *20 [lua]\n    compose.lua:62: ComposePost(): compost_post failure: Could not resolve host for client socket.,\n    client: 10.244.195.249, server: localhost, request: \"POST http://loca...\n    [alerts:1] 17:34:49 alert ServiceEndpointDown: Service endpoint user-service.social-network:9090\n    in social-network is unreachable.\n    [objects:226] social-network/EndpointSlice/user-service-gzfxd as it was at 17:35:37\n\nPOSSIBLE FIX, not tried\n\n  Remove the `template ANY ANY user-service.social-network.svc.cluster.local { match ... rcode\n  NXDOMAIN fallthrough }` block from kube-system/ConfigMap/coredns data.Corefile, restoring a\n  Corefile with only the standard plugins (errors, health, ready, kubernetes cluster.local in-\n  addr.arpa ip6.arpa { pods insecure fallthrough in-addr.arpa ip6.arpa ttl 30 }, prometheus :9153,\n  forward . /etc/resolv.conf, cache 30, loop, reload, loadbalance), then restart the kube-\n  system/coredns Deployment (or wait for the reload plugin) so the coredns pods pick up the\n  corrected Corefile; user-service.social-network.svc.cluster.local will then resolve to\n  10.96.230.85.\n\nNOT THE CAUSE\n\n  kube-system/Deployment/coredns (symptom)\n    The 17:33:37 restart (restartedAt annotation) only rolled out the edited Corefile; the new pods\n    coredns-59f8fc4ff9-98npw/qjg4l are ready with 0 restarts, so the Deployment is healthy and the\n    fault lives in the ConfigMap it mounts.\n\n  social-network/Deployment/user-service (symptom)\n    Its pod user-service-7b68c97449-q9jgr is Running and ready on kind-worker3 and its EndpointSlice\n    holds a ready endpoint 10.244.195.207:9090; service_health shows it got 0 calls in every minute\n    because nothing can resolve its name, not because it is failing.\n\n  social-network/Service/user-service (symptom)\n    The Service exists with clusterIP 10.96.230.85 and a ready EndpointSlice, and there are no\n    NetworkPolicies in social-network; the ServiceEndpointDown alert is a consequence of the\n    NXDOMAIN answer, not of the Service.\n\nRead: 519 objects, 824 events and 4,124 log lines, from 17:33:30 to 17:35:57. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 171.5,
+  "input_tokens": 131476,
+  "output_tokens": 7611,
+  "public_cost_usd": 0.0087,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

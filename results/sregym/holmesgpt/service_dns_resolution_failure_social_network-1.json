@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "service_dns_resolution_failure_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Faulty component: CoreDNS configuration — `kube-system` ConfigMap `coredns` (the `template` plugin stanza).**\n\n## Root cause\n\nThe cluster Corefile contains an injected rule that forces `NXDOMAIN` for the name `user-service.social-network.svc.cluster.local`:\n\n```\n.:53 {\n    ...\n    template ANY ANY user-service.social-network.svc.cluster.local {\n        match \"^user-service.social-network.svc.cluster.local\\.$\"\n        rcode NXDOMAIN\n        fallthrough\n    }\n    kubernetes cluster.local in-addr.arpa ip6.arpa { ... }\n    ...\n}\n```\n\nPods run with `ndots:5` and `search social-network.svc.cluster.local svc.cluster.local cluster.local` (verified in `compose-post-service-659bfc5898-s9qvq`), so the short name `user-service` expands to exactly that FQDN and is answered `NXDOMAIN`. Every pod in the cluster therefore cannot resolve `user-service` — while every other service name resolves normally.\n\n## Evidence\n\n1. **DNS fails only for `user-service`** (from inside the pods, against CoreDNS 10.96.0.10):\n   - from `compose-post-service-659bfc5898-s9qvq`: `getent hosts user-service` → rc=2; `compose-post-service`, `nginx-thrift`, `media-service` (10.96.250.219), `user-timeline-service` (10.96.210.54), `unique-id-service` (10.96.113.255) → all resolve.\n   - from `nginx-thrift-68bc7d94df-sgt8r`: `compose-post-service.social-network.svc.cluster.local` → 10.96.96.151; `user-service.social-network.svc.cluster.local` and `user-service` → rc=2.\n   - TCP loop test from compose-post-service: `user-service`/`user-service.social-network`/`user-service.social-network.svc.cluster.local` FAIL; `media-service`/`media-service.social-network` OK.\n\n2. **Blackbox probe fails at the DNS step, not at connect** — `job=\"blackbox-social-network\"`:\n   - `probe_success{instance=\"user-service.social-network:9090\"}` = **0**; all 12 other probed services = 1.\n   - `probe_ip_protocol` = 0 and `probe_ip_addr_hash` = 0 for user-service (no IP ever resolved; other services e.g. media-service show protocol 4 / hash 1767910676).\n   - `probe_dns_lookup_time_seconds` = 0.0155 s vs ~0.001 s for the others.\n   - Pending alert: `ServiceEndpointDown{alertstate=\"pending\", deployment=\"user-service\", instance=\"user-service.social-network:9090\", severity=\"critical\"}`.\n\n3. **Application impact** (only two apps emit errors — nginx-thrift and compose-post-service):\n   - `compose-post-service` (17:37:31, repeating):\n     `Thrift: Thu Dec 31 17:37:31 2026 TSocket::open() getaddrinfo() <Host: user-service Port: 9090>Name or service not known`\n     `(ClientPool.h:114:Pop) Failed to connect user-service-client`\n   - `nginx-thrift` (17:37:31):\n     `[error] 17#17: *2248 [lua] compose.lua:62: ComposePost(): compost_post failure: Could not resolve host for client socket. ... request: \"POST http://localhost:8080/wrk2-api/post/compose HTTP/1.1\"`\n   - Traces: 16 error spans — 6× `/wrk2-api/post/compose` (e.g. trace `0103bba2c7acc998`, `http.status_code: 500`), 2× `compose_post_client`, 8× `compose_unique_id_server`; the failing compose traces have no `compose_creator_server` (user-service) child span, whereas successful trace `025ee392c6e5fb46` does contain `compose_creator_server` served by the user-service process at 10.244.195.207.\n   - Config check: all 17 `service-config.json` configmaps are byte-identical and point compose-post at `\"addr\":\"user-service\",\"port\":9090` — the clients are configured correctly; only the name no longer resolves.\n\n4. **`user-service` itself is healthy** — the fault is purely name resolution:\n   - Pod `user-service-7b68c97449-q9jgr` Running/Ready, 0 restarts, PID 1 `UserService` with `LISTEN 0.0.0.0:9090` in `/proc/net/tcp`; log `Starting the user-service server ...` at 17:33:33.\n   - Endpoint `10.96.230.85 → 10.244.195.207:9090` exists (selector `service=user-service` matches the pod).\n   - Direct TCP from compose-post-service to `10.244.195.207:9090` → **TCP_OK**, and compose `POST /wrk2-api/post/compose` calls to `compose_creator_server` succeed in the traces that reached it.\n   - The only user-service log errors are the 17:33:31–32 startup MongoDB index race, which resolved itself.\n\n## Fix\n\nRemove the `template` stanza from the `coredns` ConfigMap in `kube-system` (or have CoreDNS return the real A record for that name / delegate to the `kubernetes` plugin) and let CoreDNS reload the Corefile. No application change is needed — `user-service` is serving correctly; deleting that rule restores resolution for all clients (compose-post-service, nginx-thrift, and the blackbox probe).",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 44,
+  "seconds": 276.1,
+  "input_tokens": 6193627,
+  "output_tokens": 34093,
+  "public_cost_usd": 0.1063,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

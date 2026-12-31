@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "duplicate_pvc_mounts_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  social-network/Deployment/jaeger is stuck at 1 of 2 replicas ready (Available=False;\n  PendingPodsDetected/PodSchedulingFailure on jaeger-9fd7cdb7c-xbr4m): it asks for 2 replicas spread\n  over different hosts by a required podAntiAffinity, but mounts a single ReadWriteOnce node-local\n  PVC whose PV is pinned to kind-worker, so the second replica can never be scheduled. The other 51\n  workloads in social-network are ready and the request path shows no errors.\n\nROOT CAUSE\n\n  social-network/Deployment/jaeger\n    social-network/Deployment/jaeger sets spec.replicas: 2 with a required podAntiAffinity on\n    kubernetes.io/hostname (changes:131) while its only data volume is the ReadWriteOnce PVC social-\n    network/jaeger-pvc, which the openebs-hostpath provisioner bound to a node-local PV pinned to\n    kind-worker (objects:272). With the first replica already on kind-worker, the second pod\n    jaeger-9fd7cdb7c-xbr4m can never be scheduled: kind-worker is excluded by the anti-affinity,\n    kind-control-plane by its NoSchedule taint, and kind-worker2/kind-worker3 by the volume node\n    affinity conflict (events:710, objects:327), leaving the Deployment at 1/2 ready and\n    Available=False (objects:129).\n\n  Evidence\n    [changes:131] 20:32:25 social-network/Deployment/jaeger created\n    [objects:129] social-network/Deployment/jaeger as it was at 20:34:33\n    [objects:327] social-network/Pod/jaeger-9fd7cdb7c-xbr4m as it was at 20:34:33\n    [events:710] 20:32:34 Pod/jaeger-9fd7cdb7c-xbr4m FailedScheduling: 0/4 nodes are available: 1\n    node(s) didn't match pod anti-affinity rules, 1 node(s) had untolerated taint {node-\n    role.kubernetes.io/control-plane: }, 2 node(s) had volume node affinity con...\n    [events:706] 20:32:30 Pod/jaeger-9fd7cdb7c-xbr4m FailedScheduling: 0/4 nodes are available: 1\n    node(s) didn't match pod anti-affinity rules, 1 node(s) had untolerated taint {node-\n    role.kubernetes.io/control-plane: }, 2 node(s) didn't find available persis...\n    [objects:272] cluster/PersistentVolume/pvc-75211769-162a-49be-aa41-250b9d564736 as it was at\n    20:34:33\n    [changes:126] 20:32:24 social-network/PersistentVolumeClaim/jaeger-pvc created\n\nPOSSIBLE FIX, not tried\n\n  Scale social-network/Deployment/jaeger to 1 replica (all its single ReadWriteOnce hostPath volume\n  can support), or relax the required podAntiAffinity on kubernetes.io/hostname to preferred so the\n  second replica can also land on kind-worker and share the RWO volume. For real 2-node HA, give\n  each replica its own volume (e.g. a StatefulSet with volumeClaimTemplates) instead of one shared\n  RWO claim.\n\nNOT THE CAUSE\n\n  cluster/PersistentVolume/pvc-75211769-162a-49be-aa41-250b9d564736 (symptom)\n    Its nodeAffinity to kind-worker is what produces the 'volume node affinity conflict' on the\n    other two workers, but the PV was auto-created by the openebs local provisioner for the\n    WaitForFirstConsumer-selected node (events:707, changes:132); the pinning follows from the\n    Deployment/PVC, it is not the origin.\n\n  social-network/PersistentVolumeClaim/jaeger-pvc (symptom)\n    It is a normal ReadWriteOnce claim on openebs-hostpath that a single-replica jaeger would use\n    fine; it only becomes a problem because the Deployment asks for 2 replicas with cross-host anti-\n    affinity (objects:277, changes:126).\n\n  cluster/StorageClass/openebs-hostpath (unrelated)\n    WaitForFirstConsumer plus a local hostPath provisioner always yields node-bound PVs, as\n    designed; the same class already backs the running observe volumes (objects:270, objects:271,\n    objects:273), so it is not the fault.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Its only edit was livenessProbe.timeoutSeconds 1 -> 10 (changes:4); the provisioner is Ready\n    (objects:119) and successfully provisioned jaeger's PV (events:707), so it did not cause the\n    failure.\n\nRead: 531 objects, 713 events and 1,573 log lines, from 20:31:53 to 20:34:36. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 14,
+  "seconds": 250.2,
+  "input_tokens": 699554,
+  "output_tokens": 25436,
+  "public_cost_usd": 0.0289,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "edge_request_filter_cpu_saturation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/frontend-proxy fails with ~22-60s stalls: at 16:12:37 the Envoy launcher\n  was replaced with a single-threaded Perl WAF filter evaluating the backtracking regex\n  ^([a-zA-Z]+)*$ and a 100m CPU limit was added, so the proxy burns its whole CPU quota (96%\n  throttled) and stops serving for tens of seconds at a time, hanging the shop even though the\n  frontend itself responds in milliseconds.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/frontend-proxy\n    The 16:12:37 edit replaced the container's Envoy launcher (/bin/sh -c 'envsubst <\n    envoy.tmpl.yaml | ... && exec envoy -c envoy.yaml') with /usr/bin/perl -e '<inline WAF filter>',\n    set WAF_RULE_ENABLED=true and WAF_RULE_REGEX=^([a-zA-Z]+)*$, and added\n    resources.limits.cpu=100m. The new pod (started 16:12:38) evaluates that backtracking regex\n    synchronously inside a one-connection-at-a-time accept() loop and pegs its whole 100m quota\n    (cpu_usage 0.05s at 16:13:00 -> 7.29s at 16:14:00 -> 12.48s at 16:15:00; 683 of 730 CFS periods\n    throttled; container_usage 104m of 100m, 96% throttled), so every request through the proxy\n    stalls 22-50s or hangs (load-generator spans 127, 429, 466, 476, all released in bursts at\n    16:13:04/16:13:42/16:14:00, nothing after 16:14:00), while the upstream frontend answers in\n    2-30ms once a request finally reaches it (spans:131). It is likely the catastrophic backtracking\n    of ^([a-zA-Z]+)*$, roughly 10x slower under the 100m cap, that pins the single-threaded loop.\n\n  Evidence\n    [changes:125] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].args: (not set) -> [\"use IO::Socket::INET;\\nuse\n    IO::Select;\\n\\nmy $rule = $ENV{WAF_RULE_REGEX} || q{^([a-zA-Z]+)*$};\\nmy $port = $ENV{EN...\n    [changes:126] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].command[0]: /bin/sh -> /usr/bin/perl\n    [changes:128] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].command[2]: envsubst < envoy.tmpl.yaml | sed\n    '/type: STRICT_DNS/a\\ dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec envoy -c envoy....\n    [changes:130] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].env[WAF_RULE_REGEX]: (not set) -> {\"name\":\n    \"WAF_RULE_REGEX\", \"value\": \"^([a-zA-Z]+)*$\"}\n    [changes:131] 16:12:37 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].resources.limits.cpu: (not set) -> 100m\n    [events:955] 16:12:38 Pod/frontend-proxy-88764bfbb-bg9bz Created: Created container: frontend-\n    proxy\n    [container_usage:12] 16:15:00 frontend-proxy-88764bfbb-bg9bz frontend-proxy used 104m CPU, 3 MiB\n    memory, throttled in 96.0% of the time\n    [metrics:917] 16:14:00 container_cpu_usage_seconds_total of frontend-proxy-88764bfbb-bg9bz =\n    7.290605\n    [metrics:923] 16:15:00 container_cpu_usage_seconds_total of frontend-proxy-88764bfbb-bg9bz =\n    12.483843\n    [metrics:74] 16:14:00 container_cpu_cfs_throttled_periods_total of frontend-proxy-88764bfbb-\n    bg9bz = 683.0\n    [spans:127] 16:12:40 load-generator GET: Unset after 23972.0 ms\n    [spans:429] 16:13:04 load-generator POST: Unset after 37953.0 ms\n    [spans:476] 16:13:10 load-generator GET: Unset after 49832.0 ms\n    [spans:131] 16:13:04 frontend GET /api/recommendations: Unset after 18.0 ms\n\nPOSSIBLE FIX, not tried\n\n  Revert the 16:12:37 frontend-proxy rollout: restore the previous command /bin/sh -c \"envsubst <\n  envoy.tmpl.yaml | sed '/type: STRICT_DNS/a\\\\ dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec\n  envoy -c envoy.yaml\", remove the WAF_RULE_ENABLED/WAF_RULE_REGEX env vars and the edge.platform/*\n  annotations, and drop resources.limits.cpu=100m back to the chart default. If the filter must\n  stay, replace ^([a-zA-Z]+)*$ with a linear pattern such as ^[a-zA-Z]*$ and give the container far\n  more CPU (or none).\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    Only the grafana-sc-dashboard sidecar sits near its 100Mi memory limit (91Mi,\n    container_usage:15); the pod is Ready with 0 restarts and grafana is not on the failing\n    frontend-proxy request path, so no row ties it to the 16:12:38 outage.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    Its 16:12:23 restart (changes:118) predates the frontend-proxy rollout, all three pods are\n    Ready, and the kubeletstats x509 errors (logs:4290) are a pre-existing TLS scrape\n    misconfiguration on a metrics-only path; the request path stayed healthy through it.\n\n  astronomy-shop/Deployment/frontend (symptom)\n    Whenever a request reaches the frontend it answers in 2-30ms (spans:131, spans:130); its\n    ECONNREFUSED errors at 16:11:47-16:12:19 (logs:403) are startup transients of product-\n    reviews/recommendation that end before the outage, so it is a victim of the proxy in front of\n    it.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    Edited at 15:22:50 (disabled=false, changes:2), an hour before the incident; all pods have\n    addresses and the new frontend-proxy pod is Ready, Scheduled and routable on kind-worker, so\n    IPAM does not explain the 16:12:38 failure.\n\nRead: 500 objects, 960 events and 5,690 log lines, from 16:10:54 to 16:14:58. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 17,
+  "seconds": 360.4,
+  "input_tokens": 1335469,
+  "output_tokens": 50984,
+  "public_cost_usd": 0.0547,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

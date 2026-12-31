@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component: `orders-validator`** (Deployment `orders-validator`, pod `orders-validator-6d49bfb98d-clkkv`, ns `astronomy-shop`) — the Kafka consumer that validates `orders-fulfillment` and republishes to `orders-processed`.\n\n**Root cause (two-part, both confirmed):**\n\n1. **Poison-pill record + no dead-letter/error path in the consumer.**\n   - Offset 20 of topic `orders-fulfillment` contained truncated, invalid JSON:\n     `{\"order_id\":\"ORD-100020\",\"amount\":` (the 20 seed records before it, `ORD-100000`…`ORD-100019`, were valid).\n   - `consumer.py` (ConfigMap `orders-pipeline-scripts`) does `json.loads(...)` and on exception executes `while not _shutdown: time.sleep(1)` — it stops polling the consumer **forever**, never commits, never seeks past, never dead-letters, never exits the pod.\n   - Consumer log:\n     ```\n     17:05:13,409 INFO processed order_id=ORD-100019 committed_offset=20\n     17:05:13,409 ERROR record validation failed at offset=20: Expecting value: line 1 column 35 (char 34)\n     17:05:13,409 ERROR partition processing paused at offset=20\n     17:05:28,411 ERROR partition remains paused at offset=20   (repeats every 15s to now)\n     ```\n   - Result: the pipeline is dead-stalled. Topic `orders-fulfillment` log-end offset = **102** (order-stream publishes one record every 2 s), topic `orders-processed` = **0 records**, and consumer group **`orders-validator` no longer even exists** on the broker (no active consumer). The group did not recover on its own.\n\n2. **Aggravating: `kafka` broker (`kafka-6fb5bb8f77-b6x55`) was OOMKilled twice**, taking all topic data with it.\n   - `OOMKilled`, exit 137, restart count **2**, container `Finished 17:06:36Z` and `17:06:51Z`, restarted `17:07:03Z` (limit `memory: 1Gi`, `KAFKA_HEAP_OPTS=-Xmx400M -Xms400M`; only pod in the cluster with restarts / OOMKilled — all other 28 pods show 0).\n   - The Kafka pod mounts **no volume for `/tmp/kafka-logs`** (only the service-account projected volume), so each restart recreated the container filesystem and **wiped every topic** and all consumer-group offsets:\n     - accounting log `17:07:00`: `PARTCNT ... Topic orders partition count changed from 1 to 0`, then `COMMITFAIL ... orders((null))[0]@15`\n     - `orders-fulfillment` now starts at offset 0 with `CreateTime 17:07:26` — all 21 seeded records, including the corrupt one at offset 20, are gone; `orders-processed` rolled back to 0 records; the `orders-validator` committed offsets were erased.\n   - The stall therefore did **not** clear: the validator process is asleep in the pause loop, is not polling, and never rejoins the group. Kafka itself has been stable since 17:07:03 (≈515 MB of 1 Gi, restarts still 2).\n\n**Evidence summary (from broker, not inference):**\n| Check | Result |\n|---|---|\n| `orders-fulfillment` log-end offset | **102** and growing (+1 per 2 s) |\n| `orders-processed` log-end offset | **0** |\n| consumer group `orders-validator` | **\"does not exist\"** (erased by broker wipe, never rejoined) |\n| consumer group `accounting` (topic `orders`) | offset 19 = log-end 19, **lag 0** (healthy) |\n| consumer group `fraud-detection` (topic `orders`) | offset 21 = log-end 21, **lag 0** (healthy) |\n| `orders-fulfillment` offset 20 (pre-wipe) | `{\"order_id\":\"ORD-100020\",\"amount\":` — invalid JSON |\n\n**Checked and healthy (not the cause):** `frontend`/`frontend-proxy` storefront traces are all HTTP 200/308 (load-generator `user_checkout_single`, `user_get_ads` complete end-to-end through checkout, payment, shipping, email, cart, product-catalog, currency, ad, flagd); locust `fail_ratio: 0.0` after the initial deploy; `postgresql`, `valkey-cart`, `opensearch-0`, `flagd`, `llm`, `image-provider`, `recommendation`, `fraud-detection` all Running 0 restarts. OTel-collector \"connection refused / opensearch\" errors are deploy-time transients (started 17:04:36–45, gone since). `accounting` runs the odd image `ghcr.io/open-telemetry/demo:nightly-20939609681-accounting` and logs `Cannot load library libgssapi_krb5.so.2`, but it is caught up with the `orders` topic (lag 0), so that is benign noise here.\n\n**How to fix (not applied — no cluster changes made):**\n1. Restart the validator to break the sleep loop: `kubectl delete pod orders-validator-6d49bfb98d-clkkv -n astronomy-shop` (`auto.offset.reset=earliest` will replay the now-clean topic).\n2. Fix the consumer error path in ConfigMap `orders-pipeline-scripts`: on a validation failure, seek past / commit the offset and emit the raw record to a DLQ topic instead of `while not _shutdown: time.sleep(1)`.\n3. Give Kafka durable storage (PVC for `/tmp/kafka-logs`) so a broker restart stops erasing every topic and all consumer offsets.\n4. Raise/tune the Kafka memory budget (or trim the OTel javaagent JMX instrumentation) so the broker doesn't OOM during client-reconnect storms.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 39,
+  "seconds": 348.4,
+  "input_tokens": 4223167,
+  "output_tokens": 24409,
+  "public_cost_usd": 0.0569,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "No"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 45.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

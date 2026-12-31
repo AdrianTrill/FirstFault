@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "edge_request_filter_cpu_saturation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `deployment/frontend-proxy` in namespace `astronomy-shop` — pod `frontend-proxy-88764bfbb-bg9bz` (ReplicaSet `frontend-proxy-88764bfbb`, Deployment revision 2, node `kind-worker`, IP 10.244.162.171).\n\n**Root cause:** The `frontend-proxy` Deployment was mutated at ~16:12:37 (annotations `edge.platform/change-ticket: EDGE-1847`, `edge.platform/filter-profile: managed-rules-v2`, generation 2, revision 2). The Envoy container was replaced by a **single-threaded Perl \"edge request filter\" reverse proxy** (`command: [\"/usr/bin/perl\",\"-e\", ...]`, image still `ghcr.io/open-telemetry/demo:2.2.0-frontend-proxy`). That process is now stuck in a user-space CPU spin inside its WAF check — `$candidate =~ /^([a-zA-Z]+)*$/` (`WAF_RULE_REGEX: ^([a-zA-Z]+)*$`, `WAF_RULE_ENABLED: \"true\"`) against a `?waf=` candidate, a pattern with catastrophic backtracking (ReDoS) on a long candidate that doesn't end in a letter. Because the script only accepts **one connection at a time** (`while (my $client = $server->accept())`), that one stuck request blocks the entire storefront: the accepted socket never completes, ~25 further connections sit unaccepted in the listen backlog on port 8080, and no traffic is served.\n\n## Evidence\n\n**1. The rollout / mutation**\n- `kubectl get events -n astronomy-shop`: `ScalingReplicaSet deployment/frontend-proxy Scaled up replica set frontend-proxy-88764bfbb from 0 to 1`, `SuccessfulDelete replicaset/frontend-proxy-579d54f6f5 Deleted pod: frontend-proxy-579d54f6f5-6x4w2`, `Scaled down replica set frontend-proxy-579d54f6f5 from 1 to 0`.\n- Old pod `frontend-proxy-579d54f6f5-6x4w2` (real Envoy) logged `caught ENVOY_SIGTERM` at 16:12:39.265 and `exiting` 16:12:39.274.\n- `kubectl get deployment frontend-proxy -o yaml`: revision 2, annotations `edge.platform/change-ticket: EDGE-1847`, `edge.platform/filter-profile: managed-rules-v2`, `io.opentelemetry.discovery.metrics/scraper: httpcheck`. Container `frontend-proxy` now runs the Perl script; `WAF_RULE_REGEX: ^([a-zA-Z]+)*$`; limits cpu 100m / memory 65Mi; no probes.\n\n**2. The process is pinned and spinning in user space**\n- `rate(container_cpu_usage_seconds_total{pod=\"frontend-proxy-88764bfbb-bg9bz\"}[2m])` = **0.100016** (exactly its 100m limit); `rate(container_cpu_cfs_throttled_seconds_total[5m])` = **0.2528** (heavy throttling). `kubectl_top_pods`: frontend-proxy at 100m, everything else low.\n- `kubectl exec` → `/proc/1/stat`: pid 1 is `perl`, state `R (running)`, `utime` 1524 → 1553 → 1749 → 1779 → 2385 → 2415 across 3-second samples with `stime` flat at 5–6 → pure **user-space** spin, not I/O wait.\n\n**3. It is stuck holding one request while others queue**\n- `/proc/1/fd`: only the listening socket plus one client socket. `/proc/net/tcp`: that socket (`socket:[2160813]`, local `…:1F90` = 8080, peer `10.244.195.233` = load-generator) is in state `08` **CLOSE_WAIT**. ~25 other entries on port 8080 (state `01` ESTABLISHED / `08` CLOSE_WAIT, peers 10.244.195.233, 10.244.82.30, 10.244.162.163 = `otel-collector-agent-wrl4c` httpcheck scrape) are never accepted.\n- `kubectl logs frontend-proxy-88764bfbb-bg9bz` is empty and no `request_filter_eval` line appears in Loki — Perl's stdout is block-buffered, and the stuck request never got far enough to flush or to reach the frontend. No `waf=` string appears in any log in the cluster, so the exact triggering candidate string is not recoverable.\n- Regex benchmark inside the pod: `^([a-zA-Z]+)*$` returns instantly for `\"\"`, `assembly`, `abc1`, `abcdefghij1`, `SIQT8TOJO` — consistent with backtracking only on a long, non-letter-terminated candidate, which is what the single in-flight request must have been.\n\n**4. The resulting user-facing symptom**\n- Traces (Jaeger, last 10 min): trace `6d7093cabaa6970dd2aaa1ea07710dd6` — load-generator `user_get_recommendations` span 23,972,296 µs starting 16:12:40.480, child `GET` 23,971,559 µs; the frontend's own `GET /api/recommendations` span only starts at **16:13:04.433** and lasts **17,144 µs**; `recommendation` 4,617 µs, `product-catalog ListProducts` 1,926 µs, postgresql 453–1,424 µs. Trace `6b9cdaed04bdda57391889217ed009b9` — `user_view_cart` 22,973,942 µs, frontend `GET /api/cart` only at 16:13:04.470 for 4,080 µs, `cart GetCart` 2,725 µs, `valkey-cart:6379` 473 µs. **~24 s is lost in the proxy hop; all downstream work is milliseconds.**\n- Frontend-side request spans cluster at 16:12:35–16:12:39 (old Envoy) and then in a burst of 14 requests within 155 ms at 16:13:04.433–16:13:04.588 — stall-then-burst, i.e. the queue drains all at once when one regex evaluation finally returns.\n- `locust-fetcher` telemetry: 16:13:05 median 23,000 ms / p95 24,000 ms (`/api/cart` avg 22,293 ms, `/api/products/…` 21.8–23.0 s, aggregated avg 22,530 ms, total_rps 1.107, user_count 10); 16:14:05 median 47,000–50,000 ms with 0 completions in the window; by 16:16:35–16:16:45 `num_requests: 0`, `total_rps: 0` with user_count still 10 — throughput has collapsed to zero.\n- `sum(rate(traces_span_metrics_calls_total{service_name=\"frontend\"}[10m]))` = 0.1616 (only residual from the earlier burst); `sum by (service_name) (rate(http_server_request_duration_seconds_count{service_namespace=\"otel-demo\"}[5m]))` is empty. The load-generator/locust pods are no longer present in the cluster.\n\n**5. Everything else is healthy (ruled out)**\n- All 23 Deployments in `astronomy-shop` are 1/1 READY/AVAILABLE; 27 pods Running with **0 restarts**; 27 Services present; `get_alerts` → **no firing alerts**. The Jaeger dependency graph is the normal topology.\n- The only application errors are startup transients between 16:12:04 and 16:12:19: frontend/recommendation `connect ECONNREFUSED 10.96.74.240:8080` (product-catalog ClusterIP while it started) and product-reviews `UNAVAILABLE … exporting logs to otel-collector:4317`. Nothing after that.\n- `opensearch-0` `Startup probe failed: dial tcp 10.244.195.229:9200: connect: connection refused` and otel-collector-agent `opensearch` exporter `dial tcp 10.96.187.234:9200: connection refused` are startup-only.\n- otel-collector-agent `kubeletstats` errors (`Get \"https://172.18.0.4:10250/stats/summary\": x509: cannot validate certificate … doesn't contain any IP SANs`, same for .2/.3) and `Post \"http://otel-collector:4318/v1/metrics\": dial tcp 10.96.192.198:4318: connect: connection refused` are pre-existing telemetry-pipeline noise unrelated to the outage.\n- `accounting` 16:12:26 `Error: libgssapi_krb5.so.2: cannot open shared object file` is a one-off startup line from that pod, not part of the request path that is failing.\n\n## Fix\n\nThe quickest fix is to roll `frontend-proxy` back to the Envoy image entrypoint — i.e. revert the Deployment to revision 1 (`kubectl rollout undo deployment/frontend-proxy -n astronomy-shop`) or remove the `edge.platform/*` mutation so the container runs Envoy as shipped in chart `opentelemetry-demo-0.40.4`. If the WAF filter must stay, the Perl proxy needs to be replaced with a multi-process/forking or event-driven implementation, a request concurrency model that isn't one-connection-at-a-time, and a **linear-time** allow-list check (e.g. `^[a-zA-Z]*$` instead of the nested-quantifier `^([a-zA-Z]+)*$`) with a bounded candidate length.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 37,
+  "seconds": 280.9,
+  "input_tokens": 3913677,
+  "output_tokens": 45302,
+  "public_cost_usd": 0.0765,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

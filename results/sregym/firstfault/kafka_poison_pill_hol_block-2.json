@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  Two independent faults break the shop: orders-validator blocks forever on a malformed orders-\n  fulfillment record at offset 20 (partition paused since 17:05:13, nothing processed afterwards),\n  and the kafka broker container is repeatedly OOMKilled at its 1Gi memory limit (restartCount 2),\n  so checkout cannot publish orders (connection refused) and /api/checkout returns 504.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/orders-validator\n    Its consumer.py (objects:64) pauses the partition on any validation exception and then never\n    skips or resumes, sleeping forever in a loop. At 17:05:13 it hit a malformed orders-fulfillment\n    record at offset 20 (record validation failed at offset=20: Expecting value: line 1 column 35,\n    logs:4617), paused there (logs:4618), and kept logging partition remains paused at offset=20\n    until the end of the recording (logs:4619 to logs:4639, 17:07:28), so nothing after offset 20 is\n    validated or produced to orders-processed. The poison record at offset 20 is one of the seeded\n    records (the 20 before it are ORD-100000..ORD-100019, logs:4597 to logs:4616), not an order-\n    stream publish: order-stream's 40 valid 45-byte publishes (logs:4536 to logs:4575) land at\n    offsets 21-60, matching the console consumer reading offsets 41-60 all at 45 bytes (spans:1133,\n    spans:1152).\n\n  Evidence\n    [logs:4617] 17:05:13 orders-validator logged: 2026-12-31 17:05:13,409 ERROR record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)\n    [logs:4618] 17:05:13 orders-validator logged: 2026-12-31 17:05:13,409 ERROR partition processing\n    paused at offset=20\n    [logs:4619] 17:05:28 orders-validator logged: 2026-12-31 17:05:28,411 ERROR partition remains\n    paused at offset=20\n    [logs:4639] 17:07:28 orders-validator logged: 2026-12-31 17:07:28,430 ERROR partition remains\n    paused at offset=20\n    [objects:64] astronomy-shop/ConfigMap/orders-pipeline-scripts as it was at 17:07:08\n    [objects:143] astronomy-shop/Deployment/orders-validator as it was at 17:07:08\n    [spans:1133] 17:06:26 kafka process orders-fulfillment: Unset after 0.0 ms\n    [spans:1152] 17:06:26 kafka process orders-fulfillment: Unset after 0.0 ms\n\n  astronomy-shop/Deployment/kafka\n    The kafka container has a 1Gi memory limit (objects:140) while running a JVM with a fixed 400M\n    heap plus the OTel javaagent; its working set climbed to ~488Mi (metrics:3299) and the container\n    was OOMKilled (exitCode 137) at ~17:06:36 and again at 17:06:51, restartCount 2 with BackOff\n    (objects:280, events:990, metrics:5034). While the broker was down, checkout could not publish\n    (kafka: client has run out of available brokers, connection refused 10.96.140.31:9092,\n    spans:839; repeated 17:07:05 spans:878 and 17:07:10 spans:938, circuit breaker open), order-\n    stream's producer disconnected (logs:4580), and load-generator /api/checkout got 504 (spans:830,\n    spans:985, spans:1038). On restart the recreated orders-fulfillment-0 came back with high\n    watermark 0 at 17:07:25 (logs:3876), i.e. the topic lost its data.\n\n  Evidence\n    [objects:280] astronomy-shop/Pod/kafka-6fb5bb8f77-b6x55 as it was at 17:07:17\n    [objects:140] astronomy-shop/Deployment/kafka as it was at 17:07:17\n    [events:990] 17:06:52 Pod/kafka-6fb5bb8f77-b6x55 BackOff: Back-off restarting failed container\n    kafka in pod kafka-6fb5bb8f77-b6x55_astronomy-shop(ac0abc90-da62-4c9d-b090-52f1ed8b081c)\n    [metrics:3299] 17:06:30 container_memory_working_set_bytes of kafka-6fb5bb8f77-b6x55 =\n    512335872.0\n    [metrics:5034] 17:07:00 kube_pod_container_status_restarts_total of kafka-6fb5bb8f77-b6x55 = 1.0\n    [spans:839] 17:06:48 checkout publish orders: Error after 17870.0 ms kafka: client has run out\n    of available brokers to talk to: dial tcp 10.96.140.31:9092: connect: connection refused\n    [spans:830] 17:06:48 load-generator POST: Error after 15002.0 ms\n    [logs:4580] 17:06:36 order-stream logged: %6|1798736796.247|FAIL|rdkafka#producer-1|\n    [thrd:kafka:9092/bootstrap]: kafka:9092/1: Disconnected (after 87938ms in state UP)\n    [logs:3876] 17:07:25 kafka logged: [2026-12-31 17:07:25,028] INFO [Partition orders-\n    fulfillment-0 broker=1] Log loaded for partition orders-fulfillment-0 with initial high\n    watermark 0 (kafka.cluster.Partition)\n\nPOSSIBLE FIX, not tried\n\n  In orders-validator, treat a validation failure as skippable: log it, commit/seek past the bad\n  offset and keep polling (or give it a fresh CONSUMER_GROUP so it does not resume at offset 20),\n  instead of sleeping forever. For kafka, raise the container memory limit above 1Gi (e.g. 2Gi) or\n  lower KAFKA_HEAP_OPTS so the JVM plus OTel agent fits and the broker stops being OOMKilled; the\n  topic was recreated empty at 17:07:25 (logs:3876), so orders written before the crash are already\n  lost.\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    It was only restarted (changes:116, restartedAt 17:04:40) and all three pods were Ready by\n    17:04:46 at 83-95Mi of a 200Mi limit, so no workload failed because of it. Its only errors are\n    kubeletstats TLS verification failures against node IP 172.18.0.2:10250 (logs:5749, logs:5764)\n    because the receiver config in objects:65 lacks insecure_skip_verify; that affects only\n    node/kubelet metric scraping and is unchanged since creation (changes:55).\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    The three k8s-sidecar containers sit at 88-92Mi of their 100Mi limit (container_usage:15,\n    container_usage:16, container_usage:17), but usage is flat over the three minutes sampled, the\n    pod has 0 restarts and is Ready, and its readiness probe failures were only at 17:04:15 during\n    startup (events:942). Nothing fails because of it.\n\nRead: 525 objects, 993 events and 8,739 log lines, from 17:03:59 to 17:07:37. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 42,
+  "seconds": 533.9,
+  "input_tokens": 4104557,
+  "output_tokens": 91447,
+  "public_cost_usd": 0.1029,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 33.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "No"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 44.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "No"
+        }
+      ]
+    }
+  ]
+}

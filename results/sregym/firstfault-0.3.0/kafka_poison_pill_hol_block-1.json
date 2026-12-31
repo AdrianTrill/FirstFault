@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/orders-validator is stuck: since 20:34:39 its partition on topic orders-\n  fulfillment has been paused at offset 20 because that record is not valid JSON, and the consumer\n  script in ConfigMap orders-pipeline-scripts waits forever instead of skipping it, so the orders\n  order-stream keeps publishing are never validated or forwarded to orders-processed.\n\nROOT CAUSE\n\n  astronomy-shop/ConfigMap/orders-pipeline-scripts\n    The consumer script it holds (used by Deployment orders-validator) has no path past a bad\n    record: when json.loads fails on the record at offset 20 of topic orders-fulfillment it logs\n    'partition processing paused at offset=20' and loops forever, re-logging every 15 s, instead of\n    skipping or dead-lettering the record, so offsets >=20 are never committed and nothing reaches\n    orders-processed. The 20 valid records ORD-100000-ORD-100019 and the truncated record that\n    follows them were already in the topic when it was created at 20:34:27 and predate order-\n    stream's first publish at 20:34:36 (random hex IDs), with no producer in the cluster that writes\n    them, so the poison message looks staged; the in-cluster defect is the pause-forever handler.\n\n  Evidence\n    [changes:126] 20:34:32 astronomy-shop/ConfigMap/orders-pipeline-scripts created\n    [objects:60] astronomy-shop/ConfigMap/orders-pipeline-scripts as it was at 20:36:38\n    [logs:4981] 20:34:39 orders-validator logged: 2026-12-31 20:34:39,684 ERROR record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)\n    [logs:4982] 20:34:39 orders-validator logged: 2026-12-31 20:34:39,684 ERROR partition processing\n    paused at offset=20\n    [logs:4990] 20:36:39 orders-validator logged: 2026-12-31 20:36:39,696 ERROR partition remains\n    paused at offset=20\n    [logs:4129] 20:34:27 kafka logged: [2026-12-31 20:34:27,749] INFO Created log for partition\n    orders-fulfillment-0 in /tmp/kafka-logs/orders-fulfillment-0 with properties {}\n    (kafka.log.LogManager)\n    [logs:4896] 20:34:36 order-stream logged: 2026-12-31 20:34:36,313 INFO published order_id=ORD-\n    CCBCCE65BC26\n\nPOSSIBLE FIX, not tried\n\n  Change consumer.py in astronomy-shop/ConfigMap/orders-pipeline-scripts so the exception handler\n  skips a bad record (log it, commit it and continue, or send it to a DLQ) instead of sleeping\n  forever, then restart Deployment/orders-validator. Alternatively reset the group past the poison\n  record (kafka-consumer-groups.sh --bootstrap-server kafka:9092 --group orders-validator --reset-\n  offsets --to-offset 21 --topic orders-fulfillment --execute) and restart the pod so it resumes at\n  offset 21.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/orders-validator (symptom)\n    Its Ready pod is stuck only because the handler in ConfigMap orders-pipeline-scripts never\n    advances past the malformed record at offset 20; fixing the script and restarting the pod clears\n    its state.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    grafana-sc-dashboard at 91/100Mi and the 20:33:55 readiness-probe refusal are startup noise: the\n    pod is Ready with 0 restarts, no OOMKill and no failed requests.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    The 20:34:07 restart finished by 20:34:26 and all 3 agents are Ready; its kubeletstats TLS\n    errors only affect metric scraping and app traffic, traces and error rates are unaffected.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The 20:28:47 timeoutSeconds 1->10 edit was part of cluster bring-up; the provisioner is 1/1\n    Ready and no astronomy-shop workload depends on it.\n\nRead: 506 objects, 780 events and 9,327 log lines, from 20:32:17 to 20:36:41. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 34,
+  "seconds": 599.5,
+  "input_tokens": 3668532,
+  "output_tokens": 90365,
+  "public_cost_usd": 0.1068,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "Yes",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

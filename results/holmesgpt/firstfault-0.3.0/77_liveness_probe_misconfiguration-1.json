@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "77_liveness_probe_misconfiguration",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The namespace-77/Deployment/web-app pod keeps restarting because its livenessProbe checks HTTP\n  port 8080 /healthz, but the nginx:alpine container listens only on port 80 (its port-80 readiness\n  probe succeeds), so kubelet keeps killing and restarting the container (5 restarts).\n\nROOT CAUSE\n\n  namespace-77/Deployment/web-app\n    The Deployment's livenessProbe is an HTTP GET on port 8080 at path /healthz, but the\n    nginx:alpine container only listens on port 80 and serves / (its readinessProbe on port 80 /\n    returns HTTP 200). Kubelet's liveness probe therefore gets 'dial tcp 10.244.82.9:8080: connect:\n    connection refused', kills the container after 3 failed probes, and restarts it repeatedly (5\n    restarts, last termination exit code 0 reason Completed).\n\n  Evidence\n    [objects:62] namespace-77/Deployment/web-app as it was at 19:41:58\n    [objects:103] namespace-77/Pod/web-app-65fdf68f87-w7btv as it was at 19:41:58\n    [changes:5] 19:39:12 namespace-77/Deployment/web-app created\n    [events:6] 19:40:58 Pod/web-app-65fdf68f87-w7btv Killing: Container web-app failed liveness\n    probe, will be restarted\n    [events:11] 19:41:58 Pod/web-app-65fdf68f87-w7btv Unhealthy: Liveness probe failed: Get\n    \"http://10.244.82.9:8080/healthz\": dial tcp 10.244.82.9:8080: connect: connection refused\n    [logs:67] 19:40:45 web-app logged: 172.18.0.2 - - [31/Dec/2026:19:40:45 +0000] \"GET / HTTP/1.1\"\n    200 896 \"-\" \"kube-probe/1.35\" \"-\"\n\nPOSSIBLE FIX, not tried\n\n  Change the web-app Deployment's livenessProbe to match the working readiness probe: httpGet path /\n  on port 80 (or add a /healthz endpoint listening on 8080 in the nginx config). Patching\n  livenessProbe.httpGet.port from 8080 to 80 and path from /healthz to / will let the probe return\n  200 and stop the restart loop.\n\nNOT THE CAUSE\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its two restarts at 19:31:16 and 19:32:44 predate the web-app Deployment's creation at 19:39:12;\n    Calico is healthy (TigeraStatus reports Available=True, Degraded=False) and calico-node shows\n    the web-app endpoint up (logs:38). The probe error is connection refused, not a network timeout.\n\n  cluster/FelixConfiguration/default (unrelated)\n    The Calico dataplane is healthy, there are no NetworkPolicies, and the pod's port-80 readiness\n    probe succeeds (logs:67); connection refused on 8080 means nothing is listening on that port, so\n    the Felix re-apply at 19:32:23 is not causing the restarts.\n\n  namespace-77/Pod/web-app-65fdf68f87-w7btv (symptom)\n    The pod's 5 restarts are the result of kubelet killing the container after liveness probe\n    failures (events:6, exit code 0 Completed, not OOM or a crash); its spec merely inherits the\n    Deployment's bad livenessProbe.\n\nRead: 195 objects, 11 events and 113 log lines, from 19:39:12 to 19:41:57. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 42.3,
+  "input_tokens": 191529,
+  "output_tokens": 7459,
+  "public_cost_usd": 0.0107,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element requires that the web app keeps restarting because the liveness probe is configured on the wrong port 8080 instead of port 80 where nginx is listening. The OUTPUT's summary explicitly says: \"The namespace-77/Deployment/web-app pod keeps restarting because its livenessProbe checks HTTP port 8080 /healthz, but the nginx:alpine container listens only on port 80 (its port-80 readiness probe succeeds), so kubelet keeps killing and restarting the container (5 restarts).\" The ROOT CAUSE section reinforces this, noting connection refused on port 8080 and that readiness on port 80 succeeds, and the POSSIBLE FIX suggests changing the port from 8080 to 80. Thus the essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the web app keeps restarting because its liveness probe targets the wrong port 8080 instead of port 80 where nginx listens. The OUTPUT explicitly says the namespace-77/Deployment/web-app pod keeps restarting because its livenessProbe checks HTTP port 8080 /healthz while the nginx:alpine container listens only on port 80, causing kubelet to kill and restart the container. It also provides evidence (liveness probe connection refused on 8080, readiness probe on 80 returning 200) and a fix (change liveness probe port to 80). Thus the essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is that the web app keeps restarting because its liveness probe is misconfigured on port 8080 instead of port 80, where nginx actually listens. The OUTPUT explicitly states in the \"IN SHORT\" section that the pod keeps restarting because its livenessProbe checks HTTP port 8080 /healthz while the nginx:alpine container listens only on port 80 (readiness probe on port 80 succeeds), so kubelet keeps killing and restarting the container (5 restarts). The ROOT CAUSE section and the POSSIBLE FIX (patch livenessProbe port 8080 -> 80, path /healthz -> /) reinforce the same conclusion with evidence (connection refused on 8080). This matches the expected element in essence.",
+      "choice": "A"
+    }
+  ]
+}

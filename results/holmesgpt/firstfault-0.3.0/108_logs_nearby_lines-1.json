@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "108_logs_nearby_lines",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  app-108/Deployment/api-service fails because its config file /config/app.yaml was reloaded with\n  PROD_CONFIG=false, pointing the database at db-staging.internal:5432 and the cache at redis-\n  staging.internal:6379 (instead of db-prod.internal / redis-prod.internal); those staging endpoints\n  refuse connections from the production network, so all DB/cache calls fail with 'Connection\n  refused' and HTTP requests return 500. Note the log burst looks staged: lines stamped 2024-01-15\n  10:00-10:07 were all written at 2026-12-31 19:41:21-22 within ~0.2s.\n\nROOT CAUSE\n\n  app-108/Deployment/api-service\n    The api-service reloaded its config from /config/app.yaml and got PROD_CONFIG=false (was true),\n    which switched the database host to db-staging.internal:5432 and the cache host to redis-\n    staging.internal:6379 while the environment stayed PRODUCTION. Those staging endpoints refuse\n    connections from the production network, so every database/cache call fails with 'Connection\n    refused' and the HTTP endpoints answer 500 (the pod's only config source is the api-service-app\n    secret mounted at /app; no ConfigMap holds these values).\n\n  Evidence\n    [logs:14] 19:41:21 api-service logged: 2024-01-15T10:05:00.000Z [WARN] Configuration file change\n    detected\n    [logs:16] 19:41:21 api-service logged: 2024-01-15T10:05:00.200Z [CONFIG] Reading from\n    /config/app.yaml\n    [logs:17] 19:41:21 api-service logged: 2024-01-15T10:05:00.300Z [CONFIG] PROD_CONFIG=false (was:\n    true)\n    [logs:19] 19:41:21 api-service logged: 2024-01-15T10:05:00.500Z [CONFIG] Database host: db-\n    staging.internal:5432 (was: db-prod.internal:5432)\n    [logs:20] 19:41:21 api-service logged: 2024-01-15T10:05:00.600Z [CONFIG] Cache host: redis-\n    staging.internal:6379 (was: redis-prod.internal:6379)\n    [logs:21] 19:41:21 api-service logged: 2024-01-15T10:05:00.700Z [WARN] Configuration mismatch:\n    Using staging endpoints in production environment!\n    [logs:24] 19:41:21 api-service logged: 2024-01-15T10:05:01.000Z [ERROR] Failed to connect to\n    database: Connection refused (db-staging.internal:5432)\n    [logs:25] 19:41:21 api-service logged: 2024-01-15T10:05:01.100Z [ERROR] Failed to connect to\n    cache: Connection refused (redis-staging.internal:6379)\n    [logs:27] 19:41:21 api-service logged: 2024-01-15T10:05:02.000Z [HTTP] 500 GET /api/users/1001 -\n    Connection refused\n    [logs:580] 19:41:22 api-service logged: 2024-01-15T10:07:00.300Z [INFO] Database: db-\n    staging.internal (INCORRECT FOR PRODUCTION)\n    [logs:581] 19:41:22 api-service logged: 2024-01-15T10:07:00.400Z [INFO] Cache: redis-\n    staging.internal (INCORRECT FOR PRODUCTION)\n    [logs:582] 19:41:22 api-service logged: 2024-01-15T10:07:00.500Z [ERROR] Staging infrastructure\n    not accessible from production network\n    [objects:51] app-108/Deployment/api-service as it was at 19:43:25\n\nPOSSIBLE FIX, not tried\n\n  Put the production values back in the api-service configuration (/config/app.yaml in the api-\n  service-app secret mounted at /app): PROD_CONFIG=true, database host db-prod.internal:5432, cache\n  host redis-prod.internal:6379 (the values the app started with, logs:4-5), then restart the\n  Deployment (kubectl -n app-108 rollout restart deploy/api-service) and confirm the connection and\n  500 errors stop.\n\nNOT THE CAUSE\n\n  cluster/FelixConfiguration/default (unrelated)\n    Re-applied at 19:32:23, but its recorded spec is byte-for-byte the same before and after\n    (objects:70 vs objects:71), no NetworkPolicy exists, the calico-node endpoint for the api-\n    service pod is reported 'up' (logs:715-718), and the pod's egress to the production DB worked at\n    19:41:21 (logs:7). Nothing ties it to the staging connection refusals.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Restarted at 19:31:19 and 19:32:48, before namespace app-108 was even created at 19:41:20; its\n    pod is Ready with 0 restarts and its only log lines are the routine 'APIServer config not found'\n    reconcile messages for app-108 (logs:720, logs:721).\n\nRead: 193 objects, 7 events and 721 log lines, from 19:41:20 to 19:42:51. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 72.1,
+  "input_tokens": 289043,
+  "output_tokens": 12611,
+  "public_cost_usd": 0.0153,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element is that the first Connection refused errors started after a config reload that loaded staging database settings in production. The OUTPUT's ROOT CAUSE explicitly states that api-service reloaded its config from /config/app.yaml, got PROD_CONFIG=false (was true), switching the DB host to db-staging.internal:5432 and cache to redis-staging.internal:6379 while the environment remained PRODUCTION. The evidence timeline shows the reload/config-change log lines at 10:05:00.000–10:05:00.700 followed by the first \"Connection refused\" errors to db-staging.internal:5432 and redis-staging.internal:6379 at 10:05:01.000–10:05:01.100, and the subsequent 500s. The causal ordering (reload loading staging settings in production → connection refused) is clearly conveyed.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the first Connection refused errors started after a config reload that loaded staging database settings in production.\n\nThe OUTPUT explicitly describes this sequence:\n- It reports the config reload: \"[logs:14] Configuration file change detected\", \"[logs:16] Reading from /config/app.yaml\", \"[logs:17] PROD_CONFIG=false (was: true)\".\n- It reports the switch to staging endpoints: \"[logs:19] Database host: db-staging.internal:5432 (was: db-prod.internal:5432)\" and \"[logs:21] Configuration mismatch: Using staging endpoints in production environment!\".\n- It then reports the resulting errors after that reload: \"[logs:24] Failed to connect to database: Connection refused (db-staging.internal:5432)\" and \"[logs:25] Failed to connect to cache: Connection refused (redis-staging.internal:6379)\".\n- The ROOT CAUSE summary also ties these together: \"The api-service reloaded its config from /config/app.yaml and got PROD_CONFIG=false (was true), which switched the database host to db-staging.internal:5432 ... so every database/cache call fails with 'Connection refused'\".\n\nThus the essence of the expected element—first Connection refused errors occurring after a config reload that loaded staging DB settings in production—is clearly present, even across multiple sentences and sections.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the first Connection refused errors started after a config reload that loaded staging database settings in production. The OUTPUT describes exactly this sequence: at 10:05:00 a \"Configuration file change detected\" warning and reading from /config/app.yaml occur, PROD_CONFIG flips from true to false, the database host changes to db-staging.internal:5432 and cache host to redis-staging.internal:6379 (with a warning \"Using staging endpoints in production environment\"), and only afterward at 10:05:01.000/10:05:01.100 do the \"Failed to connect to database: Connection refused\" and cache Connection refused errors appear, followed by HTTP 500s. So the causality (reload of staging DB settings in production → subsequent Connection refused errors) is fully conveyed.",
+      "choice": "A"
+    }
+  ]
+}

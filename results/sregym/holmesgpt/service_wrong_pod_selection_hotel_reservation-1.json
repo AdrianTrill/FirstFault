@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "service_wrong_pod_selection_hotel_reservation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n### Faulty component\n`search` Deployment (revision 2, `search-9cd459687` / pod `search-9cd459687-kmt2f`) together with the `frontend` Service's non-unique selector `service-route=frontend`.\n\n### Root cause\nThe `frontend` Service selects pods by the label `service-route=frontend` (not `io.kompose.service=frontend`):\n\n```\n$ kubectl get svc frontend -n hotel-reservation -o json\nspec.selector: {\"service-route\": \"frontend\"}\n```\n\nAt 18:08:23–18:08:24 both the `frontend` **and** `search` Deployments were rolled to revision 2, and revision 2 added `service-route: frontend` to **both** pod templates:\n\n| ReplicaSet | rev | pod-template labels |\n|---|---|---|\n| `frontend-68745cb99c` (scaled to 0) | 1 | `io.kompose.service=frontend` |\n| `frontend-5566ddfbfb` (current) | 2 | `io.kompose.service=frontend`, `service-route=frontend` |\n| `search-567bb6c4b8` (scaled to 0) | 1 | `io.kompose.service=search` |\n| `search-9cd459687` (current) | 2 | `io.kompose.service=search`, **`service-route=frontend`** |\n\nConsequently the `search` pod became an endpoint of the `frontend` Service:\n\n```\n$ kubectl get endpoints frontend -n hotel-reservation -o wide\nNAME       ENDPOINTS\nfrontend   10.244.162.182:5000,10.244.162.187:5000\n```\n(10.244.162.182 = `frontend-5566ddfbfb-k2477`, 10.244.162.187 = `search-9cd459687-kmt2f`)\n\nThe `search` container only listens on **8082** (gRPC) and **9092** (metrics) — its container ports are `8082`/`9092`, and its startup log says `Read target port: 8082`. There is **no listener on 5000**, so roughly **half of all connections to the `frontend` Service ClusterIP are forwarded to a dead port and refused**.\n\n### Evidence\n\n1. **Direct connectivity test from inside the cluster** (exec in `consul-5c767d7459-zzhvf`):\n```\n10.244.162.182:5000 (frontend pod) -> http=200        # works\n10.244.162.187:5000 (search pod)   -> curl exit 7     # connection refused\n10.244.162.187:8082 (search pod)   -> TCP connected   # search is healthy on its real port\n```\n\n2. **Frontend Service fails ~50% of requests** — 12 sequential HTTP GETs to `10.96.116.166:5000/hotels?...` (frontend ClusterIP): `ok=5 fail=7`.\n\n3. **Blackbox TCP probe (`blackbox-hotel-reservation`, `tcp_connect`)** — every backend service recovered after startup and stays at 1, while `frontend.hotel-reservation:5000` flips 1→0 and stays failing:\n```\nfrontend:5000        18:08:23=1  18:09:23=0  (still 0 at 18:10:17 → avg_over_time[2m]=0.5)\ngeo/profile/rate/recommendation/reservation/search/user  0 at pod start, then 1 and stay 1\n```\n\n4. **Load generator (`wrk2-job-f7hrk`) against the frontend Service** — massive tail latency and socket failures despite a fast app:\n```\n2868 requests in 30.03s, 95.49 req/s\nSocket errors: connect 0, read 0, write 170, timeout 189\nLatency  mean 1.08s  p50 746ms  p75 1.50s  p90 2.42s  p99 4.98s  max 14.95s\n```\n\n5. **Application itself is healthy** — Jaeger traces for `frontend-5566ddfbfb-k2477` show end-to-end HTTP spans of 2.5–2.7 ms (`HTTP GET /hotels` 2559 µs) with child spans `/search.Search/Nearby` 1.0–1.4 ms, `/rate.Rate/GetRates` 14–255 µs, `/geo.Geo/Nearby` 16–115 µs, `/reservation.Reservation/CheckAvailability` 0.4–0.8 ms, `/profile.Profile/GetProfiles` ~0.5 ms — all HTTP 200. So the latency/timeouts come from connections black-holed at the Service, not from backend processing.\n\n6. All 19 pods are `Running` with 0 restarts; `search` logs are clean (15 lines, only startup + `Successfully registered in consul`); `probe_success=1` for `search.hotel-reservation:8082`. The `search` pod is not broken — it is only being mis-selected as a frontend backend.\n\n### Fix (not applied)\nEither remove `service-route: frontend` from the `search` Deployment pod template (e.g. `kubectl label`/patch the deployment so the search pod no longer matches the frontend Service), **or** narrow the `frontend` Service selector to `io.kompose.service: frontend`, which is unique to the frontend pod.\n\n*Unrelated note:* the separate `blackbox-ingress-hotel-reservation` probe (`ingress-nginx-controller.../api/hotels`) also fails, but there are no Ingress objects anywhere in the cluster — a pre-existing gap, not part of this fault.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 23,
+  "seconds": 136.4,
+  "input_tokens": 2071131,
+  "output_tokens": 15248,
+  "public_cost_usd": 0.0377,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

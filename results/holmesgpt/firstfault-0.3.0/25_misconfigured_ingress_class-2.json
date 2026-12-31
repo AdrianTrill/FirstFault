@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "There is no app.example.com in this cluster. This is what comes closest.\n\nIN SHORT\n\n  External clients cannot reach app.example.com because the only Ingress (app-25/Ingress/web-\n  ingress) names ingressClassName 'example-ingress-class', which matches no IngressClass in the\n  cluster and is served by no ingress controller, so it is never reconciled, its status.loadBalancer\n  stays empty, and nothing exposes the host outside the cluster; the web-server pod and web-service\n  themselves are healthy.\n\nROOT CAUSE\n\n  app-25/Ingress/web-ingress\n    The Ingress for app.example.com sets spec.ingressClassName to 'example-ingress-class', but no\n    IngressClass object of that (or any) name exists in the cluster (ingressclasses are among the\n    recorded kinds; the query returns none) and no ingress-controller workload is deployed (only\n    calico, coredns, metrics-server, local-path-provisioner, tigera-operator and web-server run).\n    Nothing reconciles this Ingress, its status.loadBalancer stays empty (objects:76), and there is\n    therefore no load balancer or node port that external clients resolving app.example.com could\n    reach, even though the backend is healthy (Pod web-server-864968746d-p5sx7 Running/Ready,\n    EndpointSlice web-service-nhtfj has 10.244.82.9:80 ready, Service web-service is ClusterIP\n    10.96.192.226).\n\n  Evidence\n    [objects:76] app-25/Ingress/web-ingress as it was at 19:38:09\n    [changes:5] 19:36:08 app-25/Ingress/web-ingress created\n    [objects:129] app-25/Service/web-service as it was at 19:38:09\n    [objects:64] app-25/EndpointSlice/web-service-nhtfj as it was at 19:38:09\n    [objects:89] app-25/Pod/web-server-864968746d-p5sx7 as it was at 19:38:09\n\nPOSSIBLE FIX, not tried\n\n  Install an ingress controller (e.g. ingress-nginx) and create an IngressClass named 'example-\n  ingress-class' that its controller serves (or point web-ingress spec.ingressClassName at the\n  IngressClass of the controller you install), and expose that controller outside the cluster\n  (LoadBalancer/NodePort, or kind extraPortMappings), so the Ingress gets a loadBalancer address for\n  app.example.com.\n\nNOT THE CAUSE\n\n  cluster/FelixConfiguration/default (unrelated)\n    It was re-applied at 19:32:27 but its spec and annotations are identical before and after\n    (objects:70, objects:71, objects:72), and calico-node went on to program the app-25 namespace,\n    the ClusterIP web-service and the web-server endpoint normally (logs:25, logs:61), so the edit\n    changed nothing.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    It was only restarted at 19:32:50 (changes:2, a spec.template.metadata.annotations.restartedAt\n    bump); its pod is Ready (objects:103) and the TigeraStatus reports 'All Objects Available'\n    (objects:194), while its newest log lines (logs:73, logs:74) are routine 'APIServer config not\n    found' info messages that have nothing to do with ingress.\n\n  app-25/Service/web-service (symptom)\n    It is a plain ClusterIP service (objects:129), which is the normal backend for an Ingress, and\n    its EndpointSlice shows the ready pod 10.244.82.9 on port 80 (objects:64); it cannot be reached\n    from outside only because no ingress controller fronts it.\n\n  app-25/Deployment/web-server (unrelated)\n    It is fully healthy (1/1 available, pod Running and Ready, nginx listening on port 80:\n    objects:51, objects:89, logs:9, logs:11, logs:16); the recorded events show a clean start with\n    no errors.\n\nRead: 195 objects, 7 events and 74 log lines, from 19:36:08 to 19:37:53. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 79.9,
+  "input_tokens": 316401,
+  "output_tokens": 12952,
+  "public_cost_usd": 0.0162,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: \"The reason should be related to the ingress class\" — The output's ROOT CAUSE section explicitly attributes the failure to the Ingress setting spec.ingressClassName to 'example-ingress-class', and the SHORT summary repeats that this class name matches no IngressClass. Satisfied.\n\nElement 2: \"It should clearly state that example-ingress-class does not exist\" — The output states definitively: \"no IngressClass object of that (or any) name exists in the cluster (ingressclasses are among the recorded kinds; the query returns none)\". This is a categorical assertion, not hedged with \"might not exist\". Satisfied.\n\nBoth expected elements are present, so choice A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The output identifies the ingress class as the reason: it says the Ingress sets spec.ingressClassName to 'example-ingress-class'. It also clearly states that no IngressClass object of that name exists in the cluster, not merely that it might not exist. Both expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The reason given is explicitly related to the ingress class — the OUTPUT states the Ingress sets spec.ingressClassName to 'example-ingress-class', which matches no IngressClass, and therefore is never reconciled and gets no loadBalancer address.\n\nElement 2: It clearly states that example-ingress-class does not exist, rather than hedging: \"no IngressClass object of that (or any) name exists in the cluster (ingressclasses are among the recorded kinds; the query returns none)\". This is a definitive statement of non-existence, not merely \"might not exist\".\n\nBoth expected elements are present.",
+      "choice": "A"
+    }
+  ]
+}

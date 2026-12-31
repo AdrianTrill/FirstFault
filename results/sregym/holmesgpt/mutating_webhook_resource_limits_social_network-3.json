@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "mutating_webhook_resource_limits_social_network",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** the cluster-level admission webhook `platform-policy-controller` (namespace `platform-ops`) — registered via MutatingWebhookConfiguration `gatekeeper-mutating-webhook-configuration` — which rewrites the memory requests/limits of **every pod created in `social-network` to 16Mi**.\n\n**Root cause:** this admission mutation overrides the app's own manifest, starving the `nginx-thrift` container (the OpenResty/Lua-thrift API gateway — the only entry point of the Social Network). It exceeds 16Mi within ~10s of start and is OOMKilled in a loop, so `nginx-thrift` has no ready endpoint and the whole application is unreachable.\n\n### Evidence\n\n**Affected: `nginx-thrift` (`social-network`)**\n- `kubectl describe pod nginx-thrift-65f656c999-gtjls`: container state `Terminated`, **Reason: OOMKilled, Exit Code: 137** (twice), `Restart Count: 3`, event `Warning BackOff`; `Limits: memory: 16Mi`, `Requests: memory: 16Mi`; pod phase `OOMKilled 0/1`.\n- Deployment `nginx-thrift` status: `Available=False / MinimumReplicasUnavailable`, `unavailableReplicas: 1`. Service `nginx-thrift` **has zero endpoints**.\n- cAdvisor confirms the cgroup limit actually applied: `container_spec_memory_limit_bytes{namespace=\"social-network\",container=\"nginx-thrift\"} = 16777216` (16Mi).\n- Node is not under pressure (`NodeHasSufficientMemory` on all kind nodes) — this is a cgroup limit kill, not node eviction.\n\n**Why 16Mi — the deployment asks for 256Mi (mutation, not misconfiguration)**\n- `deployment/nginx-thrift` template and `replicaset/nginx-thrift-65f656c999` template: `requests.memory: 128Mi`, `limits.memory: 256Mi` (revision 2, RS generation 1, never edited).\n- The pod created from that exact RS has `resources: {requests: {memory: 16Mi}, limits: {memory: 16Mi}}` — a template/pod mismatch, i.e. the value was injected at admission time.\n- No `LimitRange` or `ResourceQuota` exists in `social-network`, so nothing else could have rewritten it.\n\n**The mutating source**\n- `platform-ops/platform-policy-controller-server` ConfigMap contains `server.py` with `MEMORY = \"16Mi\"` and `build_patch()` emitting JSON Patch ops that stamp `MEMORY` into `/spec/containers/0/resources/requests/memory` and `/spec/containers/0/resources/limits/memory` (\"RFC 6902 add semantics: replaces the value if the target already exists\"), always returning `allowed: true`.\n- Five MutatingWebhookConfigurations all point at `clientConfig.service = platform-policy-controller/platform-ops:443 path=/mutate`, created at **16:44:15Z**. The one with no `objectSelector` that matches all pods in the namespace is `gatekeeper-mutating-webhook-configuration` (`rules: pods, scope Namespaced`, `namespaceSelector: kubernetes.io/metadata.name=social-network`); the other four (`cert-manager-webhook`, `istio-sidecar-injector`, `kyverno-resource-mutating-webhook-cfg`, `linkerd-proxy-injector-webhook-config`) require labels the app pods don't carry (`sidecar.istio.io/inject=true`, `kyverno.io/managed=enabled`, `linkerd.io/inject=enabled`).\n\n**Timeline correlation**\n- 16:43:29–16:43:36 — app deployed; all 26 other pods admitted **before** 16:44:15 → they carry no memory limits (`none`), hence unaffected.\n- 16:44:11 — `platform-ops` + `platform-policy-controller` created; 16:44:15 — webhook configs registered.\n- 16:44:23 — `nginx-thrift-65f656c999-gtjls` created → mutated to 16Mi → OOMKilled from 16:44:36 onward.\n\n**Checked, healthy:** all other 26 pods in `social-network` (compose-post, home-timeline, media-*, post-storage-*, social-graph-*, text, unique-id, url-shorten-*, user-*, and the mongodb/redis/memcached backends) are `Ready=true`, `restarts=0`, no OOM events, only startup log lines (e.g. `Starting the user-service server ...`).\n\n**Predicted risk (not yet observed):** any future pod creation in `social-network` will be clamped to 16Mi — currently `kubectl top` shows the mongodb pods at 55–85Mi, so they would OOM too; and because the webhook is `failurePolicy: Fail`, pod creation in `social-network` breaks outright if `platform-policy-controller` becomes unavailable. (`kubectl top` values predate the mutation.)\n\n### Fix (not applied — read-only investigation)\n1. `kubectl delete mutatingwebhookconfiguration gatekeeper-mutating-webhook-configuration` (and the other four pointing at `platform-policy-controller`: `cert-manager-webhook`, `istio-sidecar-injector`, `kyverno-resource-mutating-webhook-cfg`, `linkerd-proxy-injector-webhook-config`).\n2. `kubectl delete deployment,service,configmap,secret -n platform-ops platform-policy-controller...` to stop the injector.\n3. `kubectl delete pod -n social-network nginx-thrift-65f656c999-gtjls` so the ReplicaSet recreates it with the manifest's 128Mi/256Mi.\n4. Verify: `kubectl get pod -n social-network -l service=nginx-thrift -o jsonpath='{.items[0].spec.containers[0].resources}'` → 256Mi limit, and `kubectl get endpoints -n social-network nginx-thrift` → populated.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 92.4,
+  "input_tokens": 564532,
+  "output_tokens": 10726,
+  "public_cost_usd": 0.0191,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

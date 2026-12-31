@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "unschedulable_incorrect_port_assignment",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component: the `checkout` Deployment in namespace `astronomy-shop` (its pod template was modified after Helm install).**\n\n### Root cause\nTwo bad values were injected into `deployment/checkout`'s pod template after the Helm release was applied at 18:59:10:\n\n1. **`nodeSelector: kubernetes.io/hostname: extra-node`** — no node in the cluster has that label, so both checkout pods are unschedulable and the `checkout` Service has **no endpoints**. This is the immediate outage.\n2. **`PRODUCT_CATALOG_ADDR=product-catalog:8082`** — should be `8080` (latent second fault: even once scheduled, checkout's product-catalog gRPC calls would hit a closed port).\n\n### Evidence\n\n**Deployment/pods**\n```\ndeployment.apps/checkout   0/1  UP-TO-DATE 1  AVAILABLE 0\ncheckout-69cf9d5c57-d7hpf   0/1  Pending  (104s)\ncheckout-5c76555f55-6v8pd   0/1  Pending  (98s)\n```\nPod condition + event on both pods:\n```\nFailedScheduling: 0/4 nodes are available: 1 node(s) had untolerated taint\n{node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match Pod's\nnode affinity/selector. preemption: 0/4 ... not helpful\n```\nNode list: `kind-control-plane, kind-worker, kind-worker2, kind-worker3` — **no `kubernetes.io/hostname=extra-node` node exists** (all 3 workers have sufficient memory/disk/PID, so this is purely the selector).\n\n**Service impact**\n```\nkubectl get endpoints -n astronomy-shop  ->  checkout   <none>     (every other service has endpoints)\nservice/checkout ClusterIP = 10.96.63.39:8080\n```\n\n**Downstream symptom — `frontend` logs (all checkout calls fail, ongoing):**\n```\nError: 14 UNAVAILABLE: No connection established.\n  Last error: connect ECONNREFUSED 10.96.63.39:8080 (2026-12-31T19:00:59.172Z)\n```\nFailures repeat from 19:00:06 through 19:00:59 (10.96.63.39 is the `checkout` ClusterIP). Traces confirm the rest of the app works: frontend→`product-catalog:8080` `GetProduct` returns `rpc.grpc.status_code: 0` and HTTP 200 just before/after.\n\n**Proves the config was tampered with, not the Helm default**\n- `deployment/checkout` has `metadata.creationTimestamp: 19:00:05` / `uid: ff3f75ed-485c-4a65-af5e-506c631fc76b` / `generation: 2`, while the embedded `kubectl.kubernetes.io/last-applied-configuration` is from the Helm install at 18:59:10 with `uid: c3a81e56...` and contains **neither** the nodeSelector **nor** port 8082.\n- ReplicaSet history shows the staged edits:\n  - `checkout-69cf9d5c57` (19:00:05): `nodeSelector: extra-node`, `PRODUCT_CATALOG_ADDR=product-catalog:8080`\n  - `checkout-5c76555f55` (19:00:11): `nodeSelector: extra-node`, `PRODUCT_CATALOG_ADDR=product-catalog:8082`\n- Diffing live `spec.template.spec` against `last-applied-configuration` across all 23 deployments in the namespace flags **only `checkout`**.\n- `product-catalog` listens on 8080 (`PRODUCT_CATALOG_PORT=8080`, containerPort 8080, Service targetPort 8080, endpoint 10.244.110.137:8080); `frontend`, `product-reviews`, `recommendation` all use `PRODUCT_CATALOG_ADDR=product-catalog:8080` — only `checkout` says `8082`.\n\n### Ruled out (checked, healthy)\n- All other 22 deployments running, 0 restarts, all other Services have populated endpoints.\n- `flagd-config`: every feature flag (productCatalogFailure, cartFailure, paymentFailure, adHighCpu, emailMemoryLeak, …) has `defaultVariant: \"off\"` — no chaos flag active.\n- `otel-collector-agent` DaemonSet pods were replaced at 18:59:56 — that is a deliberate `kubectl rollout restart` (pod template annotation `kubectl.kubernetes.io/restartedAt: 2026-12-31T18:59:52Z`), 3/3 ready now; its earlier `opensearch:9200 connection refused` / `cloud not connect to otel-collector` lines are 18:59:4x startup churn, not a fault.\n- Collector agent config is the stock relay config; traces/metrics are flowing to Jaeger/Prometheus.\n\n### Fix (not applied — read-only investigation)\n```bash\nkubectl patch deployment checkout -n astronomy-shop --type=json -p='[\n  {\"op\":\"remove\",\"path\":\"/spec/template/spec/nodeSelector\"},\n  {\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/env/8/value\",\"value\":\"product-catalog:8080\"}]'\n```\n(equivalently: set `PRODUCT_CATALOG_ADDR=product-catalog:8080` and drop the `extra-node` nodeSelector — or label a node `kubernetes.io/hostname=extra-node` if the pin was intentional). After the rollout, `endpoints/checkout` should repopulate and the frontend `ECONNREFUSED 10.96.63.39:8080` errors stop.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 20,
+  "seconds": 104.5,
+  "input_tokens": 1454903,
+  "output_tokens": 12954,
+  "public_cost_usd": 0.0309,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

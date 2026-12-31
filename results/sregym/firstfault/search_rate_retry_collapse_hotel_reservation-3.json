@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "search_rate_retry_collapse_hotel_reservation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The Hotel Reservation app fails on hotel search: frontend /hotels errors at 82% and search at 75%\n  because every /search.Search/Nearby call to rate times out or is rejected. The cause is the rate\n  Deployment's admission control: RATE_BACKEND_QPS_LIMIT=20 (queue RATE_QUEUE_CAPACITY=256)\n  throttles rate to ~20 QPS against a ~40 QPS workload, so requests queue past search's 750 ms\n  deadline and are then rejected with ResourceExhausted.\n\nROOT CAUSE\n\n  hotel-reservation/Deployment/rate\n    The rate Deployment's admission control is configured with RATE_BACKEND_QPS_LIMIT=20 and\n    RATE_QUEUE_CAPACITY=256, so the rate service admits only ~20 requests/s while the workload\n    offers ~40 QPS (consecutive /search.Search/Nearby requests arrive ~25 ms apart, spans:9,\n    spans:19). From the very first second the queue wait grows ~25 ms per request (270 ms at\n    19:27:51.240, spans:6; 744 ms at 19:27:51.716, spans:290) even though the memcached call itself\n    takes 0.15 ms, so calls exceed search's 750 ms deadline (DeadlineExceeded, spans:307) and, once\n    the 256-slot queue is full, rate rejects instantly with ResourceExhausted (0.013 ms, spans:305;\n    839 of 2255 server calls in the last minute, metrics:4180, service_health:8). That is why search\n    fails at 75% and frontend /hotels at 82%.\n\n  Evidence\n    [objects:104] hotel-reservation/Deployment/rate as it was at 19:29:10\n    [changes:51] 19:26:56 hotel-reservation/Deployment/rate created\n    [spans:9] 19:27:51 search /search.Search/Nearby: Unset after 271.0 ms\n    [spans:19] 19:27:51 search /search.Search/Nearby: Unset after 295.0 ms\n    [spans:6] 19:27:51 rate /rate.Rate/GetRates: Unset after 270.0 ms\n    [spans:290] 19:27:51 rate /rate.Rate/GetRates: Unset after 744.0 ms\n    [spans:305] 19:29:24 rate /rate.Rate/GetRates: Error after 0.0 ms\n    [metrics:4180] 19:29:00 traces_span_metrics_calls_total of rate = 839.0\n    [service_health:8] 19:29 rate: 3109 calls, 839 errors\n\nPOSSIBLE FIX, not tried\n\n  Raise RATE_BACKEND_QPS_LIMIT on hotel-reservation/Deployment/rate from 20 to well above the ~40\n  QPS offered load (its memcached call takes ~0.15 ms and the container uses ~20 m of its 1-core CPU\n  limit, so one replica can serve it), or scale rate out past the single 20-QPS-limited replica;\n  optionally shrink RATE_QUEUE_CAPACITY so overload fails fast, and reduce search's\n  RATE_RPC_MAX_ATTEMPTS from 3 so timeouts are not amplified into a retry storm.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its RATE_RPC_MAX_ATTEMPTS=3 with a 750 ms timeout re-sends each failed GetRates up to 3x\n    (objects:113), tripling load on the capped rate service and making recovery impossible, but its\n    errors are caused by rate's 20 QPS cap: even without retries the ~40 QPS offered load exceeds\n    the 20 QPS limit, so the queue would still grow past the 750 ms deadline.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    It only shows a SIGTERM/restart during startup at 19:27:02 (logs:720); rate's DB session\n    initialized fine at 19:27:04 (logs:995) and mongo_rate spans show no errors, and the failure is\n    in rate's in-process admission queue, not its database.\n\n  hotel-reservation/Deployment/consul (symptom)\n    frontend's connection-refused errors to consul occur at 19:26:58 while consul is still starting\n    (logs:274); consul synced its services at 19:26:59 (logs:132) and rate registered at 19:27:04\n    (logs:1012), about 50 s before the first failure at 19:27:54, so this is startup noise.\n\nRead: 453 objects, 759 events and 2,159 log lines, from 19:26:57 to 19:29:30. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 17,
+  "seconds": 180.1,
+  "input_tokens": 968184,
+  "output_tokens": 27800,
+  "public_cost_usd": 0.0345,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "Yes",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 34.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "No"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 78.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "rolling_update_misconfigured_social_network",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  social-network/Deployment/custom-service has 0 of 3 replicas available: its pod template was\n  edited at 19:18:32 to add an init container hang-init running `sleep infinity`, so the main\n  container never starts (all new pods stay in PodInitializing), and the same edit set maxSurge 0% /\n  maxUnavailable 100% so all three previously healthy pods were killed. The rest of Social Network\n  is healthy (all other 52 workloads ready, 0 errors in service_health and spans).\n\nROOT CAUSE\n\n  social-network/Deployment/custom-service\n    At 19:18:32 the Deployment's pod template was edited to add init container hang-init that runs\n    `/bin/sh -c 'sleep infinity'` (changes:125). An init container must exit before the main\n    container starts, so every new pod stays Pending with hang-init running and custom-service-main\n    in PodInitializing (objects:323, events:834-836), and none of the 3 replicas ever becomes ready\n    (objects:127). The same edit set rollingUpdate maxSurge 0% / maxUnavailable 100% (changes:122,\n    changes:123), so the 3 previously healthy old pods were scaled down and killed at once\n    (events:809, events:820, events:813), leaving 0 of 3 available and firing DeploymentNotReady\n    (alerts:1). The identical pod template without the init container had started fine seconds\n    earlier (events:802, events:805, events:808), so the hanging init container is the fault; the\n    aggressive rollout settings only made it a total outage instead of a stuck rollout.\n\n  Evidence\n    [changes:125] 19:18:32 social-network/Deployment/custom-service updated\n    spec.template.spec.initContainers: (not set) -> [{\"command\": [\"/bin/sh\", \"-c\", \"sleep\n    infinity\"], \"image\": \"busybox:1.36\", \"imagePullPolicy\": \"IfNotPresent\", \"name\": \"hang-init\",\n    \"re...\n    [changes:122] 19:18:32 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxSurge: (not recorded) -> 0%\n    [changes:123] 19:18:32 social-network/Deployment/custom-service updated\n    spec.strategy.rollingUpdate.maxUnavailable: (not recorded) -> 100%\n    [objects:127] social-network/Deployment/custom-service as it was at 19:20:32\n    [objects:323] social-network/Pod/custom-service-6fb59b9f68-8cwz9 as it was at 19:20:32\n    [events:836] 19:18:33 Pod/custom-service-6fb59b9f68-8cwz9 Started: Started container hang-init\n    [events:809] 19:18:32 Deployment/custom-service ScalingReplicaSet: Scaled down replica set\n    custom-service-5c68f797 from 3 to 0\n    [alerts:1] 19:19:26 alert DeploymentNotReady: Deployment custom-service in namespace social-\n    network has 0 available replicas.\n    [events:802] 19:18:30 Pod/custom-service-5c68f797-89b9l Started: Started container custom-\n    service-main\n\nPOSSIBLE FIX, not tried\n\n  Remove the hang-init init container from social-network/Deployment/custom-service (i.e. revert\n  spec.template.spec.initContainers to unset, keeping the working custom-service-main container) and\n  restore a sane rollingUpdate such as the default maxSurge 25% / maxUnavailable 25% instead of 0% /\n  100%. The Deployment will then create pods that run custom-service-main directly and return to 3/3\n  available.\n\nNOT THE CAUSE\n\n  social-network/ReplicaSet/custom-service-6fb59b9f68 (symptom)\n    It owns the 3 pods stuck in PodInitializing (objects:377, objects:323) only because it was\n    created from the Deployment template that contains hang-init; it will run normally once the init\n    container is removed.\n\n  social-network/ReplicaSet/custom-service-5c68f797 (symptom)\n    Its 3 healthy pods were scaled to 0 and killed at 19:18:32 (events:809, events:820, events:813,\n    objects:320) as a direct result of the Deployment's maxUnavailable 100% setting combined with\n    the new, never-ready template.\n\n  social-network/Deployment/home-timeline-service (unrelated)\n    The single FailedMount warning (events:688) and MongoDB connect errors at 19:18:10-12 are\n    startup transients; the pod is ready and service_health:4 reports 0 errors at 19:20.\n\n  social-network/Deployment/url-shorten-service (unrelated)\n    Its MongoDB index errors (logs:1561) occurred only while MongoDB was starting and were retried;\n    service_health:18 shows 14 calls and 0 errors at 19:20, and no span failed.\n\nRead: 537 objects, 842 events and 1,668 log lines, from 19:18:09 to 19:20:52. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 193.7,
+  "input_tokens": 355325,
+  "output_tokens": 17161,
+  "public_cost_usd": 0.0191,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

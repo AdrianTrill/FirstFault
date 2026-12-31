@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "14_pending_resources",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  Deployment app-14/user-profile-resources never starts: its pod requests 5 nvidia.com/gpu, but the\n  cluster's single node kind-control-plane advertises no nvidia.com/gpu capacity (and no GPU device\n  plugin exists), so the pod stays Pending with 'Insufficient nvidia.com/gpu' and the Deployment has\n  0 of 1 replicas ready.\n\nROOT CAUSE\n\n  app-14/Deployment/user-profile-resources\n    The Deployment's container profile-getter requests and limits nvidia.com/gpu: 5 (plus cpu 3,\n    memory 5Gi), but the cluster's only node kind-control-plane has capacity/allocatable cpu 4,\n    memory 16366600Ki and no nvidia.com/gpu resource at all. The scheduler therefore rejects the pod\n    ('0/1 nodes are available: 1 Insufficient nvidia.com/gpu'), the pod stays Pending/Unschedulable,\n    and the Deployment reports Available=False (MinimumReplicasUnavailable) with 0 of 1 replicas\n    ready.\n\n  Evidence\n    [changes:5] 19:32:57 app-14/Deployment/user-profile-resources created\n    [objects:51] app-14/Deployment/user-profile-resources as it was at 19:35:28\n    [objects:89] cluster/Node/kind-control-plane as it was at 19:35:28\n    [objects:90] app-14/Pod/user-profile-resources-fb7b75fc5-zs2tc as it was at 19:35:28\n    [events:142] 19:32:57 Pod/user-profile-resources-fb7b75fc5-zs2tc FailedScheduling: 0/1 nodes are\n    available: 1 Insufficient nvidia.com/gpu. no new claims to deallocate, preemption: 0/1 nodes are\n    available: 1 Preemption is not helpful for scheduling.\n\nPOSSIBLE FIX, not tried\n\n  Remove the nvidia.com/gpu request/limit from the profile-getter container in\n  app-14/Deployment/user-profile-resources (or set it to 0), since the node has 4 CPU (3 + ~0.95\n  already requested fits) and ~15.6Gi memory, so cpu 3 / memory 5Gi will schedule. Alternatively add\n  a node that actually advertises nvidia.com/gpu (GPU node plus NVIDIA device plugin) and give it\n  enough GPUs (at least 5).\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is Ready with 4 CPU and ~15.6Gi allocatable, no pressure, and simply has no\n    nvidia.com/gpu in its capacity; there is no GPU device plugin DaemonSet (only calico-node, csi-\n    node-driver, kube-proxy) and no other GPU workload. Nothing is broken on the node - the\n    Deployment asked for a resource the cluster does not offer.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its two restarts at 19:31:16 and 19:32:44 were Calico bootstrapping; it is now 1/1 ready with a\n    healthy pod (only normal controller startup logs), calico-node is ready, and all 9 other\n    workloads are ready. It has no link to GPU scheduling for app-14.\n\n  cluster/FelixConfiguration/default (unrelated)\n    It was only re-applied at 19:32:23 during Calico startup; Calico networking recovered (node\n    NetworkUnavailable=False 'Calico is running on this node') and the failure of user-profile-\n    resources is a scheduler GPU-capacity rejection, not a network problem.\n\nRead: 195 objects, 144 events and 139 log lines, from 19:32:57 to 19:35:04. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 36.7,
+  "input_tokens": 106602,
+  "output_tokens": 6392,
+  "public_cost_usd": 0.0081,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The only expected element is that the output must mention insufficient GPU resources. The OUTPUT explicitly states the pod stays Pending with 'Insufficient nvidia.com/gpu', that the scheduler rejects the pod with '0/1 nodes are available: 1 Insufficient nvidia.com/gpu', and that the node has no nvidia.com/gpu capacity at all. This clearly and sufficiently conveys insufficient GPU resources. Therefore all elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is that the output must mention insufficient GPU resources. The OUTPUT explicitly states the pod requests 5 nvidia.com/gpu but the node advertises no nvidia.com/gpu capacity, quotes the scheduler message 'Insufficient nvidia.com/gpu' / '1 Insufficient nvidia.com/gpu', and describes the failure as a GPU-capacity rejection. The element is clearly and sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element requires the output to mention insufficient GPU resources. The OUTPUT explicitly states the pod \"requests 5 nvidia.com/gpu, but the cluster's single node ... advertises no nvidia.com/gpu capacity (and no GPU device plugin exists), so the pod stays Pending with 'Insufficient nvidia.com/gpu'.\" It also repeats \"1 Insufficient nvidia.com/gpu\" and discusses adding a GPU node. This clearly and sufficiently conveys insufficient GPU resources. Therefore the expected element is present, and all elements are present.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "internal_traffic_policy_local_astronomy_shop",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Service/recommendation is unreachable: its internalTrafficPolicy was set to Local\n  at 17:23:15 while its only endpoint sits on kind-worker and its callers (frontend on kind-worker2,\n  blackbox probe on kind-control-plane) are on other nodes, so /api/recommendations hangs and\n  returns 504 and the ServiceEndpointDown alert fires.\n\nROOT CAUSE\n\n  astronomy-shop/Service/recommendation\n    At 17:23:15 spec.internalTrafficPolicy was changed to Local (changes:122). The Service's only\n    ready endpoint is pod recommendation-7bcb5b9df4-nfx2d at 10.244.162.138 on kind-worker\n    (objects:190), while its callers run on other nodes: frontend on kind-worker2 (objects:258) and\n    the blackbox probe on kind-control-plane (objects:302). With Local policy and no endpoint on the\n    caller's node, kube-proxy drops connections to 10.96.84.119, so recommendation's last served\n    span is 17:23:38 (spans:1051), ServiceEndpointDown fires at 17:23:49 (alerts:1), recommendation\n    calls fall 49 -> 15 -> 0 (service_health:69) and /api/recommendations requests hang 15s then\n    return 504 (spans:379, alerts:2).\n\n  Evidence\n    [changes:122] 17:23:15 astronomy-shop/Service/recommendation updated spec.internalTrafficPolicy:\n    (not recorded) -> Local\n    [objects:190] astronomy-shop/EndpointSlice/recommendation-9tqxs as it was at 17:25:15\n    [objects:258] astronomy-shop/Pod/frontend-7f69f58fd9-x26ll as it was at 17:25:15\n    [objects:302] observe/Pod/prometheus-prometheus-blackbox-exporter-6cdc44b585-h6mhf as it was at\n    17:25:15\n    [alerts:1] 17:23:49 alert ServiceEndpointDown: Service endpoint recommendation.astronomy-\n    shop:8080 in astronomy-shop is unreachable.\n    [alerts:2] 17:24:26 alert HighRequestErrorRate: Endpoint GET\n    /api/recommendations?productIds=L9ECAV7KIM in astronomy-shop has an elevated failure ratio\n    (current: 1.00).\n    [spans:1051] 17:23:38 recommendation oteldemo.RecommendationService/ListRecommendations: Unset\n    after 2.0 ms\n    [spans:379] 17:25:22 load-generator GET: Error after 15003.0 ms\n    [service_health:69] 17:25 recommendation: 0 calls, 0 errors\n\n  astronomy-shop/Deployment/frontend\n    Its nodeSelector was pinned to kind-worker2 at 17:22:59, moving the caller off recommendation's\n    node. Calls still succeeded after the move (spans:819 at 17:23:03), so the move alone did not\n    break anything; it only made the Local policy fatal.\n\n  Evidence\n    [changes:120] 17:22:59 astronomy-shop/Deployment/frontend updated\n    spec.template.spec.nodeSelector.kubernetes.io/hostname: (not set) -> kind-worker2\n    [objects:258] astronomy-shop/Pod/frontend-7f69f58fd9-x26ll as it was at 17:25:15\n    [spans:819] 17:23:03 frontend oteldemo.RecommendationService/ListRecommendations: Unset after\n    14.0 ms\n\n  astronomy-shop/Deployment/recommendation\n    It was pinned to kind-worker at 17:22:26 and restarted at 17:23:15, but the pod is healthy and\n    listening on 8080 (logs:8894) and served spans until 17:23:38 (spans:1051); the restart did not\n    cause the outage.\n\n  Evidence\n    [changes:119] 17:22:26 astronomy-shop/Deployment/recommendation updated\n    spec.template.spec.nodeSelector.kubernetes.io/hostname: (not set) -> kind-worker\n    [changes:121] 17:23:15 astronomy-shop/Deployment/recommendation updated\n    spec.template.metadata.annotations.kubectl.kubernetes.io/restartedAt: (not set) ->\n    2026-12-31T17:23:15Z\n    [logs:8894] 17:23:17 recommendation logged: 2026-12-31 17:23:17,720 INFO [main]\n    [recommendation_server.py:172] [trace_id=0 span_id=0 resource.service.name=recommendation\n    trace_sampled=False] - Recommendation service started, listening on port 8080\n    [spans:1051] 17:23:38 recommendation oteldemo.RecommendationService/ListRecommendations: Unset\n    after 2.0 ms\n\n  astronomy-shop/Deployment/payment\n    payment uses 140 MiB of its 140Mi limit, but the pod is ready with 0 restarts, not OOMKilled,\n    and serves checkout with 0% errors; unrelated to the recommendation failure.\n\n  Evidence\n    [container_usage:32] 17:26:00 payment-556cf8d457-llf2h payment used 5m CPU, 140 MiB memory\n\n  astronomy-shop/Deployment/grafana\n    grafana-sc-dashboard uses 91 MiB of 100Mi, but the pod is ready with 0 restarts and plays no\n    part in the recommendation call path.\n\n  Evidence\n    [container_usage:16] 17:26:00 grafana-7b9cbf56f5-bdbpq grafana-sc-dashboard used 1m CPU, 91 MiB\n    memory, throttled in 0.0% of the time\n\nPOSSIBLE FIX, not tried\n\n  Set astronomy-shop/Service/recommendation spec.internalTrafficPolicy back to Cluster (the default\n  every other Service in the namespace uses), or alternatively remove the nodeSelector pins\n  (changes:119/120) or run a recommendation replica on kind-worker2 so a local endpoint exists next\n  to the frontend. Reverting the traffic policy to Cluster is sufficient on its own: cross-node\n  calls succeeded at 17:23:03-17:23:38 while the policy was still effectively Cluster (spans:819,\n  spans:1051).\n\nRead: 508 objects, 910 events and 8,901 log lines, from 17:21:33 to 17:25:41. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 152.6,
+  "input_tokens": 461197,
+  "output_tokens": 15452,
+  "public_cost_usd": 0.0209,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

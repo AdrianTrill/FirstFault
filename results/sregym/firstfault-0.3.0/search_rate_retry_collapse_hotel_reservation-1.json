@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "search_rate_retry_collapse_hotel_reservation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/rate is capped at 20 requests/s by RATE_BACKEND_QPS_LIMIT=20 while\n  the workload sends ~40 requests/s, so its queue backs up past search's 750ms deadline and then\n  overflows: rate returns ResourceExhausted (0.01-0.03ms rejections), and search retries 3x, leaving\n  search at 64% and frontend at 55% errors.\n\nROOT CAUSE\n\n  hotel-reservation/Deployment/rate\n    rate runs with RATE_BACKEND_QPS_LIMIT=20 and RATE_QUEUE_CAPACITY=256, capping it at 20\n    requests/s (its queue drains at exactly 20/s: 268->743ms spans complete every 50ms, and the\n    0.2ms memcached call starts 268ms after the server span). The workload offers ~40 req/s\n    (requests 25ms apart, all successful, no retries), so queue wait grows past search's 750ms\n    deadline; search's retries then overflow the 256-deep queue and rate rejects instantly with\n    ResourceExhausted (0.01-0.03ms error spans), which takes search to 64% and frontend to 55%\n    errors.\n\n  Evidence\n    [objects:99] hotel-reservation/Deployment/rate as it was at 20:34:49\n    [changes:58] 20:31:59 hotel-reservation/Deployment/rate created\n    [metrics:4659] 20:34:00 rate_backend_qps_limit of = 20.0\n    [metrics:4661] 20:34:00 rate_queue_capacity of = 256.0\n    [spans:188] 20:33:30 rate /rate.Rate/GetRates: Unset after 268.0 ms\n    [spans:187] 20:33:30 rate memcached_get_multi_rate: Unset after 0.0 ms\n    [spans:473] 20:33:31 rate /rate.Rate/GetRates: Unset after 743.0 ms\n    [spans:2] 20:34:46 rate /rate.Rate/GetRates: Error after 0.0 ms\n    [spans:5] 20:34:45 search /rate.Rate/GetRates: Error after 750.0 ms\n    [objects:108] hotel-reservation/Deployment/search as it was at 20:34:49\n    [logs:1113] 20:33:33 search logged: \u001b[90m2026-12-31T20:33:33Z\u001b[0m \u001b[31mWRN\u001b[0m\n    \u001b[1mservices/search/server.go:252\u001b[0m\u001b[36m >\u001b[0m downstream request failed\n    \u001b[36mdependency=\u001b[0mrate \u001b[36mgrpc_code=\u001b[0mDeadlineExceeded\n    [service_health:8] 20:34 rate: 2573 calls, 761 errors\n    [service_health:12] 20:34 search: 3490 calls, 2240 errors, p95 2500.0 ms\n    [service_health:2] 20:34 frontend: 2012 calls, 1116 errors, p95 2500.0 ms\n\nPOSSIBLE FIX, not tried\n\n  Raise RATE_BACKEND_QPS_LIMIT on hotel-reservation/Deployment/rate from 20 to at least the observed\n  ~40 req/s arrival rate (e.g. 200, or a value with several times headroom; the pod uses only 26m of\n  its 1-CPU limit and the Mongo/memcached backend answers in under 1ms). Also keep\n  RATE_QUEUE_CAPACITY=256 and consider keeping search's 750ms timeout/3 retries, which will no\n  longer trigger once rate's queue drains at line rate.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its retries (RATE_RPC_MAX_ATTEMPTS=3, RATE_RPC_TIMEOUT_MS=750, objects:108) do amplify load\n    ~2.2x (2031 GetRates attempts for 912 Nearby requests) and keep the queue full, but they only\n    fire because rate times out / returns ResourceExhausted; in the 20:33:30 window there were no\n    retries yet and rate was already saturated at 40 req/s vs its 20 req/s cap (spans:188..473).\n    Raising rate's limit removes the failures, so search is not a root cause.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The backend is healthy: mongo_rate client spans are under 1ms (only 5 of 121 warm-window rate\n    calls even hit Mongo, spans:188/187), the mongod logs show normal index build, auth and\n    WiredTiger checkpoints, and the rate container uses 26m of 1 CPU with 0 throttling while blocked\n    on its own limiter.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The 20:28:43 edit only raised livenessProbe.timeoutSeconds from 1 to 10 (changes:2); the pod is\n    Ready with 0 restarts and nothing in hotel-reservation depends on it (the failing chain is\n    frontend->search->rate).\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    Setting spec.disabled to false at 20:28:04 (changes:1) restored Calico networking during\n    bootstrap; all pods are running and cross-node gRPC calls (frontend on kind-worker -> search on\n    kind-worker3 -> rate on kind-worker2) succeed.\n\nRead: 456 objects, 705 events and 2,079 log lines, from 20:32:05 to 20:34:52. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 217.5,
+  "input_tokens": 743154,
+  "output_tokens": 38709,
+  "public_cost_usd": 0.042,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 45.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "Yes",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 45.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/orders-validator is stalled: at 20:34:39 its consumer hit a malformed\n  (truncated JSON) record at offset 20 of the orders-fulfillment topic, paused the partition and\n  never resumed, so no order published by order-stream since 20:34:36 is validated into orders-\n  processed. The seeded bad record and the script-written 15-second \"remains paused\" lines look\n  staged.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/orders-validator\n    orders-validator's consumer script (ConfigMap orders-pipeline-scripts, created in changes:126)\n    treats a parse failure as fatal: at offset 20 of orders-fulfillment it reads a truncated JSON\n    record (\"Expecting value: line 1 column 35 (char 34)\", logs:4981) and pauses the partition\n    forever (\"partition processing paused at offset=20\", logs:4982, then \"partition remains paused\n    at offset=20\" every 15s through 20:36:39, logs:4990) instead of skipping it. Every order order-\n    stream publishes after 20:34:36 (logs:4896, 63 lines to 20:36:40) is therefore never validated\n    into orders-processed; the truncated seed record and the scripted periodic pause lines look\n    staged (a drill).\n\n  Evidence\n    [changes:126] 20:34:32 astronomy-shop/ConfigMap/orders-pipeline-scripts created\n    [changes:128] 20:34:38 astronomy-shop/Deployment/orders-validator created\n    [logs:4981] 20:34:39 orders-validator logged: 2026-12-31 20:34:39,684 ERROR record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)\n    [logs:4982] 20:34:39 orders-validator logged: 2026-12-31 20:34:39,684 ERROR partition processing\n    paused at offset=20\n    [logs:4990] 20:36:39 orders-validator logged: 2026-12-31 20:36:39,696 ERROR partition remains\n    paused at offset=20\n    [logs:4896] 20:34:36 order-stream logged: 2026-12-31 20:34:36,313 INFO published order_id=ORD-\n    CCBCCE65BC26\n\nPOSSIBLE FIX, not tried\n\n  Remove or dead-letter the malformed record at offset 20 of orders-fulfillment (e.g. reset the\n  orders-validator consumer group to offset 21, or delete and re-produce the record) and change\n  consumer.py in ConfigMap orders-pipeline-scripts to log and skip unparseable records (commit the\n  offset) instead of pausing the partition forever; the validator then resumes at offset 21.\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    After its 20:34:07 restart (changes:121, same config checksum) all three agents fail the\n    kubeletstats receiver every 20s with x509 \"cannot validate certificate for <node IP> because it\n    doesn't contain any IP SANs\" (logs:5582, logs:5597, 24 lines through 20:36:37) because the\n    receiver scrapes the node IP:10250 without insecure_skip_verify and kind's kubelet serving cert\n    carries no IP SAN. That only stops node/kubelet metric scraping; no service depends on it and no\n    application error or latency follows.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    The pod is Ready with 0 restarts and stays under its limits (container_usage:18 91 of 100Mi,\n    container_usage:17 88 of 100Mi); the only log lines are startup provisioning warnings\n    (logs:3082, logs:3120, logs:3124) and a transient readiness failure at 20:33:55 (events:745)\n    during start. Nothing fails because of it.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    changes:2 raised livenessProbe.timeoutSeconds from 1 to 10 before the pod started; the\n    replacement pod is Ready with 0 restarts (objects:314), nothing depends on it and no workload\n    reports a volume problem.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    changes:1 sets spec.disabled to false, the normal state of the Calico default pool during\n    bootstrap; pods obtained addresses and every EndpointSlice is ready, so it plays no part in the\n    failure.\n\nRead: 506 objects, 780 events and 9,327 log lines, from 20:32:17 to 20:36:41. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 38,
+  "seconds": 386.9,
+  "input_tokens": 4129931,
+  "output_tokens": 56910,
+  "public_cost_usd": 0.0838,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 67.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

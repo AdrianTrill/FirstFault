@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "search_rate_retry_collapse_hotel_reservation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/search is the failing Deployment: 927 rate RPCs end in\n  DeadlineExceeded and 64% of its requests error (frontend inherits 55%). The cause is search's own\n  retry policy (RATE_RPC_MAX_ATTEMPTS=3, RATE_RPC_TIMEOUT_MS=750): it re-sends each timed-out\n  /rate.Rate/GetRates call, issuing ~2.4 rate calls per request, which keeps rate's 20 QPS limiter\n  (RATE_BACKEND_QPS_LIMIT=20) permanently full so calls end in DeadlineExceeded or instant\n  ResourceExhausted - a self-sustaining overload.\n\nROOT CAUSE\n\n  hotel-reservation/Deployment/search\n    search retries every /rate.Rate/GetRates call that hits its 750 ms deadline up to 3 times\n    (RATE_RPC_TIMEOUT_MS=750, RATE_RPC_MAX_ATTEMPTS=3, 50 ms x2 backoff, jitter 0.2), so it sends\n    ~2-2.4 rate calls per search request (29 of 62 sampled traces make 3 GetRates calls, 26 make 1).\n    The re-sent calls have already been counted by rate, so the queue never drains: search logs 927\n    'downstream request failed dependency=rate grpc_code=DeadlineExceeded' warnings, search is at\n    64% errors and its caller frontend at 55%.\n\n  Evidence\n    [objects:108] hotel-reservation/Deployment/search as it was at 20:34:49\n    [logs:1113] 20:33:33 search logged: \u001b[90m2026-12-31T20:33:33Z\u001b[0m \u001b[31mWRN\u001b[0m\n    \u001b[1mservices/search/server.go:252\u001b[0m\u001b[36m >\u001b[0m downstream request failed\n    \u001b[36mdependency=\u001b[0mrate \u001b[36mgrpc_code=\u001b[0mDeadlineExceeded\n    [spans:5] 20:34:45 search /rate.Rate/GetRates: Error after 750.0 ms\n    [spans:167] 20:34:52 search /rate.Rate/GetRates: Error after 0.0 ms\n    [service_health:12] 20:34 search: 3490 calls, 2240 errors, p95 2500.0 ms\n    [service_health:2] 20:34 frontend: 2012 calls, 1116 errors, p95 2500.0 ms\n    [metrics:4667] 20:34:00 search_rate_attempts_total of = 141.0\n\nPOSSIBLE FIX, not tried\n\n  On hotel-reservation/Deployment/search set RATE_RPC_MAX_ATTEMPTS from 3 to 1 (or bound retries\n  with a retry budget) so a GetRates call that has already consumed its 750 ms deadline is not re-\n  sent, which stops the ~2.4x amplification into rate. As hardening, raise rate's\n  RATE_BACKEND_QPS_LIMIT above the ~20 req/s offered load and lower RATE_QUEUE_CAPACITY from 256\n  (256/20 QPS = 12.8 s of queue, far beyond the caller's 750 ms deadline) so queueing cannot outlive\n  the deadline.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/rate (symptom)\n    Its 20 QPS limiter (RATE_BACKEND_QPS_LIMIT=20, metrics:4659) and 256-slot queue (metrics:4661)\n    are only saturated because search re-sends failed GetRates calls: rate's errors are instant\n    ResourceExhausted rejections (spans:2, 761 of 2573 calls, service_health:8). Before the retries\n    started, at 20:33:30, rate served 18 req/s with 0 rejections and ~480 ms latency (spans in that\n    window, max 688 ms) - inside the 20 QPS limit and inside the 750 ms deadline - so without the\n    repeats it would not be overloaded.\n\n  hotel-reservation/Deployment/frontend (symptom)\n    Its 1116 errors of 2012 calls (55.5%) and ~1.9 s latency (service_health:2) are its\n    /search.Search/Nearby calls failing (58% in the traces); its container env carries no retry or\n    timeout setting (changes:46), so it only propagates search's failures.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The only recorded edit near the failure window is livenessProbe.timeoutSeconds 1 -> 10\n    (changes:2), which makes the probe more lenient; the pod is Ready with 0 restarts (objects:135)\n    and the hotel-reservation PVCs/PVs were all provisioned, so it cannot cause the gRPC\n    DeadlineExceeded errors.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    spec.disabled was set to false (pool enabled) at 20:28:04 (changes:1), before hotel-reservation\n    was created; all pods have 10.244.x addresses and geo/profile/reservation gRPC calls succeed in\n    under 1 ms, so pod networking is healthy.\n\nRead: 456 objects, 705 events and 2,079 log lines, from 20:32:05 to 20:34:52. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 36,
+  "seconds": 534.4,
+  "input_tokens": 2773723,
+  "output_tokens": 128986,
+  "public_cost_usd": 0.1257,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

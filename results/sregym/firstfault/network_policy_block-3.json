@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "network_policy_block",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The recommendation Deployment in hotel-reservation is unreachable: a NetworkPolicy named deny-all-\n  recommendation, created at 16:24:23, selects the recommendation pod and denies all ingress and\n  egress (policyTypes Ingress+Egress with no rules). That blocks the frontend's GetRecommendations\n  gRPC calls (~24.6% of frontend calls error, 4480/18241) and the blackbox probe\n  (ServiceEndpointDown on recommendation.hotel-reservation:8085 from 16:24:49), while the\n  recommendation pod itself stays Ready and registered in Consul.\n\nROOT CAUSE\n\n  hotel-reservation/NetworkPolicy/deny-all-recommendation\n    The NetworkPolicy deny-all-recommendation, created at 16:24:23, selects the recommendation pod\n    (io.kompose.service=recommendation) and declares policyTypes Ingress and Egress with no ingress\n    or egress rules, so it drops all traffic to and from the recommendation pod\n    (10.244.110.174:8085). Because of it the frontend's\n    /recommendation.Recommendation/GetRecommendations client span errors climb from 401 to 2641\n    while its success count stays frozen at 23, recommendation emits no server spans, the blackbox\n    probe fires ServiceEndpointDown on recommendation.hotel-reservation:8085 from 16:24:49, and the\n    frontend records 4480 errors out of 18241 calls (24.56%).\n\n  Evidence\n    [changes:90] 16:24:23 hotel-reservation/NetworkPolicy/deny-all-recommendation created\n    [objects:203] hotel-reservation/NetworkPolicy/deny-all-recommendation as it was at 16:26:23\n    [objects:245] hotel-reservation/Pod/recommendation-86cf75495d-rjfk2 as it was at 16:26:23\n    [alerts:1] 16:24:49 alert ServiceEndpointDown: Service endpoint recommendation.hotel-\n    reservation:8085 in hotel-reservation is unreachable.\n    [metrics:3687] 16:26:30 traces_span_metrics_calls_total of frontend = 2641.0\n    [metrics:3690] 16:26:30 traces_span_metrics_calls_total of frontend = 23.0\n    [service_health:2] 16:26 frontend: 18241 calls, 4480 errors, p95 5.0 ms\n    [logs:1109] 16:24:18 recommendation logged: \u001b[90m2026-12-31T16:24:18Z\u001b[0m \u001b[32mINF\u001b[0m\n    \u001b[1mservices/recommendation/server.go:97\u001b[0m\u001b[36m >\u001b[0m Successfully registered in consul\n\nPOSSIBLE FIX, not tried\n\n  Delete the NetworkPolicy hotel-reservation/deny-all-recommendation (or give it real rules: an\n  ingress rule allowing the frontend/blackbox/other hotel-reservation pods to port 8085, and an\n  egress rule allowing DNS, consul:8500 and mongodb-recommendation:27017). The recommendation\n  Deployment needs no change - it was serving normally before the policy was applied. Note the\n  failure-admin-geo/rate configmaps mounted at /scripts were never executed and are not part of this\n  fault; the naming (failure-admin-*, deny-all-recommendation) suggests a staged drill.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The failure-admin-rate configmap was only mounted at /scripts (changes:78, changes:79); nothing\n    executed those revoke/dropUser scripts (no such log lines exist) and rate serves 6810 calls with\n    0 errors in the same period (service_health:8), with admin authentication still succeeding\n    (logs:896).\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The failure-admin-geo configmap was only mounted at /scripts (changes:76, changes:77); no script\n    ran and geo serves 3406 calls with 0 errors (service_health:4), so it has no share in the\n    recommendation outage.\n\n  hotel-reservation/Deployment/frontend (symptom)\n    Its 16:24:23 restart (changes:89) is harmless: the new pod started cleanly and resolved srv-\n    recommendation via Consul (logs:323). Its errors are confined to the GetRecommendations span\n    (metrics:3663, metrics:3664), i.e. caused by the recommendation pod being unreachable.\n\n  hotel-reservation/Deployment/recommendation (symptom)\n    The pod is Running/Ready with 0 restarts, registered in Consul at 16:24:18 (logs:1109), and its\n    endpoint is still ready and serving (objects:156). It is healthy but isolated by the\n    NetworkPolicy, which is why it receives no traffic and emits no server spans.\n\nRead: 462 objects, 886 events and 1,167 log lines, from 16:24:10 to 16:26:21. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 208.6,
+  "input_tokens": 498214,
+  "output_tokens": 15775,
+  "public_cost_usd": 0.0237,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

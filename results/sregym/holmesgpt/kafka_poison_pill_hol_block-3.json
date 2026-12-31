@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `orders-validator` (deployment `orders-validator`, pod `orders-validator-6d49bfb98d-clkkv`, consumer group `orders-validator`) reading Kafka topic `orders-fulfillment` from the in-cluster broker `kafka:9092`.\n\n**Root cause:** a single **poison-pill record at `orders-fulfillment` partition 0, offset 20** — a truncated JSON payload — combined with `orders-validator`'s error handling, which parks the partition forever instead of skipping/DLQ-ing the record. The partition is head-of-line blocked, so nothing after offset 20 is ever processed.\n\n### Evidence\n\n1. Kafka record dump (offset 20 is 34 bytes, JSON cut off mid-object, no value/closing brace):\n```\nOffset:19  {\"order_id\": \"ORD-100019\", \"amount\": 6}\nOffset:20  {\"order_id\":\"ORD-100020\",\"amount\":\nOffset:21  {\"order_id\": \"ORD-11F964ECB180\", \"amount\": 4}\n```\n2. Validator logs (`orders-validator-6d49bfb98d-clkkv`):\n```\n17:05:13,409 ERROR record validation failed at offset=20: Expecting value: line 1 column 35 (char 34)\n17:05:13,409 ERROR partition processing paused at offset=20\n17:05:28,411 / 17:05:43,414 / … 17:08:58,440 ERROR partition remains paused at offset=20   (still repeating)\n```\nOffsets 0–19 processed fine (`ORD-100000`…`ORD-100019`, committed_offset=20). The JSON error column (char 34) matches the truncated 34-byte payload exactly.\n\n3. Pipeline is stalled, backlog growing: `orders-fulfillment:0` end offset = 48, `orders-processed:0` = 20 (validator commits `offset+1` and only after a successful produce to `orders-processed`). Meanwhile `order-stream` keeps producing every 2 s (`17:08:59 published order_id=ORD-56DD6053B9A7`, `17:09:01 ORD-45F371C01D6E`), so lag grows monotonically.\n\n4. The bad record was **not** produced by `order-stream`: ConfigMap `orders-pipeline-scripts` (`producer.py`) emits `json.dumps({\"order_id\": …, \"amount\": …})`, and its records begin at **offset 21** (first `published order_id=ORD-11F964ECB180` at 17:05:08 = offset 21). Offsets 0–20 (`ORD-100000`…`ORD-100020`) are pre-existing seeded records — the corrupt one came in before, i.e. no in-cluster K8s object is the producer.\n\n5. Code defect (`consumer.py` in `orders-pipeline-scripts`): on exception it logs and enters `while not _shutdown: time.sleep(1)` — no commit, no skip, no DLQ — so one bad record halts the whole partition permanently.\n\n### Also observed (not the app fault)\n\n- **Kafka pod restarts:** `kafka-6fb5bb8f77-b6x55` restartCount 0→1 between 17:05:51–17:06:51 and 1→2 between 17:06:51–17:07:03, `Reason: OOMKilled`, exit 137 (limit 1Gi, steady-state 481Mi). These coincide exactly with my own `kubectl exec` Kafka CLI invocations (JVM + OTel javaagent) inside that container — **most likely self-inflicted by the investigation**, not an application defect.\n- **Consequent, transient:** during 17:06:48–17:08:48 checkout's Kafka publish failed — trace span `publish orders` (service `checkout`, `messaging.destination.name=orders`) `otel.status_description='kafka: client has run out of available brokers to talk to: dial tcp 10.96.140.31:9092: connect: connection refused'`, then `'circuit breaker is open'`; `/api/checkout` went from ~30–120 ms to 15 s → `frontend-proxy` **504 Gateway Timeout**, locust `fail_ratio` 6–12%. Checkout was healthy before the restart.\n- `otel-collector-agent-*`: `kubeletstats` x509 \"doesn't contain any IP SANs\" errors on all 3 agent pods (also on the pre-rollout pods) — pre-existing kind-cluster quirk; plus 17:04:3x–17:04:45 start-up `connection refused` to `otel-collector`/`opensearch:9200` during the rollout.\n- 17:04:09–17:04:34 `frontend` `14 UNAVAILABLE … ECONNREFUSED` = backends still starting after the 17:03:58 rollout; none since.\n\n### Checked, healthy\nAll 29 pods in `astronomy-shop` Running/Ready with 0 restarts except Kafka; no firing alerts; product-catalog, cart (+valkey), currency, shipping, quote, payment, email, recommendation, product-reviews, ad, llm, fraud-detection, flagd, postgresql all serving normally (traces show successful spans, e.g. `ProductCatalogService/GetProduct`, `PaymentService/Charge`, `CartService/GetCart`); `orders-fulfillment`/`orders-processed` are the only stalled path.\n\n### Suggested fix\n1. Unblock: reset the group past the bad record — `kafka-consumer-groups.sh --group orders-validator --reset-offsets --to-offset 21 --topic orders-fulfillment:0 --execute` (or `kafka-delete-records` up to offset 21), then restart/scale the consumer.\n2. Fix `consumer.py`: on deserialization/validation failure log, send the raw payload to a DLQ topic, `commit()` and continue — never pause forever.\n3. Prevent: producer-side schema validation before produce; alert on consumer-group lag / \"partition remains paused\".",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 34,
+  "seconds": 239.2,
+  "input_tokens": 3171109,
+  "output_tokens": 22514,
+  "public_cost_usd": 0.0549,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "mutating_webhook_resource_limits_social_network",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n### Faulty component\n**`nginx-thrift`** (the `nginx-web-server` service — the OpenResty/Thrift API gateway, nginx-thrift deployment/pod, order `nginx-thrift-65f656c999-gtjls` in `social-network`) — CPU/memory sizing of its Pod spec.\n\n### Root cause\nThe `nginx-thrift` container is running with a **16Mi memory limit (and 16Mi request)** — expressed as `limits.memory: 16Mi` on the running pod (verified: `container_spec_memory_limit_bytes{container=\"nginx-thrift\"} = 16777216`). That is far too small for OpenResty: `nginx.conf` in the `nginx-thrift` ConfigMap uses `worker_processes auto`, so on the 8‑CPU kind nodes it spawns **8 workers** (log evidence: worker PIDs 15,16,17,18,19,20,21,22 all dying at the same second), each loading LuaJIT + lua-thrift + the Jaeger OpenTracing plugin. Master + 8 workers cannot fit in a 16Mi cgroup, so during startup/first requests the workers abort (`worker process 21 exited on signal 11 (core dumped)` — allocation failure) and the kernel then **OOM-kills the container (exit code 137, reason `OOMKilled`)**.\n\nThe Pod was created at 16:44:23 with the 16Mi spec; the Deployment/ReplicaSet template (`nginx-thrift-65f656c999`) has since been changed back to `requests: 128Mi / limits: 256Mi`, but the existing pod keeps its original 16Mi spec, so it stays in the crash loop. (All 26 other deployments have no memory limits at all — 16Mi is unique to this workload.)\n\n### Evidence\n| Evidence | Detail |\n|---|---|\n| Container termination | `nginx-thrift-65f656c999-gtjls`, container `nginx-thrift`: `lastState.terminated.reason: OOMKilled`, `exitCode: 137` (finished 16:46:34Z, started 16:46:30Z — dies in ~4–12 s each time). Current state: `CrashLoopBackOff` (`back-off 1m20s`), `restartCount: 4` and rising |\n| kube-state-metrics | only `nginx-thrift` has `kube_pod_container_status_restarts_total > 0` (2→4); `kube_pod_container_status_last_terminated_reason{reason=\"OOMKilled\"} = 1`; **all other 26 deployments' containers = 0 restarts** |\n| Node/kubelet events | `Warning BackOff kubelet Back-off restarting failed container nginx-thrift`; deployment condition `Available=False, MinimumReplicasUnavailable` since 16:45:12Z |\n| nginx logs (Loki, last 30 min) | `16:44:10 ... worker process 15/20/21 exited on signal 11 (core dumped)`; `16:44:23 ... worker process 15,16,17,18,19,20,21,22 exited on signal 11 (core dumped)` |\n| Memory limit | `container_spec_memory_limit_bytes = 16777216` (16Mi) vs Deployment template `requests 128Mi / limits 256Mi` |\n| Health probes | `probe_success{instance=\"nginx-thrift.social-network:8080\"} = 0`; **every other blackbox target (12 services) = 1** |\n| Load generator (wrk2-job logs) | `unable to connect to 10.96.198.164:8080 Connection refused` (16:45:24–16:45:36); round at 16:45:22 = `0 requests in 10.01s`; 16:45:47 = `257 requests in 10.01s`, `Socket errors: connect 0, read 386, write 9635, timeout 9`; throughput collapse 102.38 req/s (16:45:11) → 25.69 req/s |\n| Traces (Jaeger, 30 min) | 76 sampled client spans at `nginx-web-server` with `http.status_code 200` before the crash; no error tags; dependency graph complete across compose-post/user/text/url-shorten/user-mention/media/social-graph/timelines |\n\n### Impact (observed, per entity)\n- **Affected**: `nginx-thrift` / `nginx-web-server` — `OOMKilled` (exit 137), `CrashLoopBackOff`, 4 restarts, blackbox probe failing, serving `Connection refused`.\n- **Impact on the app entry point**: the wrk2 load generator (client, not part of the app) saw thousands of socket write/read errors and ~0 successful requests per 10 s round.\n- **Checked, healthy**: `compose-post-service`, `home-timeline-service`, `media-frontend`, `media-service`, `post-storage-service`, `social-graph-service`, `text-service`, `unique-id-service`, `url-shorten-service`, `user-mention-service`, `user-service`, `user-timeline-service` (probe_success=1), plus all mongodb/redis/memcached pods (restartCount 0, no error logs). No downstream service is failing.\n- **Changed during the window for another reason**: the Deployment-level rollout of `nginx-thrift` (RS `68bc7d94df` → `65f656c999`, `ScaledUp`/`ScaledDown` from the deployment controller at 16:43:59–16:44:10) — that rollout is what introduced the 16Mi pod template; it is not node pressure (no node conditions, other pods on `kind-worker3` unaffected).\n\n### Fix\nGive the gateway enough memory. The Deployment template already carries `requests: 128Mi / limits: 256Mi`, but the running pod `nginx-thrift-65f656c999-gtjls` was created from the 16Mi template and keeps crash-looping. Recreate it so it picks up the correct limit:\n\n```\nkubectl delete pod nginx-thrift-65f656c999-gtjls -n social-network     # or: kubectl rollout restart deployment nginx-thrift -n social-network\n```\n\nThen confirm `container_spec_memory_limit_bytes{container=\"nginx-thrift\"} = 268435456` (256Mi), `restartCount` stops increasing, `probe_success{instance=\"nginx-thrift.social-network:8080\"} = 1`, and the wrk2 rounds stop reporting socket errors. (If 16Mi had to be kept for some reason, `worker_processes` in the `nginx-thrift` ConfigMap would have to be lowered from `auto` to 1–2 instead — but 128Mi/256Mi is the value the Deployment declares.)",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 26,
+  "seconds": 166.2,
+  "input_tokens": 2083750,
+  "output_tokens": 17939,
+  "public_cost_usd": 0.038,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 44.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "No",
+          "D3-Q2": "No",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 22.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "No",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 22.0,
+      "checklists": [
+        {
+          "D1-Q1": "No",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "No",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "No",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

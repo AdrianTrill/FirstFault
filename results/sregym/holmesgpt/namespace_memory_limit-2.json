@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "namespace_memory_limit",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** the `search` Deployment (`hotel-reservation`) — specifically its Pod template, in combination with the namespace `ResourceQuota` `memory-limit-quota`. `search` currently has **0/1 ready replicas and no pod at all**, so `service/search` has **no endpoints** (checked: `endpoints/search <none>`).\n\n### Root cause\n\nThe namespace-scoped `ResourceQuota memory-limit-quota` (created 2026-12-31T19:42:10Z, `hard: memory: 1Gi`, tracked via `kube_resourcequota_created`=1798746130) requires every container in a *newly created* pod to declare a memory request. Every one of the 19 Deployments in `hotel-reservation` (including `search`) specifies **only CPU**:\n\n```\nsearch: hotel-reserv-search requests={\"cpu\":\"100m\"} limits={\"cpu\":\"1\"}    # no memory\n```\n\nConsequently, when the existing `search-567bb6c4b8-f55xb` pod was terminated at 19:42:10Z (`kubelet: Killing … Stopping container hotel-reserv-search`), the ReplicaSet could not create its replacement:\n\n```\nWarning FailedCreate replicaset-controller: Error creating: pods \"search-567bb6c4b8-h5x8f\" is forbidden:\nfailed quota: memory-limit-quota: must specify memory for: hotel-reserv-search\n```\n\nDeployment `search` status: `ReplicaFailure=True` (message as above), `MinimumReplicasUnavailable`, `unavailableReplicas: 1`, RS `search-567bb6c4b8` reports `replicas: 0`. There is no `LimitRange` in the namespace to supply a default memory request, so pod creation fails permanently and retries keep failing (events continue through 19:42:51Z).\n\n### Evidence of user-facing impact\n\n- Pods: 18/19 deployments fully ready; only `search` has `READY: <none>` (`kubectl get deploy`: desired 1, available 0; all others 1/1).\n- Traces (OTel span metrics, `traces_span_metrics_calls_total`, cumulative): `service_name=frontend` client span `/search.Search/Nearby` → `status_code=STATUS_CODE_ERROR` **2039** calls; `HTTP GET /hotels` (SERVER) → `STATUS_CODE_ERROR` **2039**. No other span has that volume of errors (`/reservation.Reservation/MakeReservation` 12 OK / 1 error — the reservation service itself is fine: `reservation-7d77c6cb59-fstrq` logged \"Successfully registered in consul\").\n- Load generator `wrk2-job` (Loki, last 20 min): `Non-2xx or 3xx responses: 1800`, `2973 requests in 30.03s`, `Socket errors: timeout 183` — i.e. ~60% of `/hotels` requests fail, matching the 2039 errored `/hotels`/`Nearby` spans.\n- All other pods: `restartCount 0`, `kube_pod_container_status_restarts_total > 0` is empty, `container_oom_events_total = 0`.\n\n### Secondary/latent risk (same misconfiguration)\n\nBecause all 19 Deployments omit memory requests/limits, *any* pod recreation in this namespace will now be rejected by `memory-limit-quota`. `search` is the only one that has already hit it.\n\n### Suggested fix (not applied)\n\n1. Add `resources.requests.memory` (and `limits.memory`) to the `hotel-reserv-search` container in `deployment/search` — e.g. requests 100Mi / limits 500Mi — so it is admitted under the quota, **and** apply the same to the other 18 Deployments so they survive any future rescheduling.\n2. Alternatively, delete/relax the `memory-limit-quota` ResourceQuota (or add a `LimitRange` with default memory requests) if memory accounting is not actually intended.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 69.9,
+  "input_tokens": 643145,
+  "output_tokens": 7630,
+  "public_cost_usd": 0.0177,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 89.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

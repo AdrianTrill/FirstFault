@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "unschedulable_incorrect_port_assignment",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** the `checkout` Deployment in namespace `astronomy-shop` (its pod template was rewritten; both current pods are `Pending`).\n\n### Root cause — two misconfigurations in the `checkout` pod template\n\n1. **Unschedulable node selector (primary, blocks the pod entirely)**\n   `spec.template.spec.nodeSelector: {\"kubernetes.io/hostname\": \"extra-node\"}` on `deployment.apps/checkout`. No such node exists — cluster nodes are `kind-control-plane` (tainted `node-role.kubernetes.io/control-plane`), `kind-worker`, `kind-worker2`, `kind-worker3`, none carrying that label. Checkout is the only workload in the cluster (across all namespaces) with this selector.\n2. **Wrong downstream port (would break order placement even after scheduling)**\n   `PRODUCT_CATALOG_ADDR=product-catalog:8082`, while the `product-catalog` Service and container both expose **8080** (`svc/product-catalog` port `8080 → 8080`, `containerPort: 8080`). Every other client of product-catalog (`frontend`, `product-reviews`, `recommendation`) uses `product-catalog:8080`. This value was introduced by the rolling update at 19:00:11 (RS `checkout-5c76555f55`); the older RS `checkout-69cf9d5c57` still has `:8080`.\n\n### Evidence\n\n- Pods: `checkout-5c76555f55-6v8pd` and `checkout-69cf9d5c57-d7hpf` → `Pending`, no node assigned, 0 restarts (deployment `0/1`, `MinimumReplicasUnavailable`).\n- Event (count 1, latest 19:00:11Z): `Warning FailedScheduling … 0/4 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match Pod's node affinity/selector.`\n- `kubectl describe pod checkout-5c76555f55-6v8pd` → `Node-Selectors: kubernetes.io/hostname=extra-node`; `env PRODUCT_CATALOG_ADDR: product-catalog:8082`.\n- `endpoints/checkout` → `<none>`; service ClusterIP `10.96.63.39:8080`.\n- Frontend logs (last 5 min, timestamps): continuous `Error: 14 UNAVAILABLE … connect ECONNREFUSED 10.96.63.39:8080` — **last occurrence 19:01:12Z, still ongoing** (14 occurrences in the final 45 s alone). Other refusals in the same log (`10.96.121.226:8080` = product-catalog, `10.96.238.127:8080` = ad) stopped at 18:59:25 and 18:59:31 — startup transients, not ongoing.\n- History: the earlier checkout pod `checkout-fc4965767-vph52` (RS `checkout-fc4965767`) was serving traffic successfully — traces show `oteldemo.CheckoutService/PlaceOrder` with `rpc.grpc.status_code: 0` at 18:59:54Z; the Deployment was then recreated (creationTimestamp 19:00:05Z, generation 2) with the faulty spec, and the working RS/pod is gone.\n\n### Impact\n\n- **Affected:** `checkout` — `FailedScheduling` (Pending), no endpoints. Downstream-visible: `frontend` — `ECONNREFUSED 10.96.63.39:8080` / gRPC `UNAVAILABLE` on every `/api/checkout` (`PlaceOrder`) call, so order placement/checkout flow is down.\n- **Checked, healthy:** `product-catalog`, `ad`, `cart`, `currency`, `payment`, `shipping`, `quote`, `email`, `product-reviews`, `recommendation`, `kafka`, `postgresql`, `valkey-cart`, `flagd`, `frontend-proxy` all Running/Ready, 0 restarts; their log errors all end by 18:59:54Z.\n- **Changed for another reason (not impact):** `otel-collector-agent` DaemonSet generation 2 rolled all 3 pods (`SuccessfulDelete`/`SuccessfulCreate` by `daemonset-controller` at 18:59:44–18:59:51); all 3 now Ready, why the `otel-collector-agent-z7nx9` probe-miss events exist. `grafana` and `opensearch-0` `Unhealthy` events are startup probe misses on the fresh pods (both Ready now).\n- **Not checked:** load-generator pods and non-astronomy-shop namespaces (except a Deploy-wide nodeSelector sweep).\n\n### Fix (not applied)\n\n```\nkubectl patch deploy checkout -n astronomy-shop --type=json -p '[\n {\"op\":\"remove\",\"path\":\"/spec/template/spec/nodeSelector\"},\n {\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/env/5/value\",\"value\":\"product-catalog:8080\"}]'\n```\n(equivalently: drop `nodeSelector: kubernetes.io/hostname=extra-node` and set `PRODUCT_CATALOG_ADDR=product-catalog:8080`). Verify `endpoints/checkout` populates and the frontend stops logging `ECONNREFUSED 10.96.63.39:8080`.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 17,
+  "seconds": 85.0,
+  "input_tokens": 516483,
+  "output_tokens": 11101,
+  "public_cost_usd": 0.0176,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

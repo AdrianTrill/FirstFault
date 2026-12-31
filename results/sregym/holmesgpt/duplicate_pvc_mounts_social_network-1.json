@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "duplicate_pvc_mounts_social_network",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `deployment/jaeger` in namespace `social-network` (Helm release `social-network`, replica set `jaeger-9fd7cdb7c`) and the storage it uses, `pvc/jaeger-pvc`.\n\n**Symptom (confirmed):** the deployment is stuck at **1/2 replicas**; pod `jaeger-9fd7cdb7c-zsttd` has been `Pending` since 19:09:00 UTC.\n\n```\ndeployment.apps/jaeger   1/2   UP-TO-DATE 2   AVAILABLE 1   AGE 51s\npod/jaeger-9fd7cdb7c-l7d2l   Running   node=kind-worker2  (19:09:04)\npod/jaeger-9fd7cdb7c-zsttd   Pending   <no node>          (since 19:09:00)\n```\n\n### Root cause\nThe fault was introduced at 19:09:00 UTC (8 s after the app pods came up and the same second the `wrk2` load started): the `jaeger` Deployment was replaced (RS `jaeger-9fd7cdb7c`, old pod `jaeger-7d8548779-gwfd7` killed) with a template that is **self-contradictory**:\n\n1. `spec.replicas: 2`\n2. pod template mounts `persistentVolumeClaim: jaeger-pvc` — **ReadWriteOnce**, StorageClass `openebs-hostpath` → the provisioned PV `pvc-47a590d1-1e45-4b68-83f0-81de54fb63c0` is a *local* volume with hard node affinity:\n   ```\n   nodeAffinity: required.matchExpressions: kubernetes.io/hostname In [kind-worker2]\n   ```\n3. pod template has **required** pod anti-affinity:\n   ```\n   podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution:\n     labelSelector: service In [jaeger], topologyKey: kubernetes.io/hostname\n   ```\n\nSo the second replica can never be placed:\n- `kind-control-plane` → `untolerated taint {node-role.kubernetes.io/control-plane}`\n- `kind-worker2` → `didn't match pod anti-affinity rules` (replica 1 is already there)\n- `kind-worker` / `kind-worker3` → `volume node affinity conflict` (the RWO local PV is pinned to `kind-worker2`)\n\nScheduler events on `jaeger-9fd7cdb7c-zsttd`:\n```\nWarning  FailedScheduling  0/4 nodes are available: 1 node(s) didn't match pod anti-affinity\n         rules, 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane:},\n         2 node(s) had volume node affinity conflict.\n```\n(Previously `2 node(s) didn't find available persistent volumes to bind` while the PVC was still being provisioned by `openebs.io/local`.) The PVC `Used By:` lists both `jaeger-9fd7cdb7c-l7d2l` and `jaeger-9fd7cdb7c-zsttd`, confirming both pods contend for the single node-pinned volume.\n\n### Impact\n- **Affected:** `jaeger-9fd7cdb7c-zsttd` — `Pending`, `FailedScheduling` (above); `deployment/jaeger` is 1/2 available (redundancy of the app-namespace Jaeger backend lost).\n- **Traces still flow** because `service/jaeger`, `jaeger-agent`, `jaeger-collector`, `jaeger-query` in `social-network` are `ExternalName` → `otel-collector.observe.svc.cluster.local`; Jaeger queries for `nginx-web-server`, `compose-post-service`, etc. return fresh spans.\n- **Checked, healthy (no app-level fault):** all other 27 pods in `social-network` are `Running` with 0 restarts; blackbox `probe_success == 1` for every social-network service (compose-post, home-timeline, media-frontend, media-service, nginx-thrift, post-storage, social-graph, text, unique-id, url-shorten, user-mention, user, user-timeline); end-to-end traces for `/wrk2-api/post/compose` are HTTP 200 at ~4–6 ms; `wrk2-job` sustains 102 req/s with no socket errors and no non-2xx responses; CPU/memory per pod are a few mCPU/MiB (no throttling/OOM). The `GetFollowers … user_id not found` warnings from `social-graph-service` and the empty `social-graph`/`user` Mongo collections are baseline for this fresh deployment (the synthetic load uses unregistered user IDs) — not tied to this failure.\n\n### Recommended fix (not applied — investigation only)\nThe Jaeger all-in-one instance is a singleton backed by one RWO local PV, so it cannot run 2 replicas under strict anti-affinity. In `deployment/jaeger`:\n- set `replicas: 1` (minimal fix), or\n- drop the `requiredDuringSchedulingIgnoredDuringExecution` anti-affinity so both pods can share the RWO volume on `kind-worker2`, or\n- remove the `jaeger-pvc` mount (use `emptyDir`) so replicas are independent of a node-pinned volume.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 33,
+  "seconds": 176.2,
+  "input_tokens": 4222410,
+  "output_tokens": 18481,
+  "public_cost_usd": 0.0577,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

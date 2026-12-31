@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "84_network_policy_blocking_traffic",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The frontend pods in app-84 cannot reach backend-service because the NetworkPolicy app-84/backend-\n  network-policy admits ingress to backend pods only from pods labeled tier=backend, while the\n  frontend pods are labeled tier=frontend; Calico enforces the policy with default-deny, so the\n  packets are dropped and wget times out.\n\nROOT CAUSE\n\n  app-84/NetworkPolicy/backend-network-policy\n    The NetworkPolicy selects the backend pods (podSelector app=backend) with policyTypes [Ingress]\n    and its only ingress rule allows TCP 80 from pods matching tier=backend. The frontend pod is\n    labeled tier=frontend (objects:93), so it is not in that source set: felix programmed the\n    backend endpoint with this policy and default_action Deny (logs:62), and the allowed source\n    IPSet held only the backend's own IP 10.244.82.13/32 (logs:57). Frontend connections to backend-\n    service:80 are therefore silently dropped, giving the 5s 'wget: download timed out' /\n    'Connection timeout to backend-service!' lines, while backend nginx logs show no request ever\n    arriving.\n\n  Evidence\n    [objects:90] app-84/NetworkPolicy/backend-network-policy as it was at 19:44:28\n    [changes:7] 19:42:16 app-84/NetworkPolicy/backend-network-policy created\n    [logs:59] 19:42:16 calico-node logged: 2026-12-31 19:42:16.514 [INFO][71] felix/int_dataplane.go\n    2357: Received *proto.ActivePolicyUpdate update from calculation graph. msg=id:{tier:\"default\"\n    name:\"app-84/knp.default.backend-network-policy\"} policy:{...\n    [logs:62] 19:42:16 calico-node logged: 2026-12-31 19:42:16.515 [INFO][71] felix/int_dataplane.go\n    2357: Received *proto.WorkloadEndpointUpdate update from calculation graph.\n    msg=id:{orchestrator_id:\"k8s\" workload_id:\"app-84/backend-5655ddb4ff-s5nsg\" e...\n    [logs:57] 19:42:16 calico-node logged: 2026-12-31 19:42:16.514 [INFO][71] felix/int_dataplane.go\n    2357: Received *proto.IPSetUpdate update from calculation graph.\n    msg=id:\"s:iFjRiKRFnXTIM9ZhcgAc-1enK268A4sY15NWFA\" members:\"10.244.82.13/32\" type:NET\n    [objects:93] app-84/Pod/frontend-7846967dff-68qx8 as it was at 19:44:28\n    [objects:92] app-84/Pod/backend-5655ddb4ff-s5nsg as it was at 19:44:28\n    [logs:21] 19:42:20 frontend logged: Connecting to backend-service:80 (10.96.12.40:80)\n    [logs:22] 19:42:25 frontend logged: wget: download timed out\n    [logs:23] 19:42:25 frontend logged: ERROR: Connection timeout to backend-service!\n\nPOSSIBLE FIX, not tried\n\n  Edit app-84/NetworkPolicy/backend-network-policy so the ingress source selector matches the\n  frontend: change spec.ingress[0].from[0].podSelector.matchLabels from {tier: backend} to {tier:\n  frontend} (or {app: frontend}), or add that selector as an extra entry in the same from list\n  alongside the existing one. Keep ports 80/TCP as they are; traffic should then be allowed and the\n  timeouts stop.\n\nNOT THE CAUSE\n\n  app-84/Deployment/frontend (unrelated)\n    It only runs the wget loop (objects:52) and reports the timeouts; its pod is Running with\n    tier=frontend, which is exactly the label the policy fails to admit. It plays no part in causing\n    the failure.\n\n  cluster/FelixConfiguration/default (unrelated)\n    Re-applied at 19:32:41, but its values (bpfEnabled=false, iptables dataplane) match the\n    Installation and Calico is enforcing policy correctly: felix programmed the policy and denied\n    the traffic (logs:59, logs:62). Nothing about it drops frontend traffic.\n\n  cluster/Installation/default (unrelated)\n    Re-applied at 19:31:44, then reported Ready/All Objects Available (objects:79); CNI works, both\n    app-84 pods got 10.244.x addresses and the backend endpoint is ready (objects:65).\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Restarted at 19:33:00, long before app-84 existed; it is 1/1 available (objects:64) and its\n    controllers reconciled normally. Its 'APIServer config not found' log lines are routine.\n\n  app-84/Service/backend-service (unrelated)\n    ClusterIP 10.96.12.40 with port 80 -> targetPort 80 and selector app=backend, backed by a ready\n    endpoint 10.244.82.13 (objects:134, objects:65); frontend resolves it and connects to it. The\n    drop happens at the backend pod's ingress policy, not at the Service.\n\nRead: 200 objects, 14 events and 133 log lines, from 19:42:16 to 19:44:25. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 33.8,
+  "input_tokens": 153676,
+  "output_tokens": 5594,
+  "public_cost_usd": 0.0088,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is that the frontend receives timeouts because the backend NetworkPolicy only permits ingress from pods labeled tier=backend and not from frontend pods. The OUTPUT explicitly states that frontend pods cannot reach backend-service because the NetworkPolicy admits ingress only from tier=backend pods while the frontend is labeled tier=frontend, causing packet drops and wget timeouts. This fully matches the expected element, including the timeout symptom and the specific label-based NetworkPolicy cause.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is: frontend pods time out because the backend NetworkPolicy only permits ingress from pods labeled tier=backend, not tier=frontend.\n\nThe OUTPUT explicitly states in its summary: \"The frontend pods in app-84 cannot reach backend-service because the NetworkPolicy app-84/backend-network-policy admits ingress to backend pods only from pods labeled tier=backend, while the frontend pods are labeled tier=frontend... so the packets are dropped and wget times out.\" It also details in the ROOT CAUSE section that the ingress rule allows only tier=backend, the frontend pod has tier=frontend, and connections are dropped resulting in \"wget: download timed out\" / \"Connection timeout to backend-service!\", plus evidence citations. This fully matches the expected element in essence (and beyond).",
+      "choice": "A"
+    },
+    {
+      "reasons": "The EXPECTED ELEMENTS list contains a single element: the frontend is getting timeouts because the backend NetworkPolicy only permits ingress from pods labeled tier=backend, not frontend. The OUTPUT explicitly and repeatedly states exactly this: it says the frontend pods are labeled tier=frontend while backend-network-policy's only ingress rule allows TCP 80 only from pods matching tier=backend, so the packets are dropped and wget times out (with the \"download timed out\" / \"Connection timeout to backend-service!\" log lines, and the policy admitting only the backend's own IP in the IPSet). This matches the expected element's essence fully, not just verbatim. Hence all elements are present.",
+      "choice": "A"
+    }
+  ]
+}

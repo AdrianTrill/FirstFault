@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "service_wrong_pod_selection_hotel_reservation",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n### Faulty component\nThe **`frontend` Kubernetes Service in namespace `hotel-reservation`** (its pod selector was changed), together with the `service-route: frontend` label that now also exists on the **`search` pod**.\n\n### Root cause\n`frontend` Service selector is `service-route: frontend` instead of the `io.kompose.service: frontend` selector used by all other 22 Services in the namespace. Two pods now carry that label — `frontend-5566ddfbfb-k2477` **and** `search-9cd459687-kmt2f` — so the Service has two endpoints, and 50% of connections to `frontend.hotel-reservation:5000` are load-balanced to a pod that doesn't listen on port 5000 → immediate TCP connection refused.\n\n### Evidence\n\n1. **Service selector anomaly** (only `frontend` differs out of 23 Services):\n```\nfrontend   {\"service-route\":\"frontend\"}          [5000]\ngeo        {\"io.kompose.service\":\"geo\"}          [8083]\nprofile    {\"io.kompose.service\":\"profile\"}      [8081]\n... (all others use io.kompose.service=<name>)\n```\n\n2. **Endpoints of `frontend` contain the search pod**:\n```\nfrontend  [\"frontend-5566ddfbfb-k2477\", \"search-9cd459687-kmt2f\"]\nsearch    [\"search-9cd459687-kmt2f\"]   # its own Service is fine\n```\n\n3. **Pod labels**: `frontend-5566ddfbfb-k2477` and `search-9cd459687-kmt2f` both have `service-route=frontend`; the frontend Deployment rollout (rev 2, `ScalingReplicaSet` at 18:08:27) added `service-route: frontend` to both frontend and search pod templates.\n\n4. **Port mismatch proven inside the pods** (`/proc/net/tcp` LISTEN sockets):\n   - `search-9cd459687-kmt2f`: listening on `0x1F92`=**8082** (gRPC) and `0x2384`=**9092** (metrics) — **nothing on 5000**.\n   - `frontend-5566ddfbfb-k2477`: listening on `0x1388`=**5000**.\n\n5. **Impact observed — blackbox TCP probe on the frontend Service fails** (job `blackbox-hotel-reservation`, module `tcp_connect`):\n   - `probe_success{instance=\"frontend.hotel-reservation:5000\"}`: 18:08:23 = **1** (old frontend pod only), 18:09:23 = **0**, 18:10:23 = **0**.\n   - Failure is a fast RST, not a timeout: `probe_duration_seconds` = 0.0011 s on the failed probes (same as the successful one), i.e. connection refused.\n   - All other 7 targets in the same job are `probe_success=1` continuously: geo:8083, profile:8081, rate:8084, recommendation:8085, reservation:8087, search:8082, user:8086.\n\n6. **Downstream health checks out** (consistent with the fault being only the Service routing): all 19 pods Running/0 restarts, no Warning events tied to workloads (only two stale `FailedScheduling … pod does not exist any more` from the mongo rollout), no error/warn lines in any of the 8 Go service logs, all MongoDB pods show `Authentication succeeded` for `admin` with zero `Unauthorized`/authorization entries, and Jaeger traces for `frontend` return HTTP 200 on `/hotels` and `/recommendations` with sub-ms service spans (frontend→search/profile/recommendation/reservation/user, search→geo/rate all healthy).\n\nNote: the separate `blackbox-ingress-hotel-reservation` probe is 0 for the whole window because there is no `ingress-nginx` namespace/controller in this cluster at all — unrelated to the frontend fault.\n\n### Why the traffic still \"looks\" fine\nOnly the half of connections that happen to land on the real frontend pod succeed; the other half die with `connection refused` before reaching any application code, so no application log, span, or MongoDB interaction records them — the only visible signal is the `frontend.hotel-reservation:5000` probe going to 0 and the ingress path being broken end-to-end.\n\n### Fix (not applied — read-only investigation)\nRevert the `frontend` Service selector to `io.kompose.service: frontend` (matching the other Services), and remove the `service-route: frontend` label from the `search` pod template so the frontend Service cannot select it:\n```\nkubectl patch svc frontend -n hotel-reservation --type=merge -p '{\"spec\":{\"selector\":{\"io.kompose.service\":\"frontend\"}}}'\n```\n(and drop the `service-route: frontend` label from the `search` Deployment's pod template to prevent the same collision if the label-based selector is ever reused).",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 37,
+  "seconds": 172.0,
+  "input_tokens": 2588667,
+  "output_tokens": 18070,
+  "public_cost_usd": 0.0363,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

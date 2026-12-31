@@ -2,15 +2,18 @@ const FAIRNESS = [
   ['Same model for every agent', 'Only the tools, the instructions and the workflow differ.'],
   [
     'Locked incidents',
-    'The 28 test incidents were not downloaded until the code was frozen and tagged. The 108 test cases of the second benchmark stayed closed until their own freeze.',
+    'The 28 test incidents were not downloaded until the code was frozen and tagged. The 108 cases of the second benchmark and the 17 faults of the rematch also stayed closed until their own freeze.',
   ],
   ['No answers in reach', 'Tests try to reach the answers and the internet, and fail.'],
-  ['One turn limit', 'Every agent gets at most 100 turns, for all its steps together.'],
+  [
+    'One turn limit',
+    'In each test, all agents get equally many turns, for all their steps together.',
+  ],
 ]
 
 export function Method() {
   return (
-    <section id="method" className="px-4 pt-20 pb-10 sm:px-6 lg:pt-28">
+    <section id="method" className="bg-slate-50 px-4 pt-20 pb-10 sm:px-6 lg:pt-28">
       <div className="mx-auto max-w-7xl">
         <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
           How the test stays fair

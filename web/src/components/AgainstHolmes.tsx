@@ -1,8 +1,7 @@
 import { REPOSITORY } from '../format.ts'
 import type { Match } from '../types.ts'
-import { useSeen } from '../useSeen.ts'
 import { IntervalBar } from './IntervalBar.tsx'
-import { ScoreCell } from './ScoreCell.tsx'
+import { ToolTable } from './ToolTable.tsx'
 
 const CASES =
   'https://github.com/HolmesGPT/holmesgpt/tree/0.50.0/tests/llm/fixtures/test_ask_holmes'
@@ -17,44 +16,13 @@ const solvedByAll = ({ passed }: Match['cases'][number]): boolean =>
   Object.values(passed).every((share) => share === 1)
 
 /** The cases that not every tool solved every time, with FirstFault's defeats first. */
-function CaseTable({ match: { cases, standings } }: { match: Match }) {
-  const [table, seen] = useSeen<HTMLTableElement>()
+function openCases({ cases }: Match) {
   const lead = ({ passed }: Match['cases'][number]) =>
     (passed.firstfault ?? 0) - (passed.holmesgpt ?? 0)
-  const open = cases.filter((each) => !solvedByAll(each)).toSorted((a, b) => lead(a) - lead(b))
-  return (
-    <table ref={table} className="w-full max-w-5xl text-sm">
-      <thead>
-        <tr className="text-left align-bottom text-xs text-slate-500">
-          <th scope="col" className="pb-2 font-normal">
-            Question
-          </th>
-          {standings.map(({ tool, label }) => (
-            <th key={tool} scope="col" className="w-15 px-0.5 pb-2 text-center font-normal sm:w-28">
-              {label.split(',')[0]}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {open.map(({ case: name, question, passed }, row) => (
-          <tr key={name} className="border-t border-slate-200">
-            <th scope="row" className="py-2 pr-4 text-left font-normal text-pretty wrap-anywhere">
-              {question}
-            </th>
-            {standings.map(({ tool }) => (
-              <ScoreCell
-                key={tool}
-                value={passed[tool] ?? 0}
-                className={`transition-[opacity,scale] duration-300 ease-settle ${seen ? '' : 'scale-75 opacity-0'}`}
-                style={{ transitionDelay: `${row * 40}ms` }}
-              />
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
+  return cases
+    .filter((each) => !solvedByAll(each))
+    .toSorted((a, b) => lead(a) - lead(b))
+    .map(({ case: name, question, passed }) => ({ name, text: question, passed }))
 }
 
 const REASONS = [
@@ -100,11 +68,13 @@ export function AgainstHolmes({ match }: { match: Match }) {
                 <b className="font-semibold text-slate-900">{what}</b> {why}
               </p>
             ))}
-            <h3 className="pt-4 text-lg font-semibold text-slate-900">What version 0.2 changes</h3>
+            <h3 className="pt-4 text-lg font-semibold text-slate-900">
+              What later versions change
+            </h3>
             <p>
-              It reads every line, points out rare errors, suggests a fix, and can say that nothing
-              is broken. Afterwards, it investigated the same faults. But it was made after seeing
-              answers to these cases, so its bar is no fair comparison.
+              They read every line, point out rare errors, suggest a fix, and can say that nothing
+              is broken. Afterwards, they investigated the same faults. But they were made after
+              seeing answers to these cases, so the last bar is no fair comparison.
             </p>
           </div>
         </div>
@@ -115,7 +85,7 @@ export function AgainstHolmes({ match }: { match: Match }) {
           How often each tool solved a case. All three solved the other{' '}
           {cases.filter(solvedByAll).length} cases every time.
         </p>
-        <CaseTable match={match} />
+        <ToolTable title="Question" standings={standings} rows={openCases(match)} />
         <p className="mt-6 max-w-4xl text-sm text-pretty text-slate-500">
           It is HolmesGPT’s home ground, because its makers wrote these{' '}
           <a className="underline" href={CASES}>

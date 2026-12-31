@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `orders-validator` (deployment/pod `orders-validator-6d49bfb98d-hzdcb`, image `ghcr.io/sregym/kafka-client:2.5.3-py3.12`) — the Kafka consumer group `orders-validator` on topic `orders-fulfillment`.\n\n**Root cause:** A single malformed (truncated) record at **offset 20 of `orders-fulfillment` partition 0** is never skippable: `orders-validator`'s `process()` does `json.loads(value)` with no per-record error handling/DLQ, and on failure it enters an **infinite sleep loop and never commits or advances past the record**. `orders-fulfillment` has **1 partition / 1 consumer**, so this one poison-pill record silently halts the whole order-processing pipeline for every order produced afterwards.\n\n### Evidence\n\n1. **Stuck consumer log** — `kubectl logs -n astronomy-shop orders-validator-6d49bfb98d-hzdcb` (pod start → now):\n```\n20:21:24,933 INFO orders-validator started bootstrap=kafka:9092 topic=orders-fulfillment group=orders-validator\n20:21:24,046 INFO resuming partition at offset=0\n20:21:24,970 INFO processed order_id=ORD-100019 committed_offset=20\n20:21:24,970 ERROR record validation failed at offset=20: Expecting value: line 1 column 35 (char 34)\n20:21:24,970 ERROR partition processing paused at offset=20\n20:21:39,973 ERROR partition remains paused at offset=20\n...  (repeats every 15s through 20:31:25,038)\n```\nLoki confirms this is the **only** recurring error in the namespace (25-min scan of `{namespace=\"astronomy-shop\"}` for error/failure/exception keywords returned only these lines plus benign `llmRateLimitError feature flag: False` INFO lines and Grafana startup noise).\n\n2. **The poison record itself** (read-only dump from the `kafka` pod):\n```\nOffset:18  {\"order_id\": \"ORD-100018\", \"amount\": 5}\nOffset:19  {\"order_id\": \"ORD-100019\", \"amount\": 6}\nOffset:20  {\"order_id\":\"ORD-100020\",\"amount\":      <-- truncated at char 34 -> invalid JSON\nOffset:21  {\"order_id\": \"ORD-14F1A0FC6959\", \"amount\": 5}\n```\nSampled offsets 100–102, 200–202, 300–302, 355–357 are all valid JSON — offset 20 is the only corrupt record.\n\n3. **Consumer-group lag (the stall is live and growing)**:\n```\nGROUP             TOPIC               PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG\norders-validator  orders-fulfillment  0          20              362             342\n```\n`orders-fulfillment:0` end offset 350→362 (order-stream publishes 1 msg / 2 s), while `orders-processed:0` end offset is only **19** — nothing has been validated/produced downstream since 20:21:24.\n\n4. **Consumer code confirms the defect** (`/scripts/consumer.py` in the pod): on any exception from `process()` it logs `partition processing paused at offset=...`, then `while not _shutdown: time.sleep(1)` and `break` — no `commit`, no offset seek, no dead-letter topic.\n\n### Impact\n- **Affected:** `orders-validator` consumer group `orders-validator` on `orders-fulfillment` (lag 342, committed offset pinned at 20; `Unhealthy`-equivalent evidence is the ERROR log lines above and the group lag). Downstream `orders-processed` topic: only 19 records; every order published by `order-stream` since 20:21:22 (e.g. `ORD-14F1A0FC6959` at offset 21) is unvalidated/unforwarded.\n- **Checked, healthy:** all 25 deployments + `opensearch-0` are 1/1 READY (29/29 pods Running, 0 restarts); no error spans at all (`traces_span_metrics_calls_total{status_code=\"STATUS_CODE_ERROR\"}` = 0); frontend `STATUS_CODE_UNSET` only; load-generator (locust) reports `fail_ratio: 0.0`, `\"errors\": []` across all 38 samples; the demo's own Kafka path is fine — group `accounting` lag 0 and `fraud-detection` lag 1 on topic `orders`; node usage low (max 25% CPU on `kind-worker3`, 8% memory).\n- No firing Prometheus alerts.\n\n### Suggested fix (not applied)\n- Immediate unblock: reset the validator's offset past the bad record — `kafka-consumer-groups.sh --bootstrap-server kafka:9092 --group orders-validator --topic orders-fulfillment --reset-offsets --to-offset 21 --execute` (with the consumer stopped), or delete records up to offset 21 (`kafka-delete-records.sh`). Backlog of ~340 orders would then drain.\n- Durable fix: in `orders-validator`, handle validation failures without halting the partition — produce the bad record to a dead-letter topic and `consumer.commit(message=msg)` / seek past it, rather than sleeping forever. Also increase `orders-fulfillment` partition count if parallel consumption is wanted.\n\nNote (hypothesis): the bad record is formatted without spaces (`{\"order_id\":\"ORD-100020\",\"amount\":`) unlike both producers (`order-stream` and the ORD-1000xx seed data both emit `\": \"` spacing), so it was likely written directly rather than by `order-stream`; `order-stream` itself is healthy and publishing valid records.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 25,
+  "seconds": 161.1,
+  "input_tokens": 1504338,
+  "output_tokens": 12711,
+  "public_cost_usd": 0.0267,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

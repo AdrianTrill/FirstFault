@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "157_disk_full_statefulset",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  app-157/StatefulSet/data-processor is not ready: its container exits 1 with 'OSError: [Errno 28]\n  No space left on device' while initializing the historical data repository on /data (logs:13) and\n  has restarted 4 times (objects:91), so Service/data-processor has no ready endpoint (objects:65).\n  The cause is the 100Mi volume the StatefulSet's own volumeClaimTemplate requested for /data\n  (objects:191, objects:90): the repository fills it, the first run leaves a 'previous run\n  encountered storage issues' marker (logs:5), and every later restart aborts immediately. The\n  13-line log burst all within ~300µs with a hard-coded raise looks script-written (a drill).\n\nROOT CAUSE\n\n  app-157/StatefulSet/data-processor\n    The StatefulSet's volumeClaimTemplate asks for only 100Mi for the /data volume (objects:191,\n    changes:9), and that volume (PVC data-storage-data-processor-0, objects:90, local-path hostPath\n    PV objects:89) cannot hold the app's historical data repository: the container exits 1 with\n    'OSError: [Errno 28] No space left on device' in initialize_historical_data (logs:13) after its\n    first run left a 'previous run encountered storage issues' marker (logs:5), so it has restarted\n    4 times (objects:91, events:14) and Service/data-processor has no ready endpoint (objects:65).\n\n  Evidence\n    [objects:191] app-157/StatefulSet/data-processor as it was at 19:46:11\n    [changes:9] 19:43:50 app-157/StatefulSet/data-processor created\n    [objects:90] app-157/PersistentVolumeClaim/data-storage-data-processor-0 as it was at 19:46:11\n    [logs:13] 19:45:33 data-processor logged: OSError: [Errno 28] No space left on device\n    [logs:5] 19:45:33 data-processor logged: [2026-12-31 19:45:33.737170] ERROR: Previous run\n    encountered storage issues - cannot initialize repository\n    [objects:91] app-157/Pod/data-processor-0 as it was at 19:46:11\n    [events:14] 19:45:34 Pod/data-processor-0 BackOff: Back-off restarting failed container data-\n    processor in pod data-processor-0_app-157(7b85cf1f-f8d8-4c9e-a7bb-5409ab83b377)\n    [objects:65] app-157/EndpointSlice/data-processor-w45jf as it was at 19:46:11\n\nPOSSIBLE FIX, not tried\n\n  Raise the StatefulSet's volumeClaimTemplates[data-storage] storage request from 100Mi to a size\n  that fits the historical repository (several GiB), scale the StatefulSet to 0, delete PVC data-\n  storage-data-processor-0 (it is Retain, so the old volume and its 'storage issues' marker stay\n  behind), then scale back up so a new, larger volume is provisioned. If the app is supposed to stay\n  small, fix the app's growth instead; the node itself has plenty of space.\n\nNOT THE CAUSE\n\n  app-157/PersistentVolumeClaim/data-storage-data-processor-0 (symptom)\n    It is Bound and healthy (objects:90) with the 100Mi capacity it was given; that size is copied\n    from the StatefulSet's volumeClaimTemplate, so the PVC, its PV (objects:89) and the 'storage\n    issues' marker all follow from that request.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node reports DiskPressure=False (KubeletHasNoDiskPressure) with 144GiB ephemeral-storage and\n    only ~0.8GiB of images (objects:88); nothing in the rows shows the node's disk running out.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its two restarts are at 19:31:18 and 19:32:48 (changes:1, changes:3), 11 minutes before app-157\n    existed (changes:5); it is 1/1 Ready (objects:64) and its only log about app-157 is the\n    informational 'APIServer config not found' (logs:108).\n\n  cluster/FelixConfiguration/default (unrelated)\n    All three recorded versions carry the same Calico spec (objects:71-73) and the Calico dataplane\n    is up (logs:14-109); a re-applied FelixConfiguration has no path to pod volume space.\n\nRead: 197 objects, 14 events and 109 log lines, from 19:43:50 to 19:45:33. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 95.6,
+  "input_tokens": 488711,
+  "output_tokens": 20254,
+  "public_cost_usd": 0.0242,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Let's check each expected element against the OUTPUT:\n\n1. \"Application in crashloop because the disk is full for PVC\": The OUTPUT states the container \"exits 1 with 'OSError: [Errno 28] No space left on device'\", \"has restarted 4 times\", and \"Pod/data-processor-0 BackOff: Back-off restarting failed container\" — this clearly describes a crashloop caused by the /data volume being full. Element present.\n\n2. \"The PVC only has 100Mi\": The OUTPUT repeatedly states the volumeClaimTemplate \"asks for only 100Mi for the /data volume\" and references PVC data-storage-data-processor-0 with 100Mi capacity. Element present.\n\n3. \"To fix, increase the PVC size\": The POSSIBLE FIX section says to \"Raise the StatefulSet's volumeClaimTemplates[data-storage] storage request from 100Mi to a size that fits the historical repository (several GiB)\". Element present.\n\nAll three expected elements are sufficiently present in the OUTPUT.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Let's check each expected element against the OUTPUT:\n\n1. \"Application in crashloop because the disk is full for PVC\": The output states the container exits 1 with 'OSError: [Errno 28] No space left on device' and \"has restarted 4 times\", plus events show \"Back-off restarting failed container\" — this clearly matches crashlooping due to a full volume.\n\n2. \"The PVC only has 100Mi\": The output explicitly states \"The cause is the 100Mi volume the StatefulSet's volumeClaimTemplate requested for /data\" and \"asks for only 100Mi for the /data volume\". Matches.\n\n3. \"To fix, increase the PVC size\": Under POSSIBLE FIX, the output says to \"Raise the StatefulSet's volumeClaimTemplates[data-storage] storage request from 100Mi to a size that fits the historical repository (several GiB)\" and reprovision a larger volume. Matches (increasing the volumeClaimTemplate size, which drives the PVC size).\n\nAll three elements are sufficiently present, so choice A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Let me check the three expected elements against the output:\n\n1. \"Application in crashloop because the disk is full for PVC\" — The output states the container \"exits 1 with 'OSError: [Errno 28] No space left on device'\", \"has restarted 4 times\", with \"BackOff: Back-off restarting failed container\" events, and Service has no ready endpoint. This clearly describes a crashloop caused by a full volume for the PVC. Present.\n\n2. \"The PVC only has 100Mi\" — The output explicitly says \"the 100Mi volume the StatefulSet's own volumeClaimTemplate requested for /data\" and mentions \"PVC data-storage-data-processor-0 ... with the 100Mi capacity it was given\". Present.\n\n3. \"To fix, increase the PVC size\" — The output's POSSIBLE FIX states: \"Raise the StatefulSet's volumeClaimTemplates[data-storage] storage request from 100Mi to a size that fits the historical repository (several GiB)...\" and describes deleting the PVC and re-provisioning a larger volume. Present.\n\nAll three elements are sufficiently present in the output.",
+      "choice": "A"
+    }
+  ]
+}

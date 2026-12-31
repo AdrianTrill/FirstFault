@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "namespace_memory_limit",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n**Faulty component:** `deployment/search` in namespace `hotel-reservation` — the only workload in the stack with no running pod. `search` ReplicaSet `search-567bb6c4b8` reports `DESIRED 1 / CURRENT 0 / READY 0`, service `search` (10.96.12.250:8082) has `<none>` endpoints, and `kube_deployment_status_replicas_unavailable{namespace=\"hotel-reservation\"} = 1` is the only non-zero entry (kube-state-metrics). All 18 other deployments (frontend, geo, profile, rate, recommendation, reservation, user, consul, jaeger, memcached-*, mongodb-*) are 1/1 Available with 0 restarts.\n\n**Root cause:** the `search` pod spec declares no memory, and the namespace now has `ResourceQuota/memory-limit-quota` (hard `memory: 1Gi`, created 19:42:10Z) that requires every newly created pod to specify memory. The `search` container only has `requests: cpu 100m` / `limits: cpu 1`. Admission therefore rejects every replacement pod:\n\n```\nWarning FailedCreate replicaset/search-567bb6c4b8\n  Error creating: pods \"search-567bb6c4b8-hg9fd\" is forbidden: failed quota: memory-limit-quota:\n  must specify memory for: hotel-reserv-search\n```\n\nDeployment condition: `ReplicaFailure=True`, `Available=False (MinimumReplicasUnavailable)`. The original pod `search-567bb6c4b8-f55xb` did start at 19:41:56 and was stopped (`Killing ... Stopping container hotel-reserv-search`) as the deployment scaled its RS 0→1 at ~19:42:14; every recreation attempt since then is blocked by the quota (FailedCreate repeated ~10 times, still ongoing).\n\n**Impact, confirmed by traces and load generator:**\n- Jaeger traces of `frontend` (pod `frontend-68745cb99c-7czwk`, 10.244.162.141) at 19:43:15Z: `HTTP GET /hotels?...` → `http.status_code: 500`, with child client span `/search.Search/Nearby` → `response_code: Unavailable`, error message `rpc error: code = Unavailable desc = there is no connection available`. No `search` spans exist in Jaeger at all (`get_traces(service=search)` returned `[]`).\n- `HTTP GET /recommendations?...` in the same window returns 200 (profile + recommendation + memcached-profile all healthy) — so only the search path is broken.\n- Load generator `wrk2-job-pdzs2` against `http://10.96.28.137:5000`: round #0 (19:42:10–19:42:40) — 2973 requests, **Non-2xx or 3xx responses: 1800**, **Socket errors: timeout 183**.\n\n**Fix:** give the `search` container a memory request (and limit) in `deployment/search`, e.g.\n```yaml\nresources:\n  requests: { cpu: 100m, memory: 100Mi }\n  limits:   { cpu: \"1\",  memory: 200Mi }\n```\nVerified read-only via server-side dry-run: a pod named `quotatest-cpu` whose container is `hotel-reserv-search` with the current cpu-only resources reproduces `Forbidden: failed quota: memory-limit-quota: must specify memory for: hotel-reserv-search`, while dry-run pods with `requests.memory: 100Mi` (or `limits.memory: 100Mi`) are admitted. Alternatively delete/raise `memory-limit-quota` if the quota was not intended.\n\n**Caveat worth noting:** quota usage is `memory: 0/1Gi` precisely because none of the 19 pod templates in this namespace declare memory. Any other pod that gets restarted or rescheduled in `hotel-reservation` will hit the same `FailedCreate` until memory is specified (19 pods × any request would also exceed the 1Gi hard cap, so the quota itself is undersized for this app).",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 87.5,
+  "input_tokens": 844636,
+  "output_tokens": 12092,
+  "public_cost_usd": 0.0244,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

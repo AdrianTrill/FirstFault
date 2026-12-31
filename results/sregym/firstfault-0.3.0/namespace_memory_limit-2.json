@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "namespace_memory_limit",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/search is down (0/1 pods, Service/search has no endpoints) because\n  ResourceQuota memory-limit-quota, created at 20:33:36 with hard memory 1Gi, rejects every new pod\n  in the namespace that does not declare a memory request, and the search container declares only\n  cpu (as do all 19 Deployments). After the running search pod was stopped at 20:33:36 the\n  ReplicaSet could not recreate it ('failed quota: memory-limit-quota: must specify memory for:\n  hotel-reserv-search'), so frontend /hotels calls fail ~50% with gRPC Unavailable.\n\nROOT CAUSE\n\n  hotel-reservation/ResourceQuota/memory-limit-quota\n    The ResourceQuota created at 20:33:36 with spec.hard.memory=1Gi (changes:105, objects:332)\n    requires every new pod in hotel-reservation to declare a memory request. Every Deployment in the\n    namespace, including search, declares only cpu (objects:113), so each attempt by ReplicaSet\n    search-567bb6c4b8 to create a pod is rejected: 'pods ... is forbidden: failed quota: memory-\n    limit-quota: must specify memory for: hotel-reserv-search' (events:695, events:704), and the\n    quota's used memory stays 0 (metrics:4823). Once the running search pod was stopped at 20:33:36\n    (events:693), search dropped to 0/1 ready pods (objects:113, objects:313), Service/search had no\n    endpoints (objects:156, objects:366), and the frontend's /search.Search/Nearby returned gRPC\n    Unavailable, causing ~50% frontend errors (spans:214, spans:215, service_health:2).\n\n  Evidence\n    [changes:105] 20:33:36 hotel-reservation/ResourceQuota/memory-limit-quota created\n    [objects:332] hotel-reservation/ResourceQuota/memory-limit-quota as it was at 20:35:36\n    [objects:113] hotel-reservation/Deployment/search as it was at 20:35:36\n    [objects:313] hotel-reservation/ReplicaSet/search-567bb6c4b8 as it was at 20:35:36\n    [events:693] 20:33:36 Pod/search-567bb6c4b8-kdbzp Killing: Stopping container hotel-reserv-\n    search\n    [events:695] 20:33:37 ReplicaSet/search-567bb6c4b8 FailedCreate: Error creating: pods\n    \"search-567bb6c4b8-2vfqv\" is forbidden: failed quota: memory-limit-quota: must specify memory\n    for: hotel-reserv-search\n    [events:704] 20:34:59 ReplicaSet/search-567bb6c4b8 FailedCreate: (combined from similar events):\n    Error creating: pods \"search-567bb6c4b8-4dn26\" is forbidden: failed quota: memory-limit-quota:\n    must specify memory for: hotel-reserv-search\n    [metrics:4823] 20:35:30 kube_resourcequota of = 0.0\n    [objects:156] hotel-reservation/EndpointSlice/search-stp9j as it was at 20:35:36\n    [spans:214] 20:35:41 frontend /search.Search/Nearby: Error after 0.0 ms\n    [spans:215] 20:35:41 frontend HTTP GET /hotels: Error after 0.0 ms\n    [service_health:2] 20:35 frontend: 13726 calls, 6858 errors, p95 2.5 ms\n\nPOSSIBLE FIX, not tried\n\n  Delete hotel-reservation/ResourceQuota/memory-limit-quota (or raise its hard limit and add\n  requests.memory/limits.memory to the pod templates, at minimum hotel-reserv-search, e.g. requests\n  64Mi / limits 128Mi). Removing the quota lets ReplicaSet search-567bb6c4b8 create a pod again and\n  clears the frontend errors; note a 1Gi memory quota is too small for 19 workloads to declare\n  memory, so deleting or raising it is the reliable fix.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its container lacks a memory request (objects:113) and its ReplicaSet is refused pod creation\n    (objects:313, events:695), but it had a running pod from 20:33:19 (events:652) until 20:33:36\n    (events:693); the quota created at that same second (changes:105) is what blocks its recreation.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The 20:32:44 edit only adds a script volume mount (changes:97, changes:98); the script is never\n    run, the pod is ready, and the 'no reachable servers' panic (logs:1019) was a startup race while\n    mongo initialized its admin user. Recommendation/reservation/user show 0 errors at 20:35\n    (service_health:6, service_health:8, service_health:10).\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The edit only adds a script volume mount (changes:95, changes:96) that is never executed; mongo-\n    geo is ready and authenticating successfully (logs:584), and the 20:33:30 panic (logs:303) was\n    the same startup race that resolved.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    Set disabled=false at 20:28:28 during cluster bring-up (changes:1) while calico was still\n    starting (events:143, events:147); networking works for all 43 other workloads, and the only\n    failure is search's quota-blocked pod creation.\n\nRead: 458 objects, 704 events and 1,178 log lines, from 20:32:46 to 20:35:34. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 188.9,
+  "input_tokens": 230239,
+  "output_tokens": 18617,
+  "public_cost_usd": 0.0202,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "edge_request_filter_cpu_saturation",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/frontend-proxy fails: at 20:34:13 its Envoy container was replaced by a\n  single-threaded Perl WAF filter with a 100m CPU limit, so the pod is CPU-throttled 82% of the time\n  and serializes every request for 13-54 s, collapsing load-generator throughput to zero and firing\n  the POST /api/checkout error-rate alert.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/frontend-proxy\n    At 20:34:13 the frontend-proxy container was replaced: the Envoy bootstrap command (changes:132,\n    changes:133, changes:134) became a hand-written single-threaded Perl 'edge request filter'\n    passed as args and run with /usr/bin/perl -e (changes:131), WAF_RULE_ENABLED=true and the\n    backtracking-prone WAF_RULE_REGEX=^([a-zA-Z]+)*$ were added (changes:135, changes:136), and a\n    100m CPU limit was set (changes:137). That one-connection-at-a-time blocking relay, pinned at\n    its CPU limit (82m of 100m, throttled 82% of the time, container_usage:15), queues every request\n    behind the previous one: calls that took 5-30 ms through Envoy (spans:685 at 20:34:13.914, 4.6\n    ms, 200) now take 13-54 s (spans:126 = 54,094 ms) while the frontend behind it answers in 14 ms\n    (spans:131, reached 18 s late at spans:112). As a result load-generator throughput collapses to\n    zero (metrics:6832 avg response 691 -> 24,377 ms; metrics:7044 rps 1.8 -> 0; metrics:7562\n    requests 127 -> 1 -> 0) and POST /api/checkout fails at ratio 0.83 (alerts:1).\n\n  Evidence\n    [changes:131] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].args: (not set) -> [\"use IO::Socket::INET;\\nuse\n    IO::Select;\\n\\nmy $rule = $ENV{WAF_RULE_REGEX} || q{^([a-zA-Z]+)*$};\\nmy $port = $ENV{EN...\n    [changes:134] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].command[2]: envsubst < envoy.tmpl.yaml | sed\n    '/type: STRICT_DNS/a\\ dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec envoy -c envoy....\n    [changes:137] 20:34:13 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].resources.limits.cpu: (not set) -> 100m\n    [container_usage:15] 20:36:00 frontend-proxy-88764bfbb-jqpp4 frontend-proxy used 82m CPU, 3 MiB\n    memory, throttled in 82.0% of the time\n    [spans:685] 20:34:13 frontend-proxy router frontend egress: Unset after 5.0 ms\n    [spans:126] 20:34:17 load-generator GET: Unset after 54094.0 ms\n    [spans:112] 20:34:35 frontend GET /api/data: Unset after 1.0 ms\n    [spans:131] 20:35:12 frontend GET /api/data: Unset after 14.0 ms\n    [metrics:6832] 20:35:00 locust_requests_avg_response_time of = 24377.010835999954\n    [metrics:7044] 20:35:00 locust_requests_current_rps of = 0.0\n    [metrics:7562] 20:35:00 locust_requests_num_requests of = 1.0\n    [alerts:1] 20:34:26 alert HighRequestErrorRate: Endpoint POST /api/checkout in astronomy-shop\n    has an elevated failure ratio (current: 0.83).\n\nPOSSIBLE FIX, not tried\n\n  Revert the frontend-proxy pod template: restore command [\"/bin/sh\",\"-c\",\"envsubst <\n  envoy.tmpl.yaml | sed '/type: STRICT_DNS/a\\ dns_lookup_family: V4_PREFERRED' > envoy.yaml && exec\n  envoy -c envoy.yaml\"], remove the Perl args, the WAF_RULE_ENABLED/WAF_RULE_REGEX env vars and the\n  100m CPU limit (keep the 65Mi memory limit). If a WAF filter must stay, it has to be a concurrent\n  proxy (not a single-connection Perl loop), with a non-backtracking rule (e.g. ^[a-zA-Z]+$) and no\n  hard-coded 200 \"ok\" in place of proxying when a waf parameter is present.\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    Its 20:33:59 rollout restart (changes:124) only causes brief telemetry export timeouts and its\n    kubeletstats TLS errors (logs:4105) are a scrape misconfiguration; the request path keeps\n    working across it and the 20:36:05 checkout completes normally (spans:41).\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    Its dashboard sidecar sits at 91 MiB of a 100Mi limit and a readiness probe failed while Grafana\n    was starting (container_usage:18, events:690); Grafana is monitoring UI, not in the request\n    path, and the storefront never waits on it.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    Only a livenessProbe timeoutSeconds 1 -> 10 edit at 20:28:32 (changes:2); its pod is ready\n    (objects:313) and no application workload depends on new local PVs.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    Bootstrap edit setting spec.disabled=false at 20:27:48 (changes:1); all pods are scheduled and\n    pod-to-pod traffic in astronomy-shop works, so it is not tied to the latency.\n\nRead: 504 objects, 750 events and 5,440 log lines, from 20:32:04 to 20:36:17. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 317.3,
+  "input_tokens": 1283129,
+  "output_tokens": 51274,
+  "public_cost_usd": 0.0561,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

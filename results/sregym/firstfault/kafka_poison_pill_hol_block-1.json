@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "kafka_poison_pill_hol_block",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  The orders pipeline in astronomy-shop is stalled: orders-validator (code in ConfigMap/orders-\n  pipeline-scripts) pauses its orders-fulfillment partition forever on the malformed record at\n  offset 20 instead of skipping it, so no orders have been validated since 17:05:13. Separately, the\n  kafka broker exceeded its 1Gi memory limit and was OOMKilled twice at 17:06:36-17:06:51, and its\n  ephemeral restart wiped the topic, causing about 45 s of checkout \"publish orders\" failures and\n  frontend-proxy 504s.\n\nROOT CAUSE\n\n  astronomy-shop/ConfigMap/orders-pipeline-scripts\n    The consumer.py shipped in this ConfigMap has no path past an invalid record: when json.loads\n    fails on the malformed record at offset 20 it logs 'record validation failed at offset=20:\n    Expecting value...' then 'partition processing paused at offset=20' and sleeps forever instead\n    of skipping or dead-lettering the record. orders-validator (astronomy-shop/Deployment/orders-\n    validator, created with it at changes:120) processed offsets 0-19 (last ORD-100019, logs:4615)\n    and has been stuck at offset 20 since 17:05:13 - still logging 'partition remains paused at\n    offset=20' at 17:07:28 (logs:4638) - so no order is validated or written to orders-processed.\n\n  Evidence\n    [changes:118] 17:05:03 astronomy-shop/ConfigMap/orders-pipeline-scripts created\n    [objects:64] astronomy-shop/ConfigMap/orders-pipeline-scripts as it was at 17:07:08\n    [logs:4615] 17:05:13 orders-validator logged: 2026-12-31 17:05:13,409 INFO processed\n    order_id=ORD-100019 committed_offset=20\n    [logs:4616] 17:05:13 orders-validator logged: 2026-12-31 17:05:13,409 ERROR record validation\n    failed at offset=20: Expecting value: line 1 column 35 (char 34)\n    [logs:4617] 17:05:13 orders-validator logged: 2026-12-31 17:05:13,409 ERROR partition processing\n    paused at offset=20\n    [logs:4638] 17:07:28 orders-validator logged: 2026-12-31 17:07:28,430 ERROR partition remains\n    paused at offset=20\n\n  astronomy-shop/Deployment/kafka\n    The kafka container runs with memory limit 1Gi (request 600Mi) and no volume for /tmp/kafka-\n    logs, and it exceeded that limit and was OOMKilled twice: containerStatuses.lastState.terminated\n    reason=OOMKilled exitCode=137, finishedAt 17:06:51, restartCount 2 (objects:280), with 'Back-off\n    restarting failed container kafka' at 17:06:52 (events:990). While the broker was down,\n    checkout's 'publish orders' span failed with 'kafka: client has run out of available brokers ...\n    dial tcp 10.96.140.31:9092: connect: connection refused' (spans:1310) and frontend-proxy POSTs\n    timed out (spans:1456); the restart also wiped the ephemeral broker data, so orders-fulfillment\n    was auto-created again with high watermark 0 at 17:07:25 (logs:3876).\n\n  Evidence\n    [objects:140] astronomy-shop/Deployment/kafka as it was at 17:07:16\n    [objects:280] astronomy-shop/Pod/kafka-6fb5bb8f77-b6x55 as it was at 17:07:16\n    [events:990] 17:06:52 Pod/kafka-6fb5bb8f77-b6x55 BackOff: Back-off restarting failed container\n    kafka in pod kafka-6fb5bb8f77-b6x55_astronomy-shop(ac0abc90-da62-4c9d-b090-52f1ed8b081c)\n    [spans:1310] 17:06:48 checkout publish orders: Error after 17870.0 ms kafka: client has run out\n    of available brokers to talk to: dial tcp 10.96.140.31:9092: connect: connection refused\n    [spans:1456] 17:07:19 load-generator POST: Error after 15012.0 ms\n    [logs:3876] 17:07:25 kafka logged: [2026-12-31 17:07:25,028] INFO [Partition orders-\n    fulfillment-0 broker=1] Log loaded for partition orders-fulfillment-0 with initial high\n    watermark 0 (kafka.cluster.Partition)\n\nPOSSIBLE FIX, not tried\n\n  In astronomy-shop/ConfigMap/orders-pipeline-scripts, change consumer.py so a record that fails\n  validation is logged and skipped (seek/commit past the offset, or send it to a dead-letter topic)\n  and the poll loop continues instead of sleeping forever; then restart orders-validator, which is\n  still sleeping at offset 20 and will never re-poll by itself (the offset-20 record is already gone\n  after the broker restart). For kafka, raise the container memory limit above the 1Gi it hit (the\n  Deployment sets requests 600Mi / limits 1Gi) and give it a persistent volume for /tmp/kafka-logs\n  so a container restart no longer wipes orders-fulfillment and its offsets.\n\nNOT THE CAUSE\n\n  astronomy-shop/ConfigMap/otel-collector-agent (unrelated)\n    The kubeletstats x509 errors (logs:5745, logs:5760) and the debug-only metrics pipeline\n    (objects:65) are real telemetry gaps, but they are static since the ConfigMap was created and no\n    observed application failure depends on them: traces still reach Jaeger, logs reach OpenSearch,\n    and service_health/spans show no errors after the kafka restart. Nothing ties this config to the\n    order-pipeline stall or the kafka failures.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    The 17:04:40 restart (changes:116) rolled the three agent pods one by one (events:955-975) and\n    produced only brief export refusals at 17:04:44 (logs:2960, logs:2982); by 17:04:47 all three\n    pods were Ready with 0 restarts, so it neither caused nor explains any later failure.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    grafana-sc-dashboard is at 92 MiB of 100Mi (container_usage:16) but flat, the pod is Ready with\n    0 restarts, and the only grafana warnings are startup/noise lines (logs:1198, logs:2865);\n    nothing failed because of it.\n\nRead: 525 objects, 993 events and 8,731 log lines, from 17:03:59 to 17:07:35. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 41,
+  "seconds": 590.2,
+  "input_tokens": 4148402,
+  "output_tokens": 109887,
+  "public_cost_usd": 0.126,
+  "score": {
+    "value": 0.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": false,
+      "score": 56.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 67.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "score": 44.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "No",
+          "D1-Q3": "No",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "No",
+          "D3-Q1": "No",
+          "D3-Q2": "Yes",
+          "D3-Q3": "No"
+        }
+      ]
+    }
+  ]
+}

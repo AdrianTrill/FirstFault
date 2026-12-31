@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "env_variable_shadowing_astronomy_shop",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/frontend-proxy returns HTTP 503 with response_flags=UH (no healthy\n  upstream) for every request since 16:34:32, because a duplicate FRONTEND_HOST=frontend-v1 env var\n  was appended at 16:34:31 (last one wins), pointing envoy's 'frontend' cluster at a hostname that\n  has no Service; the frontend therefore receives no traffic (its span counters freeze) and the\n  load-generator sees ~49% errors.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/frontend-proxy\n    The container now carries two FRONTEND_HOST entries: the original FRONTEND_HOST=frontend and,\n    appended at 16:34:31, FRONTEND_HOST=frontend-v1 (the last one wins), so the envoy template\n    rendered by envsubst points the STRICT_DNS 'frontend' cluster at frontend-v1:8080, a hostname\n    that matches no Service in the cluster (changes:113 shows the 16:32:58 spec had only\n    FRONTEND_HOST=frontend). From the new pod's start at 16:34:32 every frontend-proxy request fails\n    with HTTP 503 and response_flags=UH ('no healthy upstream') on upstream_cluster 'frontend'\n    (spans:335/336/339...), while the previous pod, with the same sed-edited envoy config but\n    FRONTEND_HOST=frontend, was still serving 16 successful requests at 16:34:21-16:34:27\n    (spans:78-149). Consequently the frontend's span counters freeze and frontend-proxy's error\n    counter climbs 28 -> 146 while its success counter stays at 16 (metrics:5447/5448,\n    metrics:5440); load-generator sees ~49% errors and frontend-proxy 100% (service_health:8/12).\n\n  Evidence\n    [changes:119] 16:34:31 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].env[FRONTEND_HOST].value: frontend -> frontend-v1\n    [changes:113] 16:32:58 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers: (not recorded) -> [{\"command\": [\"/bin/sh\", \"-c\", \"envsubst <\n    envoy.tmpl.yaml | sed '/type: STRICT_DNS/a\\\\ dns_lookup_family: V4_PREFERRED' > envoy.yaml...\n    [objects:121] astronomy-shop/Deployment/frontend-proxy as it was at 16:36:31\n    [objects:253] astronomy-shop/Pod/frontend-proxy-8f6896489-jgqdn as it was at 16:36:31\n    [spans:335] 16:36:45 frontend-proxy GET: Error after 0.0 ms\n    [spans:131] 16:34:26 frontend-proxy GET: Unset after 21.0 ms\n    [metrics:5447] 16:36:00 traces_span_metrics_calls_total of frontend-proxy = 108.0\n\nPOSSIBLE FIX, not tried\n\n  Remove the duplicate FRONTEND_HOST=frontend-v1 entry in astronomy-shop/Deployment/frontend-proxy\n  so the effective value is FRONTEND_HOST=frontend (with FRONTEND_PORT=8080), which resolves to\n  Service frontend (10.96.146.52, ready endpoint 10.244.195.244:8080) — i.e. revert the changes:119\n  edit / re-run the Helm upgrade without that extra env entry. The new pod then renders the envoy\n  'frontend' cluster as frontend:8080 and the 503 UH responses stop.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/product-catalog (unrelated)\n    Its init container wait-for-postgresql blocked until 16:34:17, so its ClusterIP\n    10.96.151.236:8080 refused connections from 16:33:50 to 16:34:19 and triggered the first\n    HighRequestErrorRate alerts (alerts:1-7). That was a startup-order transient: the pod started\n    16:34:19, is Ready, its endpoint is ready (objects:178) and its spans after 16:34:31 have 0%\n    errors; it plays no part in the frontend-proxy 503s.\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    grafana-sc-dashboard sits at ~91 MiB of its 100Mi limit (container_usage:17;\n    container_memory_working_set_bytes is stable at 91-96 MiB) and grafana failed one readiness\n    probe at 16:33:38 while starting (events:958). The pod is Ready with 0 restarts, has a ready\n    endpoint (objects:169), and nothing on the failing path load-generator -> frontend-proxy ->\n    frontend calls grafana.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    The 16:34:21 restart (changes:114) rolled all 3 pods cleanly (3/3 Ready, objects:260-262); its\n    kubeletstats TLS scrape errors (logs:4629) concern kubelet stats only and telemetry is still\n    exported. It cannot produce frontend-proxy's 503 UH routing failure.\n\nRead: 498 objects, 1,007 events and 5,611 log lines, from 16:32:58 to 16:36:54. All times are in\nUTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 238.5,
+  "input_tokens": 741582,
+  "output_tokens": 22013,
+  "public_cost_usd": 0.03,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

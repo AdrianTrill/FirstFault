@@ -1,0 +1,78 @@
+{
+  "agent": "holmesgpt",
+  "incident": "duplicate_pvc_mounts_social_network",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Diagnosis\n\n### Faulty component\n`deployment/jaeger` in namespace `social-network` — specifically pod **`jaeger-9fd7cdb7c-zsttd`**, stuck in `Pending` (0/1). It is the **only** non-Running pod in the whole cluster (`kubectl get pods -A` → only this one), and the **only** Deployment reporting `Available=False` (`kube_deployment_status_condition{condition=\"Available\",status=\"false\"} == 1` only for `jaeger`; all other 26 are 0).\n\n### Root cause\nThe `jaeger` Deployment is configured with **two mutually exclusive scheduling constraints**:\n\n1. **Hard pod anti-affinity** — `podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution` on `topologyKey: kubernetes.io/hostname` for label `service=jaeger`, so the 2nd replica must land on a different node than the 1st.\n2. **One node-local RWO volume** — pod mounts `jaeger-volume` → `persistentVolumeClaim: jaeger-pvc` at `/jaeger-data`. That PVC is bound to PV `pvc-47a590d1-1e45-4b68-83f0-81de54fb63c0`, storageClass `openebs-hostpath` (node-local, `ReadWriteOnce`), with hard node affinity `kubernetes.io/hostname In [kind-worker2]`.\n\n`replicas: 2` is therefore unsatisfiable: the 1st pod (`jaeger-9fd7cdb7c-l7d2l`) took the only valid node-place (`kind-worker2`, 10.244.110.167, Running), and the 2nd cannot use the volume on any other node nor co-locate with pod 1.\n\nSupporting evidence:\n```\n$ kubectl describe pod jaeger-9fd7cdb7c-zsttd\nWarning FailedScheduling  0/4 nodes are available: 1 node(s) didn't match pod anti-affinity rules,\n  1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: },\n  2 node(s) had volume node affinity conflict.\n```\n```\n$ kubectl get pvc -n social-network\njaeger-pvc   Bound   pvc-47a590d1-1e45-4b68-83f0-81de54fb63c0   1Gi   RWO   openebs-hostpath\n$ PV nodeAffinity: kubernetes.io/hostname In [kind-worker2]\n$ deploy/jaeger: replicas=2, affinity=podAntiAffinity(required, hostname), volumes=[jaeger-config, jaeger-pvc]\n```\nRelated events: `ScalingReplicaSet deployment/jaeger Scaled up replica set jaeger-9fd7cdb7c from 0 to 2`, `Killing pod/jaeger-7d8548779-gwfd7` (the prior single-replica RS was replaced ~19:09:00 — the whole Deployment object was recreated, revision 1), `ExternalProvisioning`/`ProvisioningSucceeded` for `jaeger-pvc`.\n\nPrometheus confirms the symptom is active, not transient:\n```\nALERTS{alertstate=\"firing\"}:\n  PendingPodsDetected   severity=critical namespace=social-network pod=jaeger-9fd7cdb7c-zsttd\n  PodSchedulingFailure  severity=critical namespace=social-network pod=jaeger-9fd7cdb7c-zsttd\n```\n\n### Blast radius / what I verified\n- **Affected:** `deployment/jaeger` — 1/2 ready, `Available=False`, pod `jaeger-9fd7cdb7c-zsttd` `Pending` (`FailedScheduling`, `volume node affinity conflict` + anti-affinity). Redundancy for Jaeger is gone: if `kind-worker2` or `jaeger-9fd7cdb7c-l7d2l` fails, no replacement can schedule while the same PVC is mounted.\n- **Checked, healthy (application path):** all 26 other Deployments 1/1 ready, 0 restarts; `nginx-thrift`, `compose-post-service`, `home-timeline-service`, `user-timeline-service`, `post-storage-service`, `social-graph-service`, `text-service`, `url-shorten-service`, `user-mention-service`, `unique-id-service`, `user-service`, `media-service`, `media-frontend` all answer `probe_success=1`; wrk2 rounds #0–#14 against `http://10.96.160.63:8080/wrk2-api/post/compose` completed 1024 req/10s (~102 req/s) with no non-2xx; Jaeger traces show `/wrk2-api/home-timeline/read`, `/wrk2-api/user-timeline/read`, `/wrk2-api/post/compose` all `http.status_code=200`; span-duration means all < 6 ms; data is being persisted (post=1528, user-timeline=752, url-shorten=5300 docs; Redis DBsize 752/1/2). Tracing still works through the single surviving Jaeger replica.\n- **Ruled out as the fault:** the ~530 continuous `social-graph-service` `<warning> (SocialGraphHandler.h:612:GetFollowers) user_id: N not found` lines are expected — `social-graph.social-graph` and `user.user` collections contain 0 documents (the workload never registers users or follow edges), so every fan-out lookup legitimately misses; the Mongo `createIndexes ... serverSelectionTimeoutMS expired` errors at 19:08:53–59 are startup ordering (services retried and started successfully); the earlier `ServiceEndpointDown` alerts for `social-graph-service`/`user-timeline-service` were startup transients and are no longer firing.\n\n### Suggested fix (not applied — no cluster changes made)\nEither constraint set is fine on its own; remove the conflict:\n- Simplest: `kubectl scale deployment jaeger -n social-network --replicas=1` (single node-local RWO volume ⇒ single replica). Jaeger's storage here is in-memory anyway (no `SPAN_STORAGE_TYPE` env; `/jaeger-data` is mounted but unused), so the PVC adds no value.\n- If 2 replicas are genuinely required: drop the `jaeger-volume`/`jaeger-pvc` mount (or provision a shared RWX / per-replica volume) **and** relax the required anti-affinity to `preferredDuringScheduling`.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 34,
+  "seconds": 204.8,
+  "input_tokens": 3537436,
+  "output_tokens": 18469,
+  "public_cost_usd": 0.051,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

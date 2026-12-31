@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "namespace_memory_limit",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Deployment/search has 0/1 ready pods because its replacement pod is rejected by\n  the newly created ResourceQuota memory-limit-quota (hard memory 1Gi, no LimitRange), which\n  requires a memory request that the search container (cpu-only resources) does not declare; Service\n  search therefore has no endpoints and frontend calls to search fail with gRPC Unavailable, causing\n  about 50% of frontend requests to error.\n\nROOT CAUSE\n\n  hotel-reservation/ResourceQuota/memory-limit-quota\n    ResourceQuota memory-limit-quota was created at 19:42:10 with hard memory 1Gi and no LimitRange\n    exists in the cluster, so admission now requires every new pod in hotel-reservation to declare a\n    memory request. Every Deployment there (search included) declares only cpu (limits cpu 1,\n    requests cpu 100m), so when the search pod was replaced at 19:42:10 the ReplicaSet's pod\n    creation was forbidden with 'must specify memory for: hotel-reserv-search' (events:888-897).\n    Search has 0 ready replicas and its Service has no endpoints, so frontend's\n    /search.Search/Nearby returns gRPC Unavailable and about half of frontend calls fail; every\n    other service has 0 errors.\n\n  Evidence\n    [changes:99] 19:42:10 hotel-reservation/ResourceQuota/memory-limit-quota created\n    [objects:335] hotel-reservation/ResourceQuota/memory-limit-quota as it was at 19:44:10\n    [events:888] 19:42:10 ReplicaSet/search-567bb6c4b8 FailedCreate: Error creating: pods\n    \"search-567bb6c4b8-fml7g\" is forbidden: failed quota: memory-limit-quota: must specify memory\n    for: hotel-reserv-search\n    [events:895] 19:42:11 ReplicaSet/search-567bb6c4b8 FailedCreate: Error creating: pods\n    \"search-567bb6c4b8-gktz2\" is forbidden: failed quota: memory-limit-quota: must specify memory\n    for: hotel-reserv-search\n    [objects:117] hotel-reservation/Deployment/search as it was at 19:44:10\n    [objects:157] hotel-reservation/EndpointSlice/search-24wx2 as it was at 19:44:10\n    [spans:1] 19:44:31 frontend /search.Search/Nearby: Error after 0.0 ms\n    [service_health:2] 19:44 frontend: 13723 calls, 6880 errors, p95 2.5 ms\n\nPOSSIBLE FIX, not tried\n\n  Either delete/relax hotel-reservation/ResourceQuota/memory-limit-quota (its 1Gi hard memory is\n  below what the namespace's 19 Deployments would need — e.g. raise it to 2Gi or more), or add\n  memory requests/limits to the Deployments' containers (for search, e.g. requests.memory 64Mi /\n  limits.memory 256Mi, comparable containers use 4–61Mi; all 19 hotel-reservation Deployments\n  declare only cpu), or add a LimitRange that defaults memory requests so pods without explicit\n  memory still pass quota admission.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its 0-ready state and empty EndpointSlice are caused by the new ResourceQuota rejecting its\n    replacement pod. Its template has only ever had cpu resources (created 19:41:56, changes:61) and\n    its first pod ran fine before the quota existed, so the missing memory declaration only became\n    fatal because of the quota.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The 19:42:00 edit only adds a volumeMount/volume for ConfigMap failure-admin-geo at /scripts;\n    the pod is Ready (objects:235), 'Authentication succeeded ... principalName: admin' appears in\n    its logs (logs:573), no dropUser/script execution is logged, and the geo-dependent services\n    report 0 errors.\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    Same edit pattern: failure-admin-rate is mounted at /scripts but never executed; the pod is\n    Ready (objects:237), its logs show normal WiredTiger checkpoints (logs:828), and\n    rate/reservation/recommendation report 0 errors.\n\nRead: 461 objects, 897 events and 1,079 log lines, from 19:41:56 to 19:44:08. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 216.4,
+  "input_tokens": 279132,
+  "output_tokens": 20025,
+  "public_cost_usd": 0.0212,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

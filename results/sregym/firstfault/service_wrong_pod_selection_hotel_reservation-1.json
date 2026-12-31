@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault",
+  "incident": "service_wrong_pod_selection_hotel_reservation",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  hotel-reservation/Service/frontend is unreachable on port 5000: its selector was changed to\n  {service-route: frontend} (changes:105), which also matches the search pod (labeled service-route:\n  frontend, changes:104), so the frontend Service's EndpointSlice (objects:146) includes a dead\n  endpoint 10.244.162.187:5000 (search only listens on 8082/9092, objects:162) next to the real\n  frontend pod, and the TCP blackbox probe to frontend.hotel-reservation:5000 fails (alerts:1).\n\nROOT CAUSE\n\n  hotel-reservation/Service/frontend\n    The frontend Service's spec.selector was patched at 18:08:30 to {\"service-route\": \"frontend\"}\n    (changes:105) instead of the io.kompose.service label every other service uses. Because the\n    search pod also carries service-route: frontend (changes:104), the Service's EndpointSlice\n    (objects:146) now contains two endpoints on port 5000: the real frontend pod 10.244.162.182 and\n    the search pod 10.244.162.187, whose container only serves 8082/9092 (objects:162, logs:1165).\n    Connections kube-proxy sends to the search endpoint are refused, so the blackbox TCP probe to\n    frontend.hotel-reservation:5000 (objects:73) fails and ServiceEndpointDown fires (alerts:1).\n\n  Evidence\n    [changes:105] 18:08:30 hotel-reservation/Service/frontend updated spec.selector: (not recorded)\n    -> {\"service-route\": \"frontend\"}\n    [changes:104] 18:08:29 hotel-reservation/Deployment/search updated\n    spec.template.metadata.labels.service-route: (not set) -> frontend\n    [objects:146] hotel-reservation/EndpointSlice/frontend-7f424 as it was at 18:10:30\n    [objects:162] hotel-reservation/EndpointSlice/search-d2wsc as it was at 18:10:30\n    [alerts:1] 18:09:49 alert ServiceEndpointDown: Service endpoint frontend.hotel-reservation:5000\n    in hotel-reservation is unreachable.\n    [objects:73] observe/ConfigMap/prometheus-server as it was at 18:10:30\n\nPOSSIBLE FIX, not tried\n\n  Set hotel-reservation/Service/frontend spec.selector back to {\"io.kompose.service\": \"frontend\"} —\n  the label the frontend pod carries and the convention used by all other hotel-reservation Services\n  (objects:378) — so the Service selects only frontend-5566ddfbfb-k2477 (10.244.162.182:5000).\n  Alternatively, remove the service-route: frontend label from the search Deployment pod template\n  (changes:104) so the current selector matches only the frontend pod.\n\nNOT THE CAUSE\n\n  hotel-reservation/Deployment/search (symptom)\n    Its new service-route: frontend pod label (changes:104) is what lets the malformed frontend\n    Service selector match it, but search itself is healthy: it serves 8082/9092, its own\n    Service/EndpointSlice is correct (objects:162) and its traced calls have 0 errors\n    (service_health:14). It is the other half of the same misrouting created by the Service selector\n    change, not a separate fault.\n\n  hotel-reservation/Deployment/frontend (unrelated)\n    The added service-route: frontend label (changes:99) only keeps the frontend pod matched by the\n    new selector; the pod still serves HTTP 200 on port 5000 (logs:383, spans:4) and is the good\n    endpoint in objects:146, so it plays no part in the failure.\n\n  hotel-reservation/Deployment/mongodb-geo (unrelated)\n    The failure-admin-geo configmap was only mounted at /scripts (changes:89, changes:90); nothing\n    ran its remove-admin-mongo.sh, MongoDB admin authentication still succeeds (logs:915) and geo's\n    calls show 0 errors (service_health:4).\n\n  hotel-reservation/Deployment/mongodb-rate (unrelated)\n    The failure-admin-rate configmap was only mounted at /scripts (changes:91, changes:92) and never\n    executed; admin authentication succeeds repeatedly (logs:915, logs:919) and rate's calls show 0\n    errors (service_health:8).\n\nRead: 470 objects, 636 events and 1,186 log lines, from 18:08:14 to 18:10:43. All times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 326.6,
+  "input_tokens": 1123896,
+  "output_tokens": 54232,
+  "public_cost_usd": 0.0534,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

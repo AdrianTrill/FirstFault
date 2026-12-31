@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "env_variable_shadowing_astronomy_shop",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/frontend-proxy is failing 100% of requests (503 'no healthy upstream'):\n  at 20:35:00 its env was given a duplicate FRONTEND_HOST=frontend-v1 pointing at a host that does\n  not exist (no Service/endpoint frontend-v1), so Envoy cannot resolve any frontend upstream, while\n  Service/frontend and its pod are healthy.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/frontend-proxy\n    At 20:35:00 the Deployment was edited so its env list gained a second FRONTEND_HOST entry with\n    value 'frontend-v1' (the last duplicate wins in the container), and the pod rolled at 20:35:01\n    runs with that value. No Service/endpoint named frontend-v1 exists anywhere in the cluster (only\n    Service/frontend at 10.96.181.155), so Envoy's frontend cluster has no resolvable host and every\n    proxied request fails immediately with HTTP 503 'no healthy upstream' (response flag UH, 19-byte\n    body): 111 of 111 frontend-proxy calls error, load-generator fails ~50%, and the\n    HighRequestErrorRate alerts fire on all frontend routes.\n\n  Evidence\n    [changes:126] 20:35:00 astronomy-shop/Deployment/frontend-proxy updated\n    spec.template.spec.containers[frontend-proxy].env[FRONTEND_HOST].value: frontend -> frontend-v1\n    [objects:118] astronomy-shop/Deployment/frontend-proxy as it was at 20:37:00\n    [objects:261] astronomy-shop/Pod/frontend-proxy-8f6896489-xrdhw as it was at 20:37:00\n    [spans:81] 20:36:53 frontend-proxy GET: Error after 0.0 ms\n    [service_health:17] 20:37 frontend-proxy: 111 calls, 111 errors, p95 5.0 ms\n    [alerts:1] 20:34:26 alert HighRequestErrorRate: Endpoint GET /api/products/1YMWWN1N4O in\n    astronomy-shop has an elevated failure ratio (current: 1.00).\n    [objects:389] astronomy-shop/Service/frontend as it was at 20:37:00\n\nPOSSIBLE FIX, not tried\n\n  Remove the extra FRONTEND_HOST=frontend-v1 env entry from astronomy-shop/Deployment/frontend-proxy\n  so the single FRONTEND_HOST=frontend (the existing Service frontend, 10.96.181.155:8080) is used\n  again, then roll the pod (e.g. re-apply the Helm chart/revision without the override). Requests\n  through the proxy will then reach the healthy frontend endpoint again.\n\nNOT THE CAUSE\n\n  astronomy-shop/Deployment/frontend (symptom)\n    Its HTTP 500s at 20:34:46-20:35:00 came from dependencies that were still starting (frontend's\n    GetProduct got gRPC 14 UNAVAILABLE, ECONNREFUSED product-catalog 10.96.234.20:8080, pod started\n    20:34:07; cart container started 20:33:51). By 20:36 the pod is Ready with a ready endpoint\n    (objects:177) and its own gRPC calls succeed (spans:69); it only lost traffic because the proxy\n    was repointed away from it.\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    The 20:34:43 restart rolled three Ready collector pods; its kubeletstats TLS scrape errors are\n    telemetry-only and cannot produce 503s on the request path. All app pods' telemetry still flows\n    after 20:35.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The 20:29:07 livenessProbe timeout change (1 -> 10 s) only affects a Ready provisioner in the\n    openebs namespace that no astronomy-shop workload depends on.\n\n  cluster/IPPool/default-ipv4-ippool (unrelated)\n    Setting spec.disabled to false at 20:28:24 was part of Calico bootstrap; afterwards pods are\n    scheduled, networked and resolving service names (CoreDNS Ready, flagd/product-catalog calls\n    succeed), so it plays no part in the proxy failure.\n\nRead: 506 objects, 761 events and 6,791 log lines, from 20:32:42 to 20:37:04. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 189.3,
+  "input_tokens": 774749,
+  "output_tokens": 15674,
+  "public_cost_usd": 0.0252,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}

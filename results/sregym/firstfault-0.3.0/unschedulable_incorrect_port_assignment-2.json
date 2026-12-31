@@ -1,0 +1,78 @@
+{
+  "agent": "firstfault-0.3.0",
+  "incident": "unschedulable_incorrect_port_assignment",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "IN SHORT\n\n  astronomy-shop/Deployment/checkout has 0 ready replicas because its recreated pod template pins\n  nodeSelector kubernetes.io/hostname: extra-node, a node that does not exist, so its pods cannot be\n  scheduled and Service/checkout has no endpoints (POST /api/checkout fails 100%); its\n  PRODUCT_CATALOG_ADDR was also changed to product-catalog:8082 while product-catalog listens on\n  8080.\n\nROOT CAUSE\n\n  astronomy-shop/Deployment/checkout\n    Deployment/checkout was recreated at 20:34:30 with a pod template whose nodeSelector is\n    kubernetes.io/hostname: extra-node, but no node in the cluster has that hostname (nodes are\n    kind-control-plane, kind-worker, kind-worker2 and kind-worker3), so both checkout pods fail\n    scheduling and the Deployment has 0 ready replicas, leaving Service/checkout with no endpoints\n    and POST /api/checkout failing at 100%. The same template also changed PRODUCT_CATALOG_ADDR from\n    product-catalog:8080 to product-catalog:8082 although the product-catalog Service exposes only\n    port 8080, so checkout would still fail to reach product-catalog once the pods are scheduled.\n\n  Evidence\n    [changes:125] 20:34:30 astronomy-shop/Deployment/checkout created\n    [changes:126] 20:34:36 astronomy-shop/Deployment/checkout updated\n    spec.template.spec.containers[checkout].env[PRODUCT_CATALOG_ADDR].value: product-catalog:8080 ->\n    product-catalog:8082\n    [objects:102] astronomy-shop/Deployment/checkout as it was at 20:36:36\n    [events:755] 20:34:36 Pod/checkout-5c76555f55-tnws9 FailedScheduling: 0/4 nodes are available: 1\n    node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 3 node(s) didn't match\n    Pod's node affinity/selector. preemption: 0/4 nodes are avai...\n    [objects:163] astronomy-shop/EndpointSlice/checkout-gpbq8 as it was at 20:36:36\n    [objects:395] astronomy-shop/Service/product-catalog as it was at 20:36:36\n\nPOSSIBLE FIX, not tried\n\n  Remove the nodeSelector kubernetes.io/hostname: extra-node from Deployment/checkout (or set it to\n  an existing node such as kind-worker3; the previous revision had no such selector) and set\n  PRODUCT_CATALOG_ADDR back to product-catalog:8080, the port the product-catalog Service exposes.\n\nNOT THE CAUSE\n\n  astronomy-shop/DaemonSet/otel-collector-agent (unrelated)\n    It was merely restarted at 20:34:15 and its 3 pods are Ready again (objects:90, objects:259);\n    its readiness blip and kubeletstats TLS log errors do not affect scheduling, and nothing ties it\n    to checkout.\n\n  astronomy-shop/Deployment/product-catalog (unrelated)\n    It was still starting until its pod became Ready at 20:33:52 (objects:264), which explains the\n    earlier connection-refused noise; it now serves 216 calls with 0 errors (service_health:16) and\n    exposes only port 8080 (objects:395).\n\n  astronomy-shop/Deployment/grafana (unrelated)\n    grafana-sc-dashboard is at 91 MiB of its 100Mi limit (container_usage:16), but the grafana pod\n    is Ready with 0 restarts (objects:253) and plays no part in checkout's failure.\n\n  openebs/Deployment/openebs-localpv-provisioner (unrelated)\n    The liveness probe timeout change (changes:2) left the Deployment Available with 1/1 ready\n    replica (objects:157) and it has no link to checkout.\n\nRead: 497 objects, 756 events and 7,642 log lines, from 20:32:20 to 20:36:41. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 191.4,
+  "input_tokens": 343620,
+  "output_tokens": 16427,
+  "public_cost_usd": 0.0186,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "score": 100.0,
+      "checklists": [
+        {
+          "D1-Q1": "Yes",
+          "D1-Q2": "Yes",
+          "D1-Q3": "Yes",
+          "D2-Q1": "Yes",
+          "D2-Q2": "Yes",
+          "D2-Q3": "Yes",
+          "D3-Q1": "Yes",
+          "D3-Q2": "Yes",
+          "D3-Q3": "Yes"
+        }
+      ]
+    }
+  ]
+}
