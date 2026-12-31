@@ -19,6 +19,7 @@ from firstfault.agent.answers import (
     Finding,
     Findings,
     Suspects,
+    Text,
     unwrap,
 )
 from firstfault.agent.evidence import cited_in, problems
@@ -32,7 +33,7 @@ class Dropped(BaseModel):
         Literal["symptom", "unrelated"],
         Field(description="symptom: something else caused its state. unrelated: it plays no part."),
     ]
-    reason: Annotated[str, Field(description="What the evidence shows, in 1-2 sentences.")]
+    reason: Annotated[Text, Field(description="What the evidence shows, in 1-2 sentences.")]
 
 
 class Conclusion(Explained, BaseModel):
@@ -70,10 +71,18 @@ class OpenConclusion(Conclusion):
         list[Finding], Field(max_length=MAX_SUSPECTS), BeforeValidator(unwrap)
     ] = []
     instead: Annotated[
-        str,
+        Text,
         Field(
-            description="Only if root_causes is empty: what works, or what failed outside this "
-            "cluster, in 1-3 sentences that cite rows, such as objects:12."
+            description="Only if root_causes is empty: first what the logs or events complain "
+            "about, if anything, then why nothing in this cluster caused it. 1-4 sentences that "
+            "cite rows, such as objects:12."
+        ),
+    ] = ""
+    fix: Annotated[
+        Text,
+        Field(
+            description="What would put it right, in 1-3 sentences: what to change, and to which "
+            "value that exists here. It is a suggestion, because you can't try it."
         ),
     ] = ""
     not_found: Annotated[
@@ -97,6 +106,8 @@ class Checklist:
     form: type[Conclusion] = Conclusion
     suspects: list[Finding] = field(default_factory=list)
     leads: list[Finding] = field(default_factory=list)
+    # The last conclusion about a live cluster that lacked nothing but a word about some suspects.
+    draft: OpenConclusion | None = None
 
     def best_lead(self) -> list[Finding]:
         """What to answer if the model never concludes: its last idea, or its top suspect."""
@@ -131,11 +142,12 @@ class Checklist:
             self.leads = [cause for cause in valid if cause.name not in dropped] or self.leads
             if not self.suspects:
                 found.append("List your suspects with list_suspects first.")
-            if isinstance(conclusion, OpenConclusion) and not conclusion.root_causes:
-                read = cited_in(conclusion.instead) & self.shown
-                found += [] if read else ["Name a root cause, or say in instead what rows show."]
             if both := sorted(named & dropped):
                 found.append(f"You named {', '.join(both)} as a root cause and also dropped it.")
+            if isinstance(conclusion, OpenConclusion):
+                if not conclusion.root_causes and not cited_in(conclusion.instead) & self.shown:
+                    found.append("Name a root cause, or say in instead what rows show.")
+                self.draft = self.draft if found else conclusion
             open_cases = [s.name for s in self.suspects if s.name not in named | dropped]
             if open_cases:
                 found.append(f"Say what became of {', '.join(open_cases)}.")

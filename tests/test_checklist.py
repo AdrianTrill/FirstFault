@@ -95,6 +95,14 @@ async def test_one_bad_entry_does_not_sink_the_list(shop: Incident, tmp_path: Pa
     assert names(outcome.drafts["suspects"]) == [PAYMENT, BANK]
 
 
+async def test_a_summary_of_logs_is_no_evidence(shop: Incident, tmp_path: Path) -> None:
+    cited = SUSPECTS[0] | {"citations": ["log_patterns:1"]}
+
+    _, model = await play(shop, tmp_path, use("list_suspects", suspects=[cited]))
+
+    assert "Read its example and cite logs:row_id" in model.heard(2)
+
+
 async def test_no_suspect_is_dropped_without_a_reason(shop: Incident, tmp_path: Path) -> None:
     silent, complete = conclude(ROOT_CAUSE), conclude(ROOT_CAUSE, dropped=[DROPPED])
 

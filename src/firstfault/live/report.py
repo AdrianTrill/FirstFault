@@ -1,6 +1,6 @@
 """Writes the result of an investigation for people to read in a terminal."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from textwrap import wrap
 
 import duckdb
@@ -33,10 +33,13 @@ SENTENCES = {
 }
 
 
-def write_report(connection: duckdb.DuckDBPyConnection, result: Result, problem: str) -> str:
-    conclusion = result.conclusion
-    instead = conclusion.instead if isinstance(conclusion, OpenConclusion) else ""
-    named = conclusion.not_found if isinstance(conclusion, OpenConclusion) else []
+def write_report(
+    connection: duckdb.DuckDBPyConnection, result: Result, problem: str, cut: Collection[str]
+) -> str:
+    """`cut` names the logs that are missing their beginning."""
+    conclusion = result.conclusion if isinstance(result.conclusion, OpenConclusion) else None
+    instead = conclusion.instead if conclusion else ""
+    named = conclusion.not_found if conclusion else []
     if not result.root_causes and not instead:
         return "No suspect found. Try a longer period with --minutes."
     lines = []
@@ -47,17 +50,34 @@ def write_report(connection: duckdb.DuckDBPyConnection, result: Result, problem:
         proven = conclusion is not None and conclusion.proven
         lines.append("ROOT CAUSE" if proven else "BEST LEAD, not proven by the evidence")
     else:
-        lines += ["NOTHING IN THIS CLUSTER IS TO BLAME", "", *_paragraph(instead, "  ")]
+        lines += ["NO FAULT FOUND IN THIS CLUSTER", "", *_paragraph(instead, "  ")]
         lines += _evidence(connection, [match.group() for match in CITATION.finditer(instead)])
     for cause in result.root_causes:
         lines += ["", f"  {cause.name}", *_paragraph(cause.claim, "    ")]
         lines += _evidence(connection, cause.citations)
+    if conclusion and conclusion.fix:
+        lines += ["", "POSSIBLE FIX, not tried", "", *_paragraph(conclusion.fix, "  ")]
     dropped = result.conclusion.dropped if result.conclusion else []
     if dropped:
         lines += ["", "NOT THE CAUSE"]
         for other in dropped:
             lines += ["", f"  {other.name} ({other.verdict})", *_paragraph(other.reason, "    ")]
-    return "\n".join([*lines, "", "All times are in UTC."])
+    return "\n".join([*lines, "", *_paragraph(_scope(connection, cut), "")])
+
+
+def _scope(connection: duckdb.DuckDBPyConnection, cut: Collection[str]) -> str:
+    """Say what the answer rests on, because what was not read can't be in it."""
+    query = """
+        SELECT (SELECT count(*) FROM objects), (SELECT count(*) FROM events), count(*),
+            strftime(min(time), '%H:%M:%S'), strftime(max(time), '%H:%M:%S')
+        FROM logs"""
+    [(objects, events, lines, first, last)] = connection.execute(query).fetchall()
+    text = f"Read: {objects:,} objects, {events:,} events and {lines:,} log lines"
+    if lines:
+        text += f", from {first} to {last}"
+    if cut:
+        text += f". The beginning is missing for the log of {', '.join(cut)}"
+    return f"{text}. All times are in UTC."
 
 
 def _exists(connection: duckdb.DuckDBPyConnection, name: str) -> bool:

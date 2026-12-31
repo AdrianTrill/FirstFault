@@ -1,5 +1,6 @@
 """Collecting a running cluster, tested with a stand-in for kubectl."""
 
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -7,16 +8,17 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from cluster import EDIT, Cluster, config_map, deployment, replica_sets
+from cluster import EDIT, Cluster, config_map, deployment, plain, replica_sets
 from fakes import FakeModel, use
 from firstfault.agent.evidence import TABLES
+from firstfault.agent.graph import build_graph
 from firstfault.agent.timeline import build_timeline
 from firstfault.data.load import load_incident
 from firstfault.live import logs, telemetry
-from firstfault.live.collect import CUT_LOGS, Scope, collect, record_objects
+from firstfault.live.collect import Gaps, Scope, collect, read_gaps, record_objects
 from firstfault.live.history import REVISION, earlier_versions
 from firstfault.live.investigate import Narrator, investigate
-from firstfault.live.kubectl import ClusterError, Kubectl
+from firstfault.live.kubectl import BUILT_IN, ClusterError, Kubectl
 from firstfault.live.report import SENTENCES, describe
 from firstfault.sandbox.database import open_locked
 
@@ -112,6 +114,52 @@ def test_a_cluster_can_be_read_with_limited_access(off_limits: str, cluster: Clu
     assert kubectl.refused == {off_limits}
 
 
+@pytest.mark.anyio
+async def test_the_model_is_told_which_kinds_it_knows_nothing_about(
+    cluster: Cluster, tmp_path: Path
+) -> None:
+    built_in = plain("ClusterRole", "view")
+    built_in["metadata"]["labels"] = {BUILT_IN: "rbac-defaults"}
+    cluster.show([deployment("web", 1), plain("ClusterRole", "own"), built_in])
+    cluster.refuse("roles.rbac.authorization.k8s.io")
+    model = FakeModel()
+
+    collect(Kubectl(), SCOPE, tmp_path / "incident", tmp_path / "recording.jsonl")
+    await investigate(tmp_path / "incident", "", model, Narrator(tmp_path / "run.jsonl"), 1)
+
+    with open_locked(load_incident(tmp_path / "incident", tmp_path)) as connection:
+        roles = connection.execute("SELECT name FROM objects WHERE kind = 'ClusterRole'").fetchall()
+    assert roles == [("own",)]
+    [read] = re.findall(
+        "These kinds of objects were read: (.*?)\\. ", str(model.calls[0][0][1].content)
+    )
+    assert "clusterroles" in read.split(", ")
+    assert "roles" not in read.split(", ")
+
+
+def test_the_graph_knows_permissions_and_storage(cluster: Cluster, tmp_path: Path) -> None:
+    web = deployment("web", 1)
+    web["spec"]["template"]["spec"]["serviceAccountName"] = "reader"
+    binding = plain(
+        "RoleBinding",
+        "reader-can-look",
+        roleRef={"kind": "Role", "name": "look"},
+        subjects=[{"kind": "ServiceAccount", "name": "reader"}],
+    )
+    claim = plain("PersistentVolumeClaim", "files", spec={"storageClassName": "fast"})
+    cluster.show([web, binding, claim])
+
+    collect(Kubectl(), SCOPE, tmp_path / "incident", tmp_path / "recording.jsonl")
+
+    with open_locked(load_incident(tmp_path / "incident", tmp_path)) as connection:
+        graph = build_graph(connection)
+    account = "shop/ServiceAccount/reader"
+    assert graph.edges[WEB, account]["why"] == "runs as it"
+    why = graph.edges[account, "shop/Role/look"]["why"]
+    assert why == "has its permissions, through RoleBinding reader-can-look"
+    assert graph.has_edge("shop/PersistentVolumeClaim/files", "cluster/StorageClass/fast")
+
+
 def test_a_cluster_without_any_access_is_an_error(cluster: Cluster) -> None:
     cluster.refuse("everything")
 
@@ -165,24 +213,32 @@ def test_one_odd_line_among_thousands_is_pointed_out(cluster: Cluster, tmp_path:
         ]
         odd = "shop/web wrote 1 of its 9,000 lines like this: ERROR No free connection after 30s"
         assert f"[logs:4001] log: {odd}" in build_timeline(connection, with_logs=True)
-    assert not (tmp_path / "incident" / CUT_LOGS).exists()
+    assert read_gaps(tmp_path / "incident") == Gaps()
 
 
 @pytest.mark.anyio
-async def test_the_model_is_told_which_logs_are_missing_their_beginning(
+async def test_everybody_is_told_which_logs_are_missing_their_beginning(
     cluster: Cluster, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(logs, "LINES_PER_POD", 2)
     monkeypatch.setattr(logs, "SHARED_LINES", 5)
     lines = [f"2025-01-01T10:00:0{second}Z INFO tick" for second in range(9)]
     (cluster.folder / "logs.txt").write_text("\n".join(lines))
-    model = FakeModel()
+    suspect = {"name": WEB, "claim": "It is down.", "citations": ["objects:1"]}
+    model = FakeModel(
+        use("run_sql", sql="SELECT row_id FROM objects WHERE name = 'web'"),
+        use("list_suspects", suspects=[suspect | {"citations": ["objects:1", "objects:2"]}]),
+    )
 
     counts = collect(Kubectl(), SCOPE, tmp_path / "incident", tmp_path / "recording.jsonl")
-    await investigate(tmp_path / "incident", "", model, Narrator(tmp_path / "run.jsonl"), 1)
+    answer = await investigate(
+        tmp_path / "incident", "", model, Narrator(tmp_path / "run.jsonl"), 3
+    )
 
     assert counts["log lines"] == 5
     assert "shop/web-2-abc12, before 2025-01-01 10:00:04" in str(model.calls[0][0][1].content)
+    assert "5 log lines, from 10:00:04 to 10:00:08" in " ".join(answer.report.split())
+    assert "beginning is missing for the log of shop/web-2-abc12" in " ".join(answer.report.split())
 
 
 def test_a_cluster_that_cannot_be_read_is_reported_in_one_line(
@@ -214,6 +270,7 @@ async def test_the_report_names_the_cause_with_its_evidence(
             "name_root_causes",
             root_causes=[cause],
             dropped=[{"name": FLAGS, "verdict": "unrelated", "reason": "No service reads it."}],
+            fix="Set CART_ADDR back to cart:80.",
         ),
     )
 
@@ -224,10 +281,13 @@ async def test_the_report_names_the_cause_with_its_evidence(
     report = answer.report
     assert report.startswith(f"ROOT CAUSE\n\n  {WEB}\n    It calls a closed port.")
     assert "env[CART_ADDR].value: cart:80 -> cart:81" in " ".join(report.split())
+    assert "POSSIBLE FIX, not tried\n\n  Set CART_ADDR back to cart:80." in report
     assert f"  {FLAGS} (unrelated)\n    No service reads it." in report
+    assert "objects, 1 events and 1 log lines, from " in report
     assert "The person on call says: The shop is down" in str(model.calls[0][0][1].content)
     assert answer.replay
     assert answer.replay.proven
+    assert answer.replay.fix == "Set CART_ADDR back to cart:80."
     assert [(edit.old, edit.new) for edit in answer.replay.edits] == [("cart:80", "cart:81")]
     assert "changes:1" in answer.replay.rows
     assert "objects:1" not in answer.replay.rows
@@ -260,11 +320,36 @@ async def test_nothing_is_blamed_if_everything_works(
     assert "say in instead what rows show" in model.heard(2)
     assert answer.report.startswith(
         "There is no cart in this cluster. This is what comes closest.\n\n"
-        "NOTHING IN THIS CLUSTER IS TO BLAME\n\n"
+        "NO FAULT FOUND IN THIS CLUSTER\n\n"
         "  The new address answers"
     )
     assert "env[CART_ADDR].value: cart:80 -> cart:81" in " ".join(answer.report.split())
     assert answer.replay is None
+
+
+@pytest.mark.anyio
+async def test_a_conclusion_that_forgets_a_suspect_counts_if_the_turns_run_out(
+    connection: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    [row] = connection.execute("SELECT row_id FROM changes WHERE field LIKE '%CART%'").fetchall()
+    suspects = [
+        {"name": WEB, "claim": "It was edited.", "citations": [f"changes:{row[0]}"]},
+        {"name": FLAGS, "claim": "It was edited.", "citations": ["changes:1"]},
+    ]
+    dropped = [{"name": WEB, "verdict": "unrelated", "reason": 'It logs \\"ready\\".'}]
+    instead = f"The new address answers, see changes:{row[0]}."
+    model = FakeModel(
+        use("run_sql", sql="SELECT row_id FROM changes"),
+        use("list_suspects", suspects=suspects),
+        use("name_root_causes", dropped=dropped, instead=instead),
+    )
+
+    answer = await investigate(
+        tmp_path / "incident", "", model, Narrator(tmp_path / "run.jsonl"), max_turns=3
+    )
+
+    assert answer.report.startswith("NO FAULT FOUND IN THIS CLUSTER\n\n  The new address answers")
+    assert 'It logs "ready".' in answer.report
 
 
 def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> None:

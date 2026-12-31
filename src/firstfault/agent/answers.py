@@ -5,6 +5,7 @@ from typing import Annotated, Any, Self, cast
 
 import duckdb
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     Field,
@@ -19,6 +20,9 @@ from firstfault.agent.evidence import CITATION, problems, quote
 
 MAX_SUSPECTS = 5
 
+# The model sometimes escapes quotes twice.
+Text = Annotated[str, AfterValidator(lambda text: text.replace('\\"', '"'))]
+
 
 class Finding(BaseModel):
     """An entity, how it caused the failures, and the rows that prove it."""
@@ -27,7 +31,7 @@ class Finding(BaseModel):
     citations: Annotated[
         list[str], Field(description="At least one row that proves the claim, such as changes:12.")
     ]
-    claim: Annotated[str, Field(description="How it caused the failures, in 1-3 sentences.")]
+    claim: Annotated[Text, Field(description="How it caused the failures, in 1-3 sentences.")]
 
     @model_validator(mode="before")
     @classmethod

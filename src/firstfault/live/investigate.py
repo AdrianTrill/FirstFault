@@ -13,7 +13,8 @@ from firstfault.agent.graph import build_graph
 from firstfault.agent.investigation import PROMPTS, Case, tick_off, write_briefing
 from firstfault.agent.timeline import build_timeline
 from firstfault.data.load import load_incident
-from firstfault.live.collect import CUT_LOGS
+from firstfault.live.collect import read_gaps
+from firstfault.live.kubectl import KINDS
 from firstfault.live.report import WIDTH, write_report
 from firstfault.model import Conversations
 from firstfault.report.replay import Replay, build_replay
@@ -53,7 +54,11 @@ async def investigate(
     """Work on one collected incident."""
     with open_locked(load_incident(incident, incident / "databases")) as connection:
         timeline = build_timeline(connection, with_logs=True)
-        briefing = write_briefing(timeline, with_edits_rule=False) + _missing_logs(incident)
+        gaps = read_gaps(incident)
+        briefing = write_briefing(timeline, with_edits_rule=False)
+        if gaps.logs:
+            missing = "\n".join(f"{pod}, before {start}" for pod, start in gaps.logs.items())
+            briefing += CUT.format(logs=missing)
         if problem:
             briefing += f"The person on call says: {problem}\n\n"
         case = Case(
@@ -64,25 +69,20 @@ async def investigate(
             transcript=transcript,
             max_turns=max_turns,
         )
-        task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS) + ADVICE
+        # A refused kind also names its group, such as roles.rbac.authorization.k8s.io.
+        refused = {kind.split(".")[0] for kind in gaps.kinds}
+        advice = ADVICE.format(kinds=", ".join(kind for kind in KINDS if kind not in refused))
+        task = PROMPTS["checklist"].format(limit=MAX_SUSPECTS) + advice
         checklist = Checklist(connection, case.shown, form=OpenConclusion)
         result = await tick_off(case, task, checklist)
         return Answer(
-            report=write_report(connection, result, problem),
+            report=write_report(connection, result, problem, gaps.logs),
             replay=build_replay(
                 incident.name, transcript.path, connection, suspects=result.suspects
             )
             if result.finished and result.root_causes
             else None,
         )
-
-
-def _missing_logs(incident: Path) -> str:
-    path = incident / CUT_LOGS
-    if not path.exists():
-        return ""
-    starts = json.loads(path.read_text("utf-8"))
-    return CUT.format(logs="\n".join(f"{pod}, before {start}" for pod, start in starts.items()))
 
 
 def _question(call: ToolCall) -> str:

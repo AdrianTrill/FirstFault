@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from firstfault.live.history import (
     Version,
     earlier_versions,
@@ -55,8 +57,7 @@ METRIC_COLUMNS = (
     "bucket_le",
     "tags",
 )
-# Says which logs are missing their beginning.
-CUT_LOGS = "cut_logs.json"
+GAPS = "gaps.json"
 SYSTEM_NAMESPACES = ("kube-system", "kube-public", "kube-node-lease", "local-path-storage")
 
 
@@ -73,6 +74,20 @@ class Scope:
         if self.namespaces:
             return namespace in self.namespaces
         return namespace not in SYSTEM_NAMESPACES
+
+
+class Gaps(BaseModel):
+    """What could not be read, so that nobody takes it for absent."""
+
+    # Pods whose log is missing its beginning, and from when on it was read.
+    logs: dict[str, str] = {}
+    # Kinds of objects that the user may not list.
+    kinds: list[str] = []
+
+
+def read_gaps(folder: Path) -> Gaps:
+    path = folder / GAPS
+    return Gaps.model_validate_json(path.read_text("utf-8")) if path.exists() else Gaps()
 
 
 def record_objects(objects: Iterable[Json], recording: Path) -> int:
@@ -137,8 +152,8 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
             read_spans(scope.jaeger, start, end) if scope.jaeger else (),
         ),
     }
-    if cut:
-        (folder / CUT_LOGS).write_text(json.dumps(cut), "utf-8")
+    gaps = Gaps(logs=cut, kinds=sorted(kubectl.refused))
+    (folder / GAPS).write_text(gaps.model_dump_json(), "utf-8")
     (folder / "metrics").mkdir()
     counts["metric values"] = write_rows(
         folder / "metrics" / "prometheus.tsv",

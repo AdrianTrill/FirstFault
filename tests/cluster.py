@@ -75,6 +75,10 @@ class Cluster:
         return f"{self.folder}{os.pathsep}{os.environ['PATH']}"
 
 
+def plain(kind: str, name: str, **rest: Any) -> Json:
+    return _object(kind, name) | rest
+
+
 def deployment(name: str, revision: int) -> Json:
     body = _object("Deployment", name)
     body["spec"] = {"replicas": 1, "template": _template(revision)}

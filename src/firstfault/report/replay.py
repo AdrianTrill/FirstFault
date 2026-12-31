@@ -11,7 +11,7 @@ import networkx as nx
 from pydantic import BaseModel
 
 from firstfault.agent.answers import Finding, Suspects
-from firstfault.agent.checklist import Conclusion
+from firstfault.agent.checklist import Conclusion, OpenConclusion
 from firstfault.agent.evidence import read_citation
 from firstfault.agent.graph import Graph, build_graph
 from firstfault.agent.timeline import Entry, collect_entries
@@ -104,6 +104,8 @@ class Replay(BaseModel):
     root_causes: list[Finding]
     # False if the model said that it is only the best lead.
     proven: bool
+    # What the model suggests, if it was asked to.
+    fix: str
     # The first change or event that the root cause cites.
     began: datetime | None
     edits: list[Edit]
@@ -124,9 +126,9 @@ def build_replay(
     lines = [json.loads(line) for line in transcript.read_text("utf-8").splitlines()]
     # Earlier lists and conclusions were sent back or replaced.
     listed_at, listed = [*_calls(lines, "list_suspects")][-1]
-    _, concluded = [*_calls(lines, "name_root_causes")][-1]
+    concluded = [OpenConclusion.model_validate(it) for _, it in _calls(lines, "name_root_causes")]
     suspects = suspects or Suspects.model_validate(listed).suspects
-    conclusion = Conclusion.model_validate(concluded)
+    conclusion = [each for each in concluded if not each.problem][-1]
     graph = build_graph(connection)
     causes = [cause.name for cause in conclusion.root_causes]
     named = [*causes, *(suspect.name for suspect in suspects)]
@@ -159,6 +161,7 @@ def build_replay(
         suspects=_judge(suspects, conclusion, graph),
         root_causes=conclusion.root_causes,
         proven=conclusion.proven,
+        fix=conclusion.fix,
         began=began,
         edits=_edits(connection, conclusion.root_causes),
         nodes=nodes,

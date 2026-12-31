@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { parts, REPOSITORY } from '../format.ts'
 import type { Edit, Page } from '../types.ts'
 import { Figures } from './Figures.tsx'
-import { listed } from './replay/text.ts'
+import { listed, withoutRows } from './replay/text.ts'
 import { clock, day, isEarlierDay, type Span, spanOf, timeIn, toMoment } from './replay/time.ts'
 import { Stage } from './replay/Stage.tsx'
 
@@ -41,12 +41,18 @@ export function Investigation({ page: { problem, source, replay } }: { page: Pag
               )}
               {replay.root_causes.map(({ name, claim }) => (
                 <p key={name} className="mt-4 text-lg text-pretty wrap-anywhere">
-                  {claim}
+                  {withoutRows(claim)}
                 </p>
               ))}
               {replay.edits.map((edit) => (
                 <Change key={`${edit.time}${edit.field}`} edit={edit} span={span} />
               ))}
+              {replay.fix && (
+                <p className="mt-6 text-pretty wrap-anywhere">
+                  <b className="font-semibold text-white">Possible fix, not tried:</b>{' '}
+                  {withoutRows(replay.fix)}
+                </p>
+              )}
             </div>
             <Figures replay={replay} />
           </div>

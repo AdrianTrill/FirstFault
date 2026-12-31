@@ -85,6 +85,8 @@ export interface Replay {
   root_causes: Finding[]
   /** False if the answer is only the best lead. */
   proven: boolean
+  /** What the model suggests, if it was asked to. */
+  fix: string
   /** When the root cause set in. */
   began: string | null
   edits: Edit[]
@@ -137,6 +139,22 @@ export interface Comparison {
   baseline: number
   firstfault: number
   lead: Interval
+}
+
+/** The match against HolmesGPT, on HolmesGPT's own test cases. */
+export interface Match {
+  standings: {
+    tool: string
+    label: string
+    passed: Interval
+    always: number
+    never: number
+    seconds: number
+    calls: number
+    public_cost_usd: number
+  }[]
+  lead: Interval
+  cases: { case: string; question: string; passed: Record<string, number> }[]
 }
 
 /** An agent's result on the second benchmark. */

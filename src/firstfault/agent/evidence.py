@@ -46,6 +46,8 @@ def problems(connection: duckdb.DuckDBPyConnection, name: str, citations: list[s
         return [f"{name}: cites no rows. Add at least one as table:row_id"]
     rows = {citation: read_citation(connection, citation) for citation in citations}
     missing = [citation for citation, row in rows.items() if row is None]
+    if any(citation.startswith("log_patterns:") for citation in missing):
+        return [f"{name}: log_patterns only sums logs up. Read its example and cite logs:row_id"]
     if missing:
         return [f"{name}: no such rows: {', '.join(missing)}. Cite rows as table:row_id"]
     entity = name.rsplit("/", 1)[1]

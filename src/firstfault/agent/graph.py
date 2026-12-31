@@ -55,6 +55,8 @@ def build_graph(connection: duckdb.DuckDBPyConnection) -> Graph:
         owner = _owner(namespace, body, objects) if kind == "Pod" else None
         if owner and (host := body.get("spec", {}).get("nodeName")):
             graph.add_edge(owner, _id("", "Node", host), why="runs on it")
+    for source, target, why in _permissions_and_storage(objects):
+        graph.add_edge(source, target, why=why)
     _add_calls(graph, connection, workloads)
     _add_custom_resources(graph, connection, workloads)
     return graph
@@ -82,6 +84,8 @@ def _references(
 ) -> Iterator[tuple[str, str]]:
     """Find the config, storage and services that a workload's pod template points to."""
     pod = body["spec"]["template"]["spec"]
+    if account := pod.get("serviceAccountName"):
+        yield _id(namespace, "ServiceAccount", account), "runs as it"
     for volume in pod.get("volumes") or []:
         if source := volume.get("configMap"):
             yield _id(namespace, "ConfigMap", source.get("name", "")), "mounts it"
@@ -103,6 +107,30 @@ def _references(
                     rf"(\w+://)?{re.escape(service)}(:.*)?", value
                 ):
                     yield workload, f"is configured with {variable['name']}={value}"
+
+
+def _permissions_and_storage(
+    objects: dict[tuple[str, str, str], Any],
+) -> Iterator[tuple[str, str, str]]:
+    """Link service accounts to their roles, and claims to the class that provides the storage."""
+    for (kind, namespace, name), body in objects.items():
+        if kind in ("RoleBinding", "ClusterRoleBinding"):
+            role = body["roleRef"]
+            scope = namespace if role["kind"] == "Role" else ""
+            for subject in body.get("subjects") or []:
+                if subject["kind"] == "ServiceAccount":
+                    account = _id(
+                        subject.get("namespace", namespace), "ServiceAccount", subject["name"]
+                    )
+                    why = f"has its permissions, through {kind} {name}"
+                    yield account, _id(scope, role["kind"], role["name"]), why
+        storage = body.get("spec", {}).get("storageClassName")
+        if kind == "PersistentVolumeClaim" and storage:
+            yield (
+                _id(namespace, kind, name),
+                _id("", "StorageClass", storage),
+                "asks it for storage",
+            )
 
 
 def _owner(namespace: str, pod: Any, objects: dict[tuple[str, str, str], Any]) -> str | None:

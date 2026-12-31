@@ -121,6 +121,7 @@ async def tick_off(case: Case, task: str, checklist: Checklist) -> Result:
     conclusion = await case.ask(
         task, checklist.name_root_causes(), also=[checklist.list_suspects()]
     )
+    conclusion = conclusion or checklist.draft
     causes = conclusion.root_causes if conclusion else checklist.best_lead()
     return Result(causes, checklist.suspects, conclusion)
 

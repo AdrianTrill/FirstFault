@@ -10,10 +10,14 @@ type Json = dict[str, Any]
 
 # Secrets are left out on purpose, because everything collected is sent to the model.
 KINDS = (
-    "deployments,statefulsets,daemonsets,replicasets,jobs,cronjobs,pods,services,configmaps,"
-    "ingresses,networkpolicies,resourcequotas,limitranges,horizontalpodautoscalers,"
-    "persistentvolumeclaims,persistentvolumes,namespaces,nodes"
+    *("deployments", "statefulsets", "daemonsets", "replicasets", "jobs", "cronjobs", "pods"),
+    *("services", "ingresses", "ingressclasses", "networkpolicies", "configmaps"),
+    *("resourcequotas", "limitranges", "horizontalpodautoscalers", "poddisruptionbudgets"),
+    *("persistentvolumeclaims", "persistentvolumes", "storageclasses", "namespaces", "nodes"),
+    *("serviceaccounts", "roles", "rolebindings", "clusterroles", "clusterrolebindings"),
 )
+# Marks the dozens of roles that come with Kubernetes.
+BUILT_IN = "kubernetes.io/bootstrapping"
 SECONDS = 120
 REFUSED = re.compile(r"\(Forbidden\): (\S+) is forbidden")
 
@@ -34,7 +38,8 @@ class Kubectl:
         return self.context or self._run("config", "current-context").strip()
 
     def objects(self) -> list[Json]:
-        return self._list(KINDS)
+        found = self._list(",".join(KINDS))
+        return [body for body in found if BUILT_IN not in (body["metadata"].get("labels") or {})]
 
     def events(self) -> list[Json]:
         return self._list("events")

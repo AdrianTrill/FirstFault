@@ -8,11 +8,12 @@ export const headline = (text: string): string => (text.split(': ')[0] ?? text).
 
 export const listed = (names: string[]): string => new Intl.ListFormat('en-GB').format(names)
 
+export const withoutRows = (text: string): string => text.replace(ROWS, '')
+
 /** The model writes long paragraphs. Its first sentence says what matters. */
 export function firstSentence(text: string): string {
-  const [sentence = ''] = text
+  const [sentence = ''] = withoutRows(text)
     .replace(/^Alternative explanation: /, '')
-    .replace(ROWS, '')
     .split(NEXT_SENTENCE)
   return sentence.charAt(0).toUpperCase() + sentence.slice(1)
 }
