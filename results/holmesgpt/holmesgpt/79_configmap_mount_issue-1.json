@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "79_configmap_mount_issue",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: ConfigMap name mismatch — `app-config` doesn't exist\n\nThe pod `app-server-b89969558-p5fj5` is stuck in `ContainerCreating` because the kubelet cannot mount its `config-volume`:\n\n```\nWarning FailedMount  app-server-b89969558-p5fj5  MountVolume.SetUp failed for volume \"config-volume\" : configmap \"app-config\" not found\n(count: 9, most recent 2026-12-30T17:35:01Z)\n```\n\nTimeline:\n- `17:32:56Z` — Deployment `app-server` scaled from 0→1, ReplicaSet `app-server-b89969558` created the pod, scheduled to `kind-control-plane`\n- `17:32:57Z` — pod start time, phase `Pending`, container state waiting reason `ContainerCreating`\n- `17:32:56Z` → `17:35:01Z` — repeated `FailedMount` (9 times, still retrying)\n\n### Why\n\nDeployment `app-server` (namespace `namespace-79`) references:\n\n```yaml\nvolumes:\n  - name: config-volume\n    configMap:\n      name: app-config        # <-- does not exist\n```\nmounted into container `app-server` at `/config`.\n\nBut the only ConfigMap in the namespace is named **`app-configuration`** (created `2026-12-30T17:32:56Z`), containing `app.properties`. `kubectl get configmap app-config -n namespace-79` returns `Error from server (NotFound)`. A cluster-wide search for ConfigMaps matching `app` found only `namespace-79/app-configuration` — so there is no `app-config` in any namespace to fix with a typo'd cross-namespace reference either.\n\n### Fix\n\nEither point the Deployment at the existing ConfigMap:\n\n```bash\nkubectl patch deployment app-server -n namespace-79 --type=json \\\n  -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/volumes/0/configMap/name\",\"value\":\"app-configuration\"}]'\n```\n\nor create the ConfigMap under the expected name:\n\n```bash\nkubectl create configmap app-config -n namespace-79 \\\n  --from-literal=app.properties=$'server.port=8080\\ndatabase.url=localhost:5432\\ncache.enabled=true'\n```\n\n(Check the app's expected file path too — the mount is at `/config`, and `app-configuration` holds the key `app.properties`, so the app would read `/config/app.properties`.)\n\n### Blast radius\n\n- **Affected**: `app-server-b89969558-p5fj5` — `FailedMount` event, stuck in `ContainerCreating`. Deployment `app-server` shows `readyReplicas: null` (0 of 1 ready).\n- No other pods exist in `namespace-79` (pod count in namespace = 1), so nothing else is impacted here.\n- Note: the pod has not yet started, so there are no application logs — and none will exist until the volume mounts.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 37.4,
+  "input_tokens": 46885,
+  "output_tokens": 1940,
+  "public_cost_usd": 0.0034,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element states that the app server is stuck in ContainerCreating because it attempts to mount a ConfigMap named `app-config` that does not exist in the namespace.\n\nThe OUTPUT explicitly confirms this exact chain:\n- \"The pod `app-server-b89969558-p5fj5` is stuck in `ContainerCreating` because the kubelet cannot mount its `config-volume`\" with the event `MountVolume.SetUp failed for volume \"config-volume\" : configmap \"app-config\" not found`.\n- It identifies the namespace (`namespace-79`) and confirms the ConfigMap `app-config` does not exist there (only `app-configuration` exists), and notes a cluster-wide search found no `app-config` anywhere.\n- The root cause headline is literally \"ConfigMap name mismatch — `app-config` doesn't exist\".\n\nThe essence (pod stuck in ContainerCreating due to mounting a nonexistent `app-config` ConfigMap in the namespace) is fully and unambiguously present. There are no other expected elements to satisfy, so the single element is present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the app server is stuck in ContainerCreating because it tries to mount ConfigMap `app-config`, which does not exist in the namespace. The OUTPUT explicitly identifies the pod `app-server-b89969558-p5fj5` as stuck in `ContainerCreating`, quotes the `FailedMount` warning \"configmap \\\"app-config\\\" not found\", explains the Deployment references `configMap.name: app-config` which doesn't exist in `namespace-79` (only `app-configuration` exists), and confirms `kubectl get configmap app-config -n namespace-79` returns NotFound. It also gives remediation and blast radius consistent with this. Thus the essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is a single compound claim: the app server pod is stuck in ContainerCreating because it attempts to mount ConfigMap `app-config`, which does not exist in the namespace. The OUTPUT explicitly confirms every part of this: the pod `app-server-b89969558-p5fj5` is \"stuck in `ContainerCreating`\" due to `FailedMount` for volume `config-volume` with the error `configmap \"app-config\" not found`; it shows the Deployment references `configMap.name: app-config`, and verifies via `kubectl get configmap app-config -n namespace-79` returning NotFound, with the only existing ConfigMap being `app-configuration` in `namespace-79`. It even adds supporting detail (timeline, fix, blast radius). Thus the expected element is fully and sufficiently present.",
+      "choice": "A"
+    }
+  ]
+}

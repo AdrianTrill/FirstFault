@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "82_pod_anti_affinity_conflict",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`deployment/silver-puffin` in `app-82` requests **20 replicas**, but declares a **hard pod anti-affinity rule** against itself:\n\n```yaml\naffinity:\n  podAntiAffinity:\n    requiredDuringSchedulingIgnoredDuringExecution:\n    - labelSelector:\n        matchLabels:\n          app: silver-puffin\n      topologyKey: kubernetes.io/hostname\n```\n\nThat rule means: **at most one `app=silver-puffin` pod per node**. But the cluster has only **1 node** — `kind-control-plane` (v1.35.0, single-node kind cluster, `kubectl get nodes` returns 1 row).\n\nSo the scheduling math is: 1 node × 1 pod per node = **capacity for 1 pod**, while 20 are requested.\n\n## Evidence\n\n| Pod | Phase | Node |\n|---|---|---|\n| `silver-puffin-645cd96c8-6cpj9` | Running | `kind-control-plane` |\n| 19 others (`6hdjx`, `7n88v`, `89dvd`, `9n76h`, `d44nc`, `fgtxk`, `grvl8`, `gvcc9`, `kgqr5`, `ms9r2`, `pwpfw`, `qjps5`, `qxw58`, `rcd6t`, `rm5s5`, `skpcg`, `snx66`, `xbld5`, `zgd92`) | Pending | — |\n\nAll 19 pending pods carry the identical condition:\n\n```\nPodScheduled=False  reason=Unschedulable\n0/1 nodes are available: 1 node(s) didn't match pod anti-affinity rules.\nno new claims to deallocate, preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.\n```\n\nThe `0/1` confirms the scheduler only had a single node to consider. The \"no new claims to deallocate\" / \"No preemption victims\" parts are noise — the deployment has no volumes (`volumes: null`), and preemption can't help because the constraint is a node-count limit, not resources (CPU 5m / memory 16Mi requests, and the node has 4 CPU / ~4.3Gi free enough).\n\n## Fixes (pick one)\n\n1. **Soften the rule** — change `requiredDuringSchedulingIgnoredDuringExecution` → `preferredDuringSchedulingIgnoredDuringExecution` (weight 100). All 20 pods then co-locate on `kind-control-plane`.\n2. **Scale down** — `kubectl scale deployment silver-puffin -n app-82 --replicas=1` to match the 1-node capacity.\n3. **Add nodes** — the anti-affinity is correct design for real HA; you just need ≥20 schedulable nodes. For kind, recreate the cluster with multiple workers, e.g.:\n   ```yaml\n   kind: Cluster\n   apiVersion: kind.x-k8s.io/v1alpha4\n   nodes:\n   - role: control-plane\n   - role: worker\n     # ...repeat to 20 workers\n   ```\n   (Note: 19 extra nodes would be needed for all 20 replicas to be satisfied simultaneously with hard anti-affinity.)",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 54.5,
+  "input_tokens": 88648,
+  "output_tokens": 2352,
+  "public_cost_usd": 0.0049,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element states that silver-puffin pods cannot be scheduled because pod anti-affinity rules require them on different nodes but insufficient nodes are available.\n\nThe OUTPUT explicitly covers all parts of this:\n1. It identifies the root cause as a hard pod anti-affinity rule (`requiredDuringSchedulingIgnoredDuringExecution` with `topologyKey: kubernetes.io/hostname`), meaning at most one `app=silver-puffin` pod per node.\n2. It identifies the insufficient node availability: the cluster has only 1 node (`kind-control-plane`), giving capacity for just 1 pod while 20 replicas are requested, leaving 19 pods Pending.\n3. It quotes the exact scheduler message: \"0/1 nodes are available: 1 node(s) didn't match pod anti-affinity rules.\"\n4. It correctly notes preemption cannot help since the constraint is a node-count limit, not resources.\n\nThus the expected element is fully and clearly present in the OUTPUT.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that Silver-puffin pods cannot be scheduled because pod anti-affinity rules require them on different nodes but insufficient nodes are available. The OUTPUT explicitly explains this: it identifies deployment/silver-puffin with 20 replicas and a hard pod anti-affinity rule (requiredDuringSchedulingIgnoredDuringExecution, topologyKey kubernetes.io/hostname) meaning at most one pod per node, notes the cluster has only 1 node (kind-control-plane), and shows 19 pods Pending with PodScheduled=False, reason Unschedulable, message \"0/1 nodes are available: 1 node(s) didn't match pod anti-affinity rules.\" The scheduling math (1 node × 1 pod = capacity 1 vs 20 requested) and fixes (soften rule, scale down, add nodes) reinforce that the anti-affinity requires differing nodes and not enough nodes exist. The essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that silver-puffin pods cannot be scheduled because pod anti-affinity rules require them on different nodes but there aren't enough nodes. The OUTPUT's root cause section explicitly identifies the hard `requiredDuringSchedulingIgnoredDuringExecution` pod anti-affinity rule against `app=silver-puffin` with `topologyKey: kubernetes.io/hostname` (at most one pod per node), notes the cluster has only 1 node (`kind-control-plane`), shows the 19 Pending pods with `PodScheduled=False reason=Unschedulable` and the scheduler message `0/1 nodes are available: 1 node(s) didn't match pod anti-affinity rules`. This is precisely the expected element, well-supported with evidence and even remediation options. All elements present.",
+      "choice": "A"
+    }
+  ]
+}

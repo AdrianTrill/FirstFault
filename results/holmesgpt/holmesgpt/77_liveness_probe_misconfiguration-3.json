@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "77_liveness_probe_misconfiguration",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: liveness probe points at the wrong port\n\nThe `web-app` Deployment runs stock `nginx:alpine`, which listens on **port 80** — but the liveness probe checks **port 8080** on a path (`/healthz`) that nginx doesn't serve either:\n\n```yaml\nlivenessProbe:\n  httpGet:\n    path: /healthz\n    port: 8080        # ← nothing is listening here\n  initialDelaySeconds: 10\n  periodSeconds: 5\n  failureThreshold: 3\nreadinessProbe:\n  httpGet:\n    path: /\n    port: 80          # ← this one works (HTTP 200 in logs)\n```\n\n**Evidence chain** (pod `web-app-65fdf68f87-mtlzx`, namespace-77, node `kind-control-plane`, restartCount 5):\n\n1. Kubelet probe failures, 18 times: `Liveness probe failed: Get \"http://10.244.82.44:8080/healthz\": dial tcp 10.244.82.44:8080: connect: connection refused`\n2. Kubelet then kills it, 6 times: `Killing — Container web-app failed liveness probe, will be restarted` → `BackOff — Back-off restarting failed container`\n3. Pod `Last State: Terminated, Reason: Completed, Exit Code: 0` — a graceful `SIGQUIT` shutdown, **not** an OOM kill or app crash. Container limits are 64Mi and nothing was OOMKilled (`OOMKilled` never appears).\n4. Container logs confirm nginx is perfectly healthy: startup is clean (`nginx/1.31.11 ... start worker processes`), readiness probes succeed (`\"GET / HTTP/1.1\" 200 896 \"-\" \"kube-probe/1.35\"` at 20:17:06, :11, :16), then `signal 3 (SIGQUIT) received, shutting down` at 20:17:20 — exactly 20s after start, matching `initialDelaySeconds=10 + 3×periodSeconds=5` = the liveness failure budget.\n\nSo each cycle: nginx starts → serving fine on :80 → 3 failed probes on :8080 → kubelet kills it → `CrashLoopBackOff`.\n\nThe single `Readiness probe failed ... :80: connect: connection refused` event at 20:17:21 is a **consequence**, logged after the container was already killed by the liveness probe, not a cause.\n\nNote: nginx has **no ConfigMap or volume mount** that would define port 8080 (only `kube-api-access-mfbcf`), so no custom config is making 8080 exist.\n\n## Fix\n\nPoint the liveness probe at the port nginx actually listens on, and use a path that returns 200. `nginx:alpine` has no `/healthz` — `/` works (it's already proven by the readiness probe's 200s):\n\n```yaml\nlivenessProbe:\n  httpGet:\n    path: /\n    port: 80\n  initialDelaySeconds: 10\n  periodSeconds: 5\n  failureThreshold: 3\n```\n\n`kubectl patch deployment web-app -n namespace-77 --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/livenessProbe/httpGet\",\"value\":{\"path\":\"/\",\"port\":80,\"scheme\":\"HTTP\"}}]'`\n\nAlternatively, if `/healthz` on 8080 is genuinely intended, you'd need to ship a custom `nginx.conf` (ConfigMap mount) that adds `listen 8080;` and a `/healthz` location — but nothing like that exists in the Deployment today.\n\nAlso worth noting: the namespace currently has **no Service** selecting `app=web-app` (0 services found), so the pod is receiving no traffic beyond kubelet probes.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 81.0,
+  "input_tokens": 67836,
+  "output_tokens": 2539,
+  "public_cost_usd": 0.0044,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is that the web app keeps restarting because the liveness probe is configured on port 8080 instead of the port 80 where nginx is listening. The output's root cause section explicitly states: \"The web-app Deployment runs stock nginx:alpine, which listens on port 80 — but the liveness probe checks port 8080\", provides the probe YAML showing port: 8080 vs readiness port: 80, describes the evidence chain of liveness probe failures, kubelet killing the container, and the resulting CrashLoopBackOff, and proposes a fix of pointing the liveness probe at port 80. The essence of the expected element is fully present in the output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is that the web app keeps restarting because the liveness probe is configured on the wrong port 8080 instead of port 80 where nginx is listening. The OUTPUT's headline is \"Root cause: liveness probe points at the wrong port\" and it explains: nginx:alpine listens on port 80, but the liveness probe checks port 8080 (with a /healthz path nginx doesn't serve), causing connection refused, kubelet killing the container, and CrashLoopBackOff. It also gives the fix of pointing the liveness probe to port 80. The essence of the expected element is fully and explicitly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states: \"Web app keeps restarting because liveness probe is configured on wrong port 8080 instead of 80 where nginx is listening.\"\n\nThe OUTPUT opens with \"## Root cause: liveness probe points at the wrong port\" and explicitly states: \"The `web-app` Deployment runs stock `nginx:alpine`, which listens on port 80 — but the liveness probe checks port 8080 on a path (`/healthz`) that nginx doesn't serve either.\"\n\nIt then corroborates the restart loop (Kubelet probe failures on :8080, container killed, CrashLoopBackOff) and provides the fix of pointing the liveness probe at port 80. The essence of the expected element — restart caused by liveness probe on port 8080 instead of 80 where nginx listens — is fully present.",
+      "choice": "A"
+    }
+  ]
+}

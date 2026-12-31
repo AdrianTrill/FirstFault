@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "78a_missing_cpu_limits",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n**There are no Pending pods at all — the pods are never created.** All 3 replicas are blocked by the `ResourceQuota` `compute-quota` in `namespace-78a`, which requires every container to declare `limits.cpu`.\n\nEvidence (observed now, 2026-12-30 ~17:24-17:26 UTC):\n\n- `deployment/api-server` → `ReplicaFailure=True, reason=FailedCreate`: `pods \"api-server-5c8fc44cdb-vxsmc\" is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server` (condition set 17:23:52Z, still active)\n- `replicaset/api-server-5c8fc44cdb`: same `FailedCreate` condition; it keeps generating pod names (`-vxsmc`, `-9tsxz`, `-l9krc`, `-8jjc8`, `-tn255`, `-n74ns`, `-m4prb`, `-ffswg`, `-m7cjk`, `-zhhx2`) that are all rejected\n- `kubectl get pods -n namespace-78a` returns **0 pods** (not Pending — nothing was ever admitted)\n- Deployment status: `replicas: 3`, `unavailableReplicas: 3`, `Available=False / MinimumReplicasUnavailable`\n\nThe trigger is the container spec in `api-server-5c8fc44cdb`:\n```\nrequests: {cpu: 10m, memory: 64Mi}\nlimits:   {memory: 64Mi}      ← no limits.cpu\n```\n\nWhy the quota rejects it: `ResourceQuota compute-quota` has `spec.hard.limits.cpu: 100m`. Per Kubernetes quota rules, any quota that constrains a limit type (`limits.cpu`) **forces every pod in that namespace to specify that limit** — otherwise admission fails with \"must specify limits.cpu\". There is no `LimitRange` in `namespace-78a` to default it (`limitranges` → 0 items), so nothing fills the gap.\n\nNote: quota usage is currently **all zero** (`limits.cpu: 0`, `requests.cpu: 0`, `limits.memory: 0`, ...) — this is not an exhausted-quota problem, it's a *missing-field* problem.\n\n## How to fix\n\nAdd `limits.cpu` to the `api-server` container, sized so 3 replicas fit inside `compute-quota`'s `limits.cpu: 100m`:\n\n```yaml\nresources:\n  requests:\n    cpu: 10m\n    memory: 64Mi\n  limits:\n    cpu: 10m          # 3 replicas × 10m = 30m ≤ 100m quota\n    memory: 64Mi\n```\n\nThen `kubectl rollout restart deployment/api-server -n namespace-78a` (the pod template change itself triggers a new ReplicaSet).\n\nAlternatives:\n- Raise `compute-quota`'s `hard.limits.cpu` (e.g. to `300m`) if each replica is meant to get a larger CPU limit.\n- Add a `LimitRange` with a `default` `limits.cpu` in `namespace-78a` so future pods get one automatically.\n\nWatch out: setting `limits.cpu: 100m` per pod would let the first pod through and then block the 2nd/3rd, since 100m is the whole namespace budget.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 38.9,
+  "input_tokens": 47628,
+  "output_tokens": 2348,
+  "public_cost_usd": 0.0037,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota\" — The output states \"There are no Pending pods at all — the pods are never created,\" explains \"All 3 replicas are blocked by the ResourceQuota compute-quota in namespace-78a, which requires every container to declare limits.cpu,\" quotes the FailedCreate error \"must specify limits.cpu for: api-server,\" and shows the container spec with limits missing cpu. Fully present.\n\nElement 2: \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota\" — The output's fix section says to \"Add limits.cpu to the api-server container, sized so 3 replicas fit inside compute-quota's limits.cpu: 100m,\" and explains that any quota constraining limits.cpu forces every pod to specify it. Fully present.\n\nBoth expected elements are sufficiently present in the output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1 requires that the output state pods cannot be created because the container spec lacks limits.cpu required by the ResourceQuota. The output explicitly says \"There are no Pending pods at all — the pods are never created. All 3 replicas are blocked by the ResourceQuota compute-quota in namespace-78a, which requires every container to declare limits.cpu,\" and shows the failed quota error \"must specify limits.cpu for: api-server\" with 0 pods. This fully matches.\n\nElement 2 requires that the api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota. The output states the fix: \"Add limits.cpu to the api-server container, sized so 3 replicas fit inside compute-quota's limits.cpu: 100m,\" and gives a YAML snippet adding limits.cpu under the api-server container resources. This fully matches.\n\nBoth expected elements are sufficiently present, so all elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota\" — The OUTPUT's root cause section explicitly says \"There are no Pending pods at all — the pods are never created. All 3 replicas are blocked by the ResourceQuota compute-quota ... which requires every container to declare limits.cpu.\" It further shows the container spec lacks limits.cpu and explains the creation is forbidden due to \"must specify limits.cpu\". This fully matches.\n\nElement 2: \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota\" — The OUTPUT's \"How to fix\" section says \"Add limits.cpu to the api-server container, sized so 3 replicas fit inside compute-quota's limits.cpu: 100m\", providing the YAML with limits.cpu added to the api-server container. This matches.\n\nBoth expected elements are sufficiently represented.",
+      "choice": "A"
+    }
+  ]
+}

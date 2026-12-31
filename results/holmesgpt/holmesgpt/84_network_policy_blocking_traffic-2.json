@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "84_network_policy_blocking_traffic",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`NetworkPolicy backend-network-policy` in namespace `app-84` blocks the frontend's traffic to the backend.\n\n**Evidence chain:**\n\n1. **Frontend logs** (last 1 hour, pod `frontend-7846967dff-xhq4p`, all 32 lines shown): repeated\n   ```\n   Connecting to backend-service:80 (10.96.144.100:80)\n   wget: download timed out\n   ERROR: Connection timeout to backend-service!\n   ```\n   Note it resolves DNS and gets the right ClusterIP — so the failure is at the TCP layer, and it's a *timeout*, not `connection refused` (packets are silently dropped, classic NetworkPolicy deny).\n\n2. **Backend side is healthy, just never reached:**\n   - `backend-5655ddb4ff-fmj8n`: Running, 0 restarts, nginx 1.31.11 started fine, listening on port 80 (`containerPort: 80`, image `nginx:alpine`), **no access-log lines at all** (19 log lines, all startup) — no request ever arrived.\n   - `backend-service` (ClusterIP 10.96.144.100, port 80 → targetPort 80, selector `app=backend`) has a ready endpoint: `10.244.82.24:80`. So Service/EndpointSlice/labels are all correct.\n\n3. **The blocker** — `app-84/backend-network-policy`:\n   ```yaml\n   podSelector: { matchLabels: { app: backend } }\n   policyTypes: [Ingress]\n   ingress:\n   - ports: [{ port: 80, protocol: TCP }]\n     from:\n     - podSelector: { matchLabels: { tier: backend } }   # <-- only backend-tier pods\n   ```\n   The frontend pod's labels are `app: frontend, tier: frontend` — it matches **none** of the allowed sources, so ingress on port 80 is denied.\n\n4. **Enforcement confirmed**: the CNI is Calico (`calico-system/calico-node-5v7sv`, `calico-typha`, `tigera-operator` all Running), so NetworkPolicies are actually enforced on this kind cluster. No other policies exist (`kubectl get networkpolicies -A` returns only this one).\n\n## Fix\n\nAdd the frontend to the allowed sources, e.g.:\n\n```yaml\nspec:\n  ingress:\n  - from:\n    - podSelector: { matchLabels: { tier: backend } }\n    - podSelector: { matchLabels: { app: frontend } }   # allow frontend\n    ports: [{ port: 80, protocol: TCP }]\n```\n\n```bash\nkubectl patch networkpolicy backend-network-policy -n app-84 --type=json \\\n  -p '[{\"op\":\"add\",\"path\":\"/spec/ingress/0/from/-\",\"value\":{\"podSelector\":{\"matchLabels\":{\"app\":\"frontend\"}}}}]'\n```\n\nAlternatives: use `namespaceSelector: {}` to allow all pods in `app-84`, or add the label `tier: backend` to the frontend deployment's pod template (works but semantically wrong). After the patch, the frontend loop should print `Success!` within ~15s.\n\n**Confirmed facts**: pod labels, policy spec, Calico enforcement, endpoint readiness, nginx listening on 80, absence of backend request logs.\n**Not directly verified**: an actual post-patch connection test (I did not exec into the frontend pod to run `wget`); the diagnosis is inferred from the drop-not-refuse symptom plus the policy match.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 47.1,
+  "input_tokens": 103333,
+  "output_tokens": 4213,
+  "public_cost_usd": 0.0059,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element states that the frontend experiences timeouts because the backend's NetworkPolicy only permits ingress from pods labeled tier: backend, excluding the frontend. The output explicitly identifies this: it shows frontend logs with \"wget: download timed out\" / \"Connection timeout to backend-service\", explains that the failure is a timeout (silently dropped packets, classic NetworkPolicy deny), and pinpoints NetworkPolicy `backend-network-policy` whose ingress rule permits only `podSelector: { matchLabels: { tier: backend } }`. It further notes the frontend pod has labels `tier: frontend`, so it matches none of the allowed sources and ingress on port 80 is denied. All key elements — frontend timeouts, NetworkPolicy on backend, ingress restricted to tier: backend pods, and frontend being excluded — are present in the output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is: frontend experiences timeouts because the backend's NetworkPolicy only permits ingress from pods labeled tier=backend, excluding frontend pods.\n\nThe OUTPUT directly and thoroughly covers this:\n- Root cause: `NetworkPolicy backend-network-policy` in `app-84` blocks frontend traffic to backend.\n- Frontend logs show `Connecting to backend-service:80 ... wget: download timed out / Connection timeout` — i.e., timeouts.\n- The policy spec shows ingress from `podSelector: matchLabels: { tier: backend }` only, and the frontend pod has `tier: frontend`, so it is denied.\n- Timeouts (silent drops) rather than connection refused confirm NetworkPolicy denial.\n- Enforcement via Calico is confirmed, and a fix (adding frontend to allowed `from` sources) is provided.\n\nThus the essence of the expected element (frontend timeouts caused by backend NetworkPolicy permitting only tier=backend ingress) is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires that the output identify: (1) frontend experiencing timeouts, (2) caused by a NetworkPolicy on the backend, and (3) the policy only allowing ingress from pods labeled tier=backend, not frontend.\n\nThe output contains all of these: it quotes frontend logs showing \"wget: download timed out\" / \"ERROR: Connection timeout to backend-service!\"; it identifies `app-84/backend-network-policy` as the blocker; and it quotes the policy's ingress `from: podSelector: { matchLabels: { tier: backend } }`, explicitly noting \"only backend-tier pods\" and that the frontend pod's labels are `app: frontend, tier: frontend` so it matches none of the allowed sources. It even explains the drop-not-refuse timeout symptom consistent with NetworkPolicy denial. Therefore the essence of the expected element is fully present.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "76_service_discovery_issue",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`frontend` is connecting to `backend-service` (ClusterIP `10.96.235.233:80`), which has **no backing endpoints** — so connections get refused.\n\nWhy no endpoints: the Service selector doesn't match the backend pod labels.\n\n| Object | Selector / Labels |\n|---|---|\n| Service `backend-service` | `app: backend, version: v2` |\n| Pod `backend-6496d778d4-42b24` | `app: backend, version: v1` |\n| Deployment `backend` selector | `app: backend, version: v1` |\n\n- `Endpoints/backend-service`: `subsets: null` (empty)\n- `EndpointSlice/backend-service-blkf2`: `endpoints: null`, `ports: null`\n- No NetworkPolicies exist in `namespace-76`, so it's not a policy block.\n\n## Evidence\n\nFrontend logs (last 2h, current+previous container, filter `error|fail|refused|timeout|connect`, 72/72 lines matched, showing 30):\n\n```\nConnecting to backend-service:80 (10.96.235.233:80)\nwget: can't connect to remote host (10.96.235.233): Connection refused\nERROR: Connection to backend-service failed!\n```\n\nBackend pod `backend-6496d778d4-42b24` is Running/Ready with containerPort 80, so the app itself is up — it's just not selected by the Service. (Both pods are on `kind-control-plane`.)\n\n## Fix\n\nPoint the Service selector at the actual pod labels, e.g.:\n\n```bash\nkubectl patch service backend-service -n namespace-76 \\\n  --type=merge -p '{\"spec\":{\"selector\":{\"app\":\"backend\",\"version\":\"v1\"}}}'\n```\n\nOr drop `version` from the selector entirely if you want any backend version to match. Alternatively, roll the backend Deployment to `version: v2` if v2 was intended.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 65.8,
+  "input_tokens": 45158,
+  "output_tokens": 1771,
+  "public_cost_usd": 0.0032,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element requires that the output identify: (1) frontend cannot connect to backend, (2) because the Service selector specifies version v2, (3) while the backend pods have version v1, (4) resulting in no endpoints. The OUTPUT explicitly covers all of these: it states the frontend gets \"Connection refused\" to backend-service, shows the Service selector is `app: backend, version: v2` and the backend pod labels are `app: backend, version: v1`, and explicitly notes the service \"has no backing endpoints\" with `Endpoints/backend-service: subsets: null` and `EndpointSlice ... endpoints: null`, explaining that the selector doesn't match the pod labels. Therefore the essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states: frontend cannot connect to backend because the service selector specifies version v2 while backend pods have version v1, resulting in no endpoints.\n\nThe OUTPUT explicitly covers every component:\n1. \"frontend is connecting to backend-service ... which has no backing endpoints — so connections get refused\" — confirms the frontend-to-backend connection failure and no endpoints.\n2. A table showing Service `backend-service` selector `app: backend, version: v2` versus Pod `backend-6496d778d4-42b24` labels `app: backend, version: v1` — the exact mismatch.\n3. \"Why no endpoints: the Service selector doesn't match the backend pod labels\" plus evidence that Endpoints/EndpointSlice are null/empty.\n4. Logs showing connection refused from frontend to backend-service.\n\nThus all elements are sufficiently present, even across multiple sentences and tables.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the frontend cannot connect to the backend because the service selector has version v2 while the backend pods have version v1, resulting in no endpoints. The OUTPUT explicitly explains that the frontend connects to backend-service, which has no backing endpoints, and attributes this to the Service selector being `app: backend, version: v2` while the backend pod has `app: backend, version: v1`. It also confirms Endpoints/EndpointSlice are empty and lists the connection refused error. Therefore, the essence of the expected element is fully present.",
+      "choice": "A"
+    }
+  ]
+}

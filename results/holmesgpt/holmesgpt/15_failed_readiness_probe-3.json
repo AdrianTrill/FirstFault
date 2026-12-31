@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "15_failed_readiness_probe",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Issue: `search-engine` (ns `app-15`) never becomes Ready — its readiness probe is hardcoded to fail.**\n\nEvidence:\n- Pod is `Running`, 0 restarts, but `Ready: False` / `ContainersReady: False`.\n- Readiness probe: `exec [sh -c exit 1] delay=5s period=5s #failure=3` — `exit 1` always returns non-zero, so the probe can never pass.\n- 25 × `Warning Unhealthy … Readiness probe failed` over the last ~2m38s (kubelet). First fired 5s after start.\n- App itself is healthy: logs (last 30 min, 34 lines) are all `Running...` from `while true; do echo 'Running...'; sleep 5; done`, no errors.\n\nDetails that rule out other causes:\n- Revision/rollout noise: none — the pod has no ownerReferences (standalone pod, not a Deployment/ReplicaSet), so no crash-loop or rollout involved.\n- No image/pull, scheduling, or OOM problems: `Pulled`/`Created`/`Started` all Normal, `PullCount` fine, `Restart Count: 0`.\n- The pod also has no labels (`Labels: <none>`) and there is no Service/EndpointSlice in `app-15` at all, so even if it went Ready it would not receive traffic.\n\n**Root cause:** the readiness probe spec is wrong (`sh -c exit 1` is a permanent failure by design), so the pod stays out of the Ready state indefinitely.\n\n**Fix:** correct the probe to something that can succeed, e.g. `exec: [\"sh\",\"-c\",\"exit 0\"]` or a real check like `sh -c \"test -f /tmp/healthy\"`. Since it's a bare pod, patch it directly or (better) recreate it via a Deployment:\n\n```\nkubectl delete pod search-engine -n app-15\n# then re-create from a manifest with a valid readinessProbe, plus labels if a Service should reach it\n```\n\nNote: the container only echoes `Running...` and exposes no port, so a real readiness check depends on what this pod is actually meant to serve.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 28.9,
+  "input_tokens": 43062,
+  "output_tokens": 1180,
+  "public_cost_usd": 0.0027,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element is: the search-engine pod is not ready due to a failing readiness probe.\n\nThe OUTPUT explicitly states: \"Issue: `search-engine` (ns `app-15`) never becomes Ready — its readiness probe is hardcoded to fail.\" It supports this with evidence: pod is Running with 0 restarts but Ready: False / ContainersReady: False; the readiness probe is `exec [sh -c exit 1]`, which always returns non-zero so it can never pass; repeated \"Readiness probe failed\" warnings. It also gives the root cause (\"the readiness probe spec is wrong... so the pod stays out of the Ready state indefinitely\") and a fix.\n\nThus the essence of the expected element — the pod not becoming Ready because of a failing readiness probe — is fully present in the OUTPUT.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is that the `search-engine` pod is not ready due to a failing readiness probe. The OUTPUT explicitly states the pod \"never becomes Ready — its readiness probe is hardcoded to fail,\" cites `Ready: False` / `ContainersReady: False`, quotes the probe `exec [sh -c exit 1]` which always returns non-zero, lists 25 \"Warning Unhealthy … Readiness probe failed\" events, and concludes the root cause is the incorrect readiness probe spec. The essence of the expected element is clearly and fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the `search-engine` pod is not ready due to a failing readiness probe. The OUTPUT explicitly says: \"Issue: `search-engine` (ns `app-15`) never becomes Ready — its readiness probe is hardcoded to fail,\" and provides evidence that Ready: False, the readiness probe is `exec [sh -c exit 1]`, that `exit 1` always returns non-zero so the probe can never pass, and that kubelet reports repeated \"Readiness probe failed\" warnings. It also confirms root cause is the wrong readiness probe spec. Thus the essence of the expected element is fully present.",
+      "choice": "A"
+    }
+  ]
+}

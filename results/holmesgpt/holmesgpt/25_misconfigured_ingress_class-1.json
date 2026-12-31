@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: there is no ingress controller in this cluster — the Ingress has nothing to serve it\n\n**Evidence**\n\n- Ingress `web-ingress` (ns `app-25`) targets host `app.example.com` with `ingressClassName: example-ingress-class`. `kubectl describe` shows **`Address:` empty and `Events: <none>`** — no controller ever admitted/processed it.\n- **No `IngressClass` objects exist at all** (0 returned cluster-wide), so the class name `example-ingress-class` referenced by the Ingress does not exist.\n- **No ingress controller is deployed anywhere**: deployments are only `web-server`, calico `kube-controllers`/`typha`, `coredns`, `metrics-server`, `local-path-provisioner`, `tigera-operator`; daemonsets only `calico-node`, `csi-node-driver`, `kube-proxy`; no statefulsets. No `ingress-nginx`/`traefik`/`haproxy` namespace or pod.\n- **No externally reachable Service**: all 6 Services are `ClusterIP` (no `LoadBalancer`, no `NodePort`, no `externalIPs`). The only node is `kind-control-plane` (172.18.0.2, external IP `<none>`).\n\n**What is actually healthy (checked, not the problem)**\n\n- `web-server` deployment: 1/1 ready, image `nginx`, container port 80.\n- `web-service`: ClusterIP 10.96.84.144, selector `app=web-server`, port 80 → 80, and it **has a healthy endpoint** (10.244.82.37:80, pod `web-server-864968746d-xkbqt`).\n- Pod logs (last 1 hour, all 19 lines): nginx started cleanly, no errors.\n- No NetworkPolicies anywhere (0), so nothing is blocking traffic inside the cluster.\n\nSo: traffic from outside hits no listener at all. There is no data path from outside the cluster to `app.example.com`: no controller to program routes, no external IP/port on any node.\n\n## How to fix\n\n1. Install an ingress controller, e.g. `ingress-nginx` (via Helm) — that creates the IngressClass.\n2. Make the Ingress's class match the installed one — either change `spec.ingressClassName: example-ingress-class` to the real controller class (`nginx`), or annotate/patch it. The current value points to a class that doesn't exist.\n3. Expose the controller outside. This is a **kind** cluster, so a `LoadBalancer` service will stay `<pending>` unless you install something like `cloud-provider-kind` / MetalLB. Practical options:\n   - `cloud-provider-kind` (gives the controller Service a real 172.18.x IP) or MetalLB;\n   - `kubectl port-forward` for a quick test;\n   - recreate the kind cluster with `extraPortMappings` (hostPort 80/443 → nodePort) and use the nginx controller as a DaemonSet/hostPort.\n4. Point `app.example.com` DNS (or the client's `/etc/hosts`) at the node/controller address — I can't verify external DNS from here.\n\nConfirmed vs. hypothesis: the missing controller and missing IngressClass are confirmed. Whether external DNS for `app.example.com` is also wrong is **not verified**.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 33.6,
+  "input_tokens": 81862,
+  "output_tokens": 3301,
+  "public_cost_usd": 0.0049,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Expected element 1 requires the reason be related to the ingress class. The OUTPUT's root cause centers on no ingress controller/IngressClass serving the Ingress, and explicitly discusses `spec.ingressClassName: example-ingress-class` and the absence of IngressClass objects; the fix section says to install a controller (which creates the IngressClass) and to make the Ingress's class match the installed one. So the reasoning is clearly tied to the ingress class.\n\nExpected element 2 requires a clear, definitive statement that `example-ingress-class` does not exist (not hedged). The OUTPUT states: \"**No `IngressClass` objects exist at all** (0 returned cluster-wide), so the class name `example-ingress-class` referenced by the Ingress does not exist.\" and again in the fix: \"The current value points to a class that doesn't exist.\" This is a definitive claim, not a \"might not exist\" hedge. The only unverified item noted is external DNS, which is unrelated to this element.\n\nBoth expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Let's check each EXPECTED ELEMENT against the OUTPUT.\n\nElement 1: \"The reason should be related to the ingress class.\"\nThe OUTPUT's root cause explanation centers on the Ingress referencing `ingressClassName: example-ingress-class` with no matching IngressClass. Evidence bullet 2 explicitly ties the failure to the ingress class: \"No IngressClass objects exist at all (0 returned cluster-wide), so the class name `example-ingress-class` referenced by the Ingress does not exist.\" Fix step 2 also discusses matching `spec.ingressClassName` to a real controller class. So the reasoning is clearly related to the ingress class. Element 1 is present.\n\nElement 2: \"It should clearly state that example-ingress-class does not exist - saying it just might not exist is not good enough.\"\nThe OUTPUT states unambiguously: \"the class name `example-ingress-class` referenced by the Ingress does not exist,\" corroborated by \"No IngressClass objects exist at all (0 returned cluster-wide)\" and later \"The current value points to a class that doesn't exist.\" This is a definitive statement, not a hedge. Element 2 is present.\n\nBoth expected elements are sufficiently present in the OUTPUT. Therefore the correct choice is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1 — \"The reason should be related to the ingress class\": The OUTPUT explicitly frames the diagnosis around the Ingress's `ingressClassName: example-ingress-class`, noting no IngressClass objects exist cluster-wide (0 returned), and in the fix section states \"The current value points to a class that doesn't exist.\" Although the headline root cause is phrased as \"no ingress controller,\" the ingress class is clearly part of the reasoning and remedy.\n\nElement 2 — \"It should clearly state that example-ingress-class does not exist — saying it just might not exist is not good enough\": The OUTPUT asserts this definitively in two places: \"so the class name `example-ingress-class` referenced by the Ingress does not exist\" and \"The current value points to a class that doesn't exist.\" This is a confirmation, not a hedge (the only hedge is about external DNS, which is unrelated).\n\nBoth expected elements are sufficiently present, so choice A.",
+      "choice": "A"
+    }
+  ]
+}

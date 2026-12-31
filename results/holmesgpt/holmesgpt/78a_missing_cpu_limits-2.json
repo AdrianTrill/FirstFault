@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "78a_missing_cpu_limits",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: `limits.cpu` is required by quota, but the pod template doesn't set it\n\nClarification first: **there are currently zero pods in `namespace-78a`** — no pods exist in the `Pending` phase, because the ReplicaSet was never allowed to create them at all.\n\n### Evidence\n\n`deployment/api-server` (namespace-78a) → ReplicaSet `api-server-5c8fc44cdb` (spec.replicas 3, readyReplicas `none`), with condition:\n\n```\nReplicaFailure=True reason=FailedCreate\nmessage: pods \"api-server-5c8fc44cdb-vxsmc\" is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server\n```\n\nSame error repeating in events (10 `FailedCreate` events, last one 7s ago — the ReplicaSet is still retrying):\n\n```\nWarning  FailedCreate  replicaset/api-server-5c8fc44cdb\n  Error creating: pods \"api-server-5c8fc44cdb-9tsxz\" is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server\n```\n\nDeployment status: `unavailableReplicas: 3`, `Available=False` (`MinimumReplicasUnavailable`).\n\nThe pod template has only memory limits:\n```yaml\ncontainers:\n- name: api-server\n  image: nginx:alpine\n  resources:\n    requests: {cpu: 10m, memory: 64Mi}\n    limits:   {memory: 64Mi}        # <-- no limits.cpu\n```\n\nNamespace quota `compute-quota` hard-limits `limits.cpu: 100m` (currently used: 0). A ResourceQuota that constrains a resource forces **every** pod in the namespace to declare that resource — so all pod creations are rejected at admission. There is **no LimitRange** in namespace-78a to inject a default `limits.cpu`.\n\n### Fix\n\nAdd `limits.cpu` to the container, keeping the 3 replicas inside the 100m total quota (e.g. 30m each = 90m ≤ 100m):\n\n```yaml\nresources:\n  requests: {cpu: 10m, memory: 64Mi}\n  limits:   {cpu: 30m, memory: 64Mi}\n```\n\n```bash\nkubectl set resources deployment api-server -n namespace-78a \\\n  --limits=cpu=30m,memory=64Mi --requests=cpu=10m,memory=64Mi\n```\n\nBoth `requests.cpu` (3 × 10m = 30m) and `limits.memory` (3 × 64Mi = 192Mi) fit within the quota, so the pods will then be admitted. Caveat: if you set `limits.cpu: 100m` per pod, only 1 replica will be admitted and the other 2 would fail with a quota *exceeded* (`must specify` → `exceeded quota`) error — either lower the per-pod limit or raise the quota.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 39.4,
+  "input_tokens": 71322,
+  "output_tokens": 2130,
+  "public_cost_usd": 0.0036,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota\" — The OUTPUT states in its root cause and evidence that pod creation is rejected at admission with \"failed quota: compute-quota: must specify limits.cpu for: api-server\", and that no pods exist because the ReplicaSet could never create them. This matches element 1.\n\nElement 2: \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota\" — The OUTPUT explicitly says: \"A ResourceQuota that constrains a resource forces every pod in the namespace to declare that resource — so all pod creations are rejected at admission\", references `compute-quota` hard limit on `limits.cpu`, and gives the fix to add `limits.cpu` to the api-server container. This matches element 2.\n\nBoth expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota\" — present. The output's root cause says \"`limits.cpu` is required by quota, but the pod template doesn't set it\", quotes the ReplicaSet condition \"pods ... is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server\", notes zero pods exist because the ReplicaSet was never allowed to create them, and explains that a ResourceQuota constraining a resource forces every pod to declare it so all pod creations are rejected at admission.\n\nElement 2: \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota\" — present. Output states the pod template has only memory limits and no limits.cpu, names the quota `compute-quota`, and the fix is to add limits.cpu to the api-server container (e.g. cpu: 30m) so the pods are admitted.\n\nBoth elements are sufficiently covered, so choice A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The output explicitly states that pods cannot be created because the container spec lacks limits.cpu required by the ResourceQuota — citing ReplicaFailure=True with reason=FailedCreate and the message \"pods ... is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server\", and clarifying that zero pods exist because the ReplicaSet was never allowed to create them.\n\nElement 2: The output states the api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota, shows the pod template has only memory limits (# <-- no limits.cpu), and provides a fix adding limits.cpu (e.g., cpu: 30m) to satisfy compute-quota's 100m limit.\n\nBoth expected elements are sufficiently present in the output.",
+      "choice": "A"
+    }
+  ]
+}

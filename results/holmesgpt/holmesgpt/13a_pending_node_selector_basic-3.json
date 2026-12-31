@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Issue\n\nPod `user-profile-import` in namespace `app-13a` is stuck in **Pending** — it cannot be scheduled.\n\n**Root cause:** The pod specifies a node selector `label=someLabel`, but no node in the cluster has that label.\n\n- Pod `user-profile-import` (container `nginx`, image `nginx`, BestEffort, created 2026-12-30T10:56:35Z) has `Node-Selectors: label=someLabel` and `PodScheduled=False`.\n- Scheduler event (`default-scheduler`, 2m46s ago):\n  ```\n  Warning  FailedScheduling  0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector.\n  no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.\n  ```\n- The only node is `kind-control-plane` (Ready, v1.35.0). Its labels are `beta.kubernetes.io/arch`, `beta.kubernetes.io/os`, `kubernetes.io/arch`, `kubernetes.io/hostname`, `kubernetes.io/os`, `node-role.kubernetes.io/control-plane` — there is **no `label` key and no `someLabel` value**.\n\nSo the mismatch is exact: the selector key/value `label=someLabel` does not exist on any node.\n\n## Fix options\n\n1. **Add the label to the node** (works on this single-node cluster):\n   ```bash\n   kubectl label node kind-control-plane label=someLabel\n   ```\n   The Pending pod will then be scheduled.\n\n2. **Remove the nodeSelector from the pod/deployment** (if the selector was a mistake):\n   ```bash\n   kubectl edit pod user-profile-import -n app-13a    # note: nodeSelector is immutable on a running pod\n   ```\n   Pod spec is largely immutable, so in practice delete and recreate it (or fix it in its owning deployment/Job template). Note: no Deployment, StatefulSet, Job, or CronJob named `user-profile-import` exists in the cluster — this pod appears to be a standalone/one-off pod, so deleting and recreating it with a corrected `nodeSelector` is the clean route.\n\nAlso worth noting: `kind-control-plane` typically carries a `node-role.kubernetes.io/control-plane:NoSchedule` taint on many setups. This node shows no such taint in the report (and the event only cites the selector mismatch, not a taint), so the selector is the confirmed blocker.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 26.9,
+  "input_tokens": 46712,
+  "output_tokens": 1891,
+  "public_cost_usd": 0.0032,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The EXPECTED ELEMENTS list contains a single element: \"node selector mismatch\".\n\nThe OUTPUT explicitly identifies the root cause as a node selector mismatch: the pod specifies `label=someLabel` and no node in the cluster has that label. It further states \"So the mismatch is exact: the selector key/value `label=someLabel` does not exist on any node,\" and references the scheduler event \"1 node(s) didn't match Pod's node affinity/selector.\"\n\nThus the essence of the expected element is clearly and sufficiently present in the output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected elements list contains exactly one item: \"node selector mismatch\". The OUTPUT's root cause explicitly states the pod specifies a node selector `label=someLabel` that no node matches, quotes the scheduler event \"1 node(s) didn't match Pod's node affinity/selector\", and concludes \"the mismatch is exact: the selector key/value `label=someLabel` does not exist on any node.\" This fully captures the essence of the expected element.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is \"node selector mismatch.\" The OUTPUT explicitly identifies the root cause as a node selector mismatch: it states the pod specifies `Node-Selectors: label=someLabel` but no node has that label, quotes the scheduler event \"1 node(s) didn't match Pod's node affinity/selector,\" lists the actual node labels and confirms there is no `label` key or `someLabel` value, and concludes \"the mismatch is exact: the selector key/value `label=someLabel` does not exist on any node.\" The essence of the expected element is clearly and thoroughly present.",
+      "choice": "A"
+    }
+  ]
+}

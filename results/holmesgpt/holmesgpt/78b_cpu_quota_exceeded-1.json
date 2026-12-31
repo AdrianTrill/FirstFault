@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "78b_cpu_quota_exceeded",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: namespace `compute-quota` ResourceQuota caps `requests.cpu` at 20m — the 3rd replica's pod can't be created\n\n`api-server` is stuck at **2/3 replicas**.\n\n**Deployment state** (`kubectl describe deployment api-server -n namespace-78b`):\n```\nReplicas:     3 desired | 2 updated | 2 total | 2 available | 1 unavailable\nConditions:   Available        False   MinimumReplicasUnavailable\n              ReplicaFailure   True    FailedCreate\n              Progressing      True    ReplicaSetUpdated\nNewReplicaSet: api-server-8494c655d6 (2/3 replicas created)\n```\n\n**ReplicaSet `api-server-8494c655d6` events** — the ReplicaSet controller has retried ~14+ times:\n```\nWarning  FailedCreate  pods \"api-server-8494c655d6-5fspk\" is forbidden:\n  exceeded quota: compute-quota, requested: requests.cpu=10m,\n  used: requests.cpu=20m, limited: requests.cpu=20m\n```\n\n**Quota** (`resourcequota/compute-quota` in `namespace-78b`):\n```\nrequests.cpu      20m / 20m   <-- exhausted\nrequests.memory   128Mi / 500Mi\nlimits.cpu        40m / 100m\nlimits.memory     128Mi / 500Mi\npersistentvolumeclaims 0 / 2\n```\n\nThe math: each `api-server` pod requests `cpu: 10m` / limits `20m` (image `nginx:alpine`). 3 replicas need **30m** of `requests.cpu`, but the quota hard limit is **20m** — room for only 2 pods. The quota is fully consumed by `api-server` itself (2 × 10m = 20m); actual usage is ~0m per `kubectl top pods`, so this is a *quota/request-sizing* problem, not real CPU contention. Memory is not the constraint (128Mi/500Mi, 3 pods would need 192Mi).\n\n## Impact / entity check\n- **Affected:** `deployment/api-server` — `Available=False (MinimumReplicasUnavailable)`, `ReplicaFailure=True (FailedCreate)`; `replicaset/api-server-8494c655d6` — repeated `FailedCreate` events, 2/3 desired.\n- **Checked, healthy:** the two existing pods `api-server-8494c655d6-mzvll` and `api-server-8494c655d6-pdtlz` — both Running, 1/1 Ready, 0 restarts, on `kind-control-plane`. Logs (last 1 hour, all 19 lines, no filter) show a clean nginx 1.31.11 startup with worker processes 37–40 and no errors.\n- **Not checked:** other namespaces (quota is per-namespace, so they're not a factor here).\n\n## How to fix (pick one)\n1. Raise the quota to fit 3 replicas:\n   ```\n   kubectl patch resourcequota compute-quota -n namespace-78b --type=merge \\\n     -p '{\"spec\":{\"hard\":{\"requests.cpu\":\"30m\"}}}'\n   ```\n   (Consider 40m for headroom; `limits.cpu` is already fine at 100m since 3 × 20m = 60m.) The pending pod will be created automatically by the ReplicaSet controller — no redeploy needed.\n2. Or keep the quota and reduce the pod request, e.g. `requests.cpu: 6m` in the deployment spec, so 3 × 6m = 18m ≤ 20m.\n3. Or scale the deployment to 2 replicas if 2 is acceptable:\n   ```\n   kubectl scale deployment api-server -n namespace-78b --replicas=2\n   ```\n\nOption 1 is the cleanest — the pods only use ~0m CPU in practice, so the 10m request was the artificial blocker.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 40.9,
+  "input_tokens": 73933,
+  "output_tokens": 2492,
+  "public_cost_usd": 0.004,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Let me evaluate each expected element against the OUTPUT.\n\n1. \"Pods cannot be created due to CPU quota being exceeded\" — The OUTPUT explicitly states the 3rd replica's pod can't be created and quotes the ReplicaSet event: `pods \"api-server-8494c655d6-5fspk\" is forbidden: exceeded quota: compute-quota, requested: requests.cpu=10m, used: requests.cpu=20m, limited: requests.cpu=20m`. Also `ReplicaFailure True FailedCreate`. Element present.\n\n2. \"The deployment needs more CPU than the namespace quota allows (quota is 20m, deployment needs 10m per pod and 30m total)\" — The OUTPUT states: \"each `api-server` pod requests `cpu: 10m` ... 3 replicas need **30m** of `requests.cpu`, but the quota hard limit is **20m** — room for only 2 pods.\" Element present, with exact numbers matched.\n\n3. \"The namespace ResourceQuota prevents pod creation due to insufficient CPU requests available\" — The OUTPUT headline: \"Root cause: namespace `compute-quota` ResourceQuota caps `requests.cpu` at 20m — the 3rd replica's pod can't be created\", and the quota table shows `requests.cpu 20m / 20m <-- exhausted`, noting the quota is fully consumed by the existing 2 pods, so no CPU requests are available for the 3rd pod (memory is not the constraint). Element present.\n\nAll three elements are sufficiently, in fact precisely, represented. Therefore choice A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1 (\"Pods cannot be created due to CPU quota being exceeded\"): Present. The output shows the ReplicaSet FailedCreate event: `pods \"api-server-8494c655d6-5fspk\" is forbidden: exceeded quota: compute-quota, requested: requests.cpu=10m, used: requests.cpu=20m, limited: requests.cpu=20m`, and states \"the 3rd replica's pod can't be created\".\n\nElement 2 (\"The deployment needs more CPU than the namespace quota allows — quota 20m, 10m per pod, 30m total\"): Present. The output explicitly gives the math: \"each `api-server` pod requests `cpu: 10m` ... 3 replicas need **30m** of `requests.cpu`, but the quota hard limit is **20m** — room for only 2 pods.\"\n\nElement 3 (\"The namespace ResourceQuota prevents pod creation due to insufficient CPU requests available\"): Present. The output identifies `resourcequota/compute-quota` in `namespace-78b` capping `requests.cpu` at 20m/exhausted, and the fix is to raise the quota.\n\nAll three expected elements are clearly expressed (in other words, not verbatim), so the correct choice is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Let me check each expected element against the output.\n\n1. \"Pods cannot be created due to CPU quota being exceeded\": The output states the 3rd replica's pod can't be created, shows the FailedCreate event \"pods ... is forbidden: exceeded quota: compute-quota, requested: requests.cpu=10m, used: requests.cpu=20m, limited: requests.cpu=20m\", and the root-cause heading says the ResourceQuota caps requests.cpu at 20m. Clearly present.\n\n2. \"The deployment needs more CPU than the namespace quota allows (quota is 20m, deployment needs 10m per pod and 30m total)\": The output explicitly states: \"each `api-server` pod requests `cpu: 10m` ... 3 replicas need **30m** of `requests.cpu`, but the quota hard limit is **20m** — room for only 2 pods.\" All the specific numbers match. Present.\n\n3. \"The namespace ResourceQuota prevents pod creation due to insufficient CPU requests available\": The output says quota `compute-quota` in `namespace-78b` shows `requests.cpu 20m / 20m <-- exhausted`, that the quota is fully consumed (2 × 10m = 20m), and that this quota/request sizing prevents the pending pod from being created, with the fix being to raise the quota. Present.\n\nAll three elements are sufficiently present, even though not verbatim. Therefore choice A.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-13a/Pod/user-profile-import\n    user-profile-import was created with an unsatisfiable nodeSelector: spec.nodeSelector =\n    {\"label\":\"someLabel\". The cluster has a single node, kind-control-plane, whose only labels are\n    the standard kubernetes.io/* and node-role.kubernetes.io/control-plane set — none has key\n    'label'. Consequently the scheduler emits FailedScheduling '0/1 nodes are available: 1 node(s)\n    didn't match Pod's node affinity/selector', and the Pod's PodScheduled condition is\n    False/Unschedulable with phase Pending. The pod is stuck Pending because its own selector\n    matches no node.\n\n  Evidence\n    [changes:3] 10:56:35 app-13a/Pod/user-profile-import created\n    [events:1] 10:56:35 Pod/user-profile-import FailedScheduling: 0/1 nodes are available: 1 node(s)\n    didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes\n    are available: 1 Preemption is not helpful for scheduling.\n    [objects:43] app-13a/Pod/user-profile-import as it was at 10:59:09\n    [objects:42] cluster/Node/kind-control-plane as it was at 10:59:09\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node's labels are the normal kind/control-plane baseline and no change shows label=someLabel\n    ever existed or was removed. The node is healthy with no taints; it is the Pod's selector that\n    is wrong, so the node did not introduce the failure.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 33.7,
+  "input_tokens": 89192,
+  "output_tokens": 3627,
+  "public_cost_usd": 0.0054,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The OUTPUT's root cause explicitly states that the Pod user-profile-import was created with an unsatisfiable nodeSelector (spec.nodeSelector = {\"label\":\"someLabel\"}) and that the single node kind-control-plane lacks a key 'label', so the scheduler reports FailedScheduling with \"didn't match Pod's node affinity/selector\". This is a direct match for the expected element \"node selector mismatch\", even though phrased differently. It also distinguishes the node itself as not the cause. Since the only expected element is present, all elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is \"node selector mismatch\". The OUTPUT explicitly states that user-profile-import was created with an unsatisfiable nodeSelector (spec.nodeSelector = {\"label\":\"someLabel\"}), that the node lacks that label, and that the scheduler emits FailedScheduling with \"1 node(s) didn't match Pod's node affinity/selector\". It concludes \"it is the Pod's selector that is wrong\", and the NOT THE CAUSE section confirms the node is fine. This clearly conveys the essence of a node selector mismatch, even if phrased slightly differently (\"node affinity/selector\" rather than \"node selector mismatch\"). Therefore the element is present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The only expected element is \"node selector mismatch\". The OUTPUT explicitly identifies this: it states the pod was created with an unsatisfiable nodeSelector (spec.nodeSelector = {\"label\":\"someLabel\"}), notes the single node kind-control-plane lacks a 'label' key, cites the scheduler event \"1 node(s) didn't match Pod's node affinity/selector\", and concludes \"it is the Pod's selector that is wrong, so the node did not introduce the failure.\" This matches the essence of the expected element (node selector mismatch), even though the exact wording is not used verbatim. Since the single expected element is present, all elements are present.",
+      "choice": "A"
+    }
+  ]
+}

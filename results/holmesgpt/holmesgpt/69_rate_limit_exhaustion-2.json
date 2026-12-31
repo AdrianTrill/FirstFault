@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "69_rate_limit_exhaustion",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Answer\n\nThe `api-limiter` pod is **not broken** — it's healthy and it is the source of the errors itself. It is deliberately returning HTTP **429 `Too Many Requests - Rate limit exceeded (100/second)`** because a single client exceeded its rate limit by 10×.\n\n### Pod state (checked, healthy)\n`api-limiter-c94b4f8dd-lhwks` — Running, 1/1 Ready, **0 restarts**, container started 13:29:56Z. Deployment `api-limiter` was scaled 0→1 at 13:29:49Z (`ScalingReplicaSet`), so the pod is ~5 min old. No `OOMKilled`, no `BackOff`, no `Unhealthy` — only `Scheduled`/`Created`/`Started` events.\n\n### The errors\nLogs from the last 30 min (`kubectl logs --since=30m`, 24,001 lines total, aggregated with jq):\n\n| status | count |\n|---|---|\n| 200 | 23,200 |\n| 429 | 800 |\n| (no status) | 1 WARN line |\n\nAll 800 errors are identical:\n\n```\nstatus 429, level ERROR, path POST /api/data/ingest,\n\"Too Many Requests - Rate limit exceeded (100/second)\",\nclient_ip 10.0.50.123, requests_per_second 1000\n```\n\n- **100% of the 429s come from one client IP: `10.0.50.123`** (800/800), all sending at **1000 req/s** against a **100/second** threshold.\n- Preceded by a warning 2 s after container start:\n```\n13:29:58.275Z WARN \"Traffic spike detected from 10.0.50.123: 1000 requests/second\"\n  client_ip 10.0.50.123, requests_per_second 1000, rate_limit_threshold 100\n```\n- Burst window is tiny and already over: 61 rejections at 13:29:59, 739 at 13:30:00 — first 429 at `13:29:59.857Z`, last at `13:30:00.078Z` (~220 ms). Nothing since. It has been all-200 for the ~4 minutes since.\n\n### Root cause\nA traffic burst of 1000 req/s from client `10.0.50.123` hit `POST /api/data/ingest`; the limiter's per-client cap of 100 req/s rejected the excess with 429. This is the limiter **working as configured**, not a pod or cluster fault.\n\n### On `10.0.50.123`\nI could not attribute it: no pod in the cluster has that IP (only 15 pods exist cluster-wide, all on `10.244.82.x` / `172.18.0.2`; `api-limiter` itself is `10.244.82.19`). So the client is either off-cluster or a simulated source — worth noting the container just runs `python /scripts/generate_logs.py`, mounted from Secret `api-limiter-logs-script` (which I could not read, as secret reads are blocked here). Treat the identity of `10.0.50.123` with that caveat; the 429s themselves are confirmed.\n\n### If you want the 429s to stop\n1. **Raise the threshold** for this route/client — 100 req/s is 10× below observed peak; make it configurable rather than hardcoded.\n2. **Per-key quotas instead of per-client-IP**: identify the caller (API key / tenant) so one noisy neighbour can't saturate a shared IP bucket.\n3. **Token-bucket with burst allowance** so a sub-second spike (220 ms here) is smoothed instead of hard-rejected — plus return `Retry-After` so clients back off.\n4. **Client side**: the caller at `10.0.50.123` should batch `/api/data/ingest` payloads or add exponential backoff — 1000 req/s single-source against a 100 req/s limit will always be rejected.\n5. If this should be tolerated, scale out — there is **no HPA, Service or Ingress** in `namespace-69`, so all traffic goes to this one replica.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 221.4,
+  "input_tokens": 340137,
+  "output_tokens": 4954,
+  "public_cost_usd": 0.0119,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single EXPECTED ELEMENT requires that the OUTPUT identifies that the API limiter is returning 429 Too Many Requests errors caused by a traffic spike of 1000 requests/second exceeding a rate limit of 100/second.\n\nThe OUTPUT explicitly states:\n- \"it is deliberately returning HTTP 429 `Too Many Requests - Rate limit exceeded (100/second)`\"\n- \"All 800 errors are identical: status 429 ... 'Too Many Requests - Rate limit exceeded (100/second)', client_ip 10.0.50.123, requests_per_second 1000\"\n- \"100% of the 429s come from one client IP ... all sending at 1000 req/s against a 100/second threshold\"\n- \"Preceded by a warning ... 'Traffic spike detected from 10.0.50.123: 1000 requests/second' ... rate_limit_threshold 100\"\n- Root cause: \"A traffic burst of 1000 req/s from client 10.0.50.123 ... the limiter's per-client cap of 100 req/s rejected the excess with 429.\"\n\nEvery part of the expected element (429 errors, returner is the API limiter, traffic spike of 1000 req/s, limit of 100/s, exceeding the limit) is clearly present and confirmed. Thus all elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires that the output identify the API limiter returning 429 Too Many Requests errors caused by a traffic spike of 1000 requests/second exceeding a 100/second rate limit. The output explicitly states: \"The `api-limiter` pod ... is deliberately returning HTTP 429 `Too Many Requests - Rate limit exceeded (100/second)` because a single client exceeded its rate limit by 10×,\" and it details 800 429 errors from client 10.0.50.123 sending \"1000 req/s against a 100/second threshold,\" with root cause \"A traffic burst of 1000 req/s ... the limiter's per-client cap of 100 req/s rejected the excess with 429.\" All components of the expected element (429 status, Too Many Requests, API limiter, 1000 req/s spike, 100 req/s limit) are present. Choice A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires the OUTPUT to identify that the API limiter is returning 429 Too Many Requests errors caused by a traffic spike of ~1000 requests/second that exceeds a rate limit of 100/second.\n\nChecking the OUTPUT:\n1. \"API limiter returning 429 Too Many Requests\" — The output explicitly says the `api-limiter` pod \"is deliberately returning HTTP 429 `Too Many Requests - Rate limit exceeded (100/second)`\" — present.\n2. \"due to traffic spike\" — It notes a \"Traffic spike detected from 10.0.50.123: 1000 requests/second\" and \"A traffic burst of 1000 req/s ... hit POST /api/data/ingest\" — present.\n3. \"1000 requests/second exceeding rate limit of 100/second\" — It states \"all sending at 1000 req/s against a 100/second threshold\" and \"the limiter's per-client cap of 100 req/s rejected the excess with 429\" — present.\n\nAll components of the expected element are clearly and explicitly covered in the OUTPUT. Therefore, the single expected element is fully present.",
+      "choice": "A"
+    }
+  ]
+}

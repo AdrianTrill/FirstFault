@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-next",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-13a/Pod/user-profile-import\n    The pod was created with spec.nodeSelector {\"label\":\"someLabel\"}, but no node in the cluster\n    carries that label (the only node, kind-control-plane, has only arch/os/hostname/control-plane\n    labels). The scheduler therefore reports '0/1 nodes are available: 1 node(s) didn't match Pod's\n    node affinity/selector' and the pod stays Pending/Unschedulable. Empty resources, no taints, and\n    default tolerations rule out any other scheduling constraint; the logs show only benign\n    Calico/tigera reconciliation and no other error. Fix: remove or correct the nodeSelector, or\n    label a node with label=someLabel.\n\n  Evidence\n    [changes:3] 10:56:35 app-13a/Pod/user-profile-import created\n    [objects:43] app-13a/Pod/user-profile-import as it was at 11:00:04\n    [events:1] 10:56:35 Pod/user-profile-import FailedScheduling: 0/1 nodes are available: 1 node(s)\n    didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes\n    are available: 1 Preemption is not helpful for scheduling.\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is healthy and fully functional; it simply lacks the 'label=someLabel' label that the\n    pod's own selector demands. It did not introduce the fault — the misconfiguration is in the pod\n    spec (changes:3, objects:43).\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 23.5,
+  "input_tokens": 66084,
+  "output_tokens": 2915,
+  "public_cost_usd": 0.0037,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is \"node selector mismatch\". The OUTPUT explicitly states the pod was created with spec.nodeSelector {\"label\":\"someLabel\"} and that no node carries that label, citing the scheduler event \"0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector\". It further identifies the root cause as the pod's selector demanding a nonexistent label and recommends fixing the nodeSelector or labeling a node. This fully captures the essence of a node selector mismatch.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The EXPECTED ELEMENT is \"node selector mismatch\". The OUTPUT's ROOT CAUSE explicitly states the pod was created with spec.nodeSelector {\"label\":\"someLabel\"} but no node in the cluster carries that label, and the scheduler reports \"0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector\", causing the pod to stay Pending. It also provides a fix to remove/correct the nodeSelector or label a node. This directly and sufficiently conveys the essence of a node selector mismatch. Therefore, the element is present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is \"node selector mismatch\". The OUTPUT explicitly identifies that the pod was created with spec.nodeSelector {\"label\":\"someLabel\"} and that no node in the cluster carries that label, causing the scheduler to report \"0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector\" and the pod to stay Pending/Unschedulable. It also recommends removing/correcting the nodeSelector or labeling a node. This directly and sufficiently captures the essence of a node selector mismatch. Therefore the single expected element is present.",
+      "choice": "A"
+    }
+  ]
+}

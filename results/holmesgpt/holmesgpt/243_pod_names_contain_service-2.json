@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "243_pod_names_contain_service",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: the pod's readiness probe is hardcoded to always fail — `exec: [\"sh\",\"-c\",\"exit 1\"]`.**\n\n`search-engine-service` (namespace `app-243`, single standalone pod, no owner/Deployment, no Service):\n- Container `get-details` (image `busybox`, command `while true; do echo 'Running...'; sleep 5; done`) is **Running**, 0 restarts, application logs are healthy (`Running...` only, last 10 min, 32 lines, 20 shown).\n- Readiness probe: `exec [sh -c exit 1]`, `delay=1s`, `period=5s`, `failureThreshold=3` → exits 1 on every probe, so the container can never become Ready.\n- Events: `Warning Unhealthy — Readiness probe failed:` × **25** over the last 2m30s (last at 06:07:54Z).\n- Pod conditions: `Ready=False`, `ContainersReady=False`, both `reason: ContainersNotReady, message: \"containers with unready status: [get-details]\"`. `Initialized`, `PodScheduled`, `PodReadyToStartContainers` = True.\n\nConsequences: since pod has no labels and no Service exists in `app-243`, nothing can route to it anyway; but as it stands, any future Service/EndpointSlice would list it with `ready=false`, and pod-level health checks report the workload as unhealthy.\n\nFix: correct the probe to something that reflects the container's actual liveness, e.g.\n```yaml\nreadinessProbe:\n  exec:\n    command: [\"sh\", \"-c\", \"true\"]   # or remove the probe entirely\n```\nThe probe command `exit 1` looks like a placeholder/test stub accidentally left in the pod spec. Also note this is a bare pod with no controller — if deleted it will not be recreated; consider wrapping it in a Deployment.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 44.7,
+  "input_tokens": 59311,
+  "output_tokens": 1666,
+  "public_cost_usd": 0.0033,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element is that the `search-engine-service` pod is not ready due to a failing readiness probe. The OUTPUT explicitly identifies the root cause as a readiness probe hardcoded to always fail (`exec: [\"sh\",\"-c\",\"exit 1\"]`), notes the container is Running with 0 restarts, and states the probe \"exits 1 on every probe, so the container can never become Ready.\" It further cites Warning Unhealthy readiness probe failure events and Pod conditions Ready=False / ContainersReady=False. This fully captures the expected element's essence.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the `search-engine-service` pod is not ready due to a failing readiness probe. The OUTPUT explicitly identifies the root cause as the readiness probe being hardcoded to always fail (`exec: [\"sh\",\"-c\",\"exit 1\"]`), notes the container can never become Ready, cites 25 \"Readiness probe failed\" Unhealthy events, and reports Pod conditions Ready=False / ContainersReady=False. This fully covers the expected element's essence.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the `search-engine-service` pod is not ready because its readiness probe fails. The output explicitly states the root cause is a readiness probe hardcoded to always fail (`exec: [\"sh\",\"-c\",\"exit 1\"]`), that the container can never become Ready, that events show \"Warning Unhealthy — Readiness probe failed\" 25 times, and that pod conditions are Ready=False / ContainersReady=False with reason ContainersNotReady. This fully captures the essence of the expected element.",
+      "choice": "A"
+    }
+  ]
+}

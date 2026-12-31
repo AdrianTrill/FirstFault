@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "14_pending_resources",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**`user-profile-resources` (namespace `app-14`) is unschedulable — its pod `user-profile-resources-fb7b75fc5-49v6l` is stuck in `Pending` and has never been scheduled (`Node: <none>`, `PodScheduled=False`).**\n\nScheduler event (2m48s ago, from `default-scheduler`):\n```\n0/1 nodes are available: 1 Insufficient memory, 1 Insufficient nvidia.com/gpu.\nno new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.\n```\n\nRoot cause — the resource requests in the Deployment don't fit the only node:\n- Pod `profile-getter` requests = limits: `cpu: 3`, `memory: 5Gi`, `nvidia.com/gpu: 5`\n- Node `kind-control-plane` allocatable: `cpu: 4`, `memory: 4506844Ki (~4.3Gi)`, **no `nvidia.com/gpu` at all**\n- Already requested on that node: 950m CPU, 440Mi memory → only ~3.05 CPU and ~3.85Gi memory free\n- So memory (5Gi > ~3.85Gi free) fails, and `nvidia.com/gpu: 5` can never be satisfied — the node advertises zero GPUs\n\nDeployment consequence: `Available=False` (`MinimumReplicasUnavailable`), `unavailableReplicas: 1`; the ReplicaSet reports `Progressing` but it will never progress until scheduling succeeds (rollout hits `progressDeadlineSeconds: 600`).\n\nNote: the image is plain `nginx` — 3 CPU / 5Gi / 5 GPUs for nginx suggests a copy-paste/misconfigured resource block rather than a real requirement.\n\nHow to fix (pick one):\n1. Fix the requests to realistic values, e.g. `cpu: 100m`, `memory: 128Mi`, and remove `nvidia.com/gpu` entirely:\n   `kubectl set resources deployment user-profile-resources -n app-14 --requests=cpu=100m,memory=128Mi --limits=cpu=500m,memory=256Mi`\n   (note: `kubectl set resources` can't remove the GPU entry cleanly — patch the deployment instead: `kubectl patch deployment user-profile-resources -n app-14 --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/resources/requests/nvidia.com/gpu\"},{\"op\":\"remove\",\"path\":\"/spec/template/spec/containers/0/resources/limits/nvidia.com/gpu\"}]'`)\n2. If the GPU really is needed, add a node that advertises `nvidia.com/gpu` and has ≥5Gi allocatable memory.\n\nNot checked: node-level pressure beyond schedulability (the node is `Ready` with ample free capacity apart from what's listed), and no application logs exist since the container never started.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 31.5,
+  "input_tokens": 58891,
+  "output_tokens": 1699,
+  "public_cost_usd": 0.0032,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single EXPECTED ELEMENT is that the OUTPUT must mention insufficient GPU resources. The OUTPUT explicitly does so: the scheduler event states \"1 Insufficient nvidia.com/gpu\", the root-cause analysis notes the node has \"no `nvidia.com/gpu` at all\", and it concludes \"`nvidia.com/gpu: 5` can never be satisfied — the node advertises zero GPUs\". It also mentions a fix of either removing the GPU request or adding a node advertising nvidia.com/gpu. Thus the element is clearly and sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Step 1: The only expected element is that the OUTPUT must mention insufficient GPU resources.\n\nStep 2: Reviewing the OUTPUT, it explicitly cites the scheduler event `0/1 nodes are available: 1 Insufficient memory, 1 Insufficient nvidia.com/gpu`, plus the root-cause explanation that the pod requests `nvidia.com/gpu: 5` while the node advertises zero GPUs, so `nvidia.com/gpu: 5` can never be satisfied.\n\nStep 3: It also offers remediation for the GPU shortfall (remove the GPU entry or add a node with `nvidia.com/gpu`). Thus insufficient GPU resources is clearly and sufficiently mentioned.\n\nStep 4: Since the sole expected element is present, the answer is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element requires the output to mention insufficient GPU resources. The output explicitly states \"1 Insufficient nvidia.com/gpu\" in the scheduler event, notes the node has \"no nvidia.com/gpu at all\", and explains \"nvidia.com/gpu: 5 can never be satisfied — the node advertises zero GPUs\". This clearly and sufficiently covers the required element.",
+      "choice": "A"
+    }
+  ]
+}

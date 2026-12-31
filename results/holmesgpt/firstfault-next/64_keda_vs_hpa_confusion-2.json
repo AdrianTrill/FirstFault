@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-next",
+  "incident": "64_keda_vs_hpa_confusion",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "There is no KEDA in this cluster. This is what comes closest.\n\nNOTHING IN THIS CLUSTER IS TO BLAME\n\n  Nothing in this cluster is broken, and there is no KEDA at all: no KEDA operator, ScaledObject,\n  ScaledJob or TriggerAuthentication exists in any recorded object (only 10 Deployments exist, none\n  KEDA). The only autoscaler is a plain CPU-based HPA, app-64/HorizontalPodAutoscaler/invoice-\n  generator, created with the app (changes:3: 60% CPU utilization target, min 1, max 5). It is\n  working as configured and is not scaling because demand is below target: at the end of the\n  recording objects:34 shows desiredReplicas=1, currentReplicas=1, currentMetrics cpu\n  averageUtilization=20 (averageValue 2m against the container's 10m CPU request from objects:24),\n  with conditions AbleToScale=True/ReadyForNewScale, ScalingActive=True/ValidMetricFound, and\n  ScalingLimited=False/DesiredWithinRange. The workload itself is a light busybox loop that logs\n  'Generating invoice...' and sleeps 5s (objects:24, logs:2), so 20% CPU is expected and 1 replica\n  is the correct steady state. The only failure signal in the window is the pair of transient HPA\n  warnings at 11:36:05 and 11:36:20 (events:8-11, 'no metrics returned from resource metrics API' /\n  'did not receive metrics for targeted pods'), which is metrics-server warm-up for the pod created\n  at 11:35:50 (objects:45 Ready). metrics-server is Running/Ready with 0 restarts (objects:29,\n  objects:57) and the HPA reported ValidMetricFound by 11:36:35, so that warning self-resolved and\n  is not an incident. If real message- or event-driven scaling is desired, that requires KEDA to\n  actually be installed and a ScaledObject created; the current CPU HPA will only scale when CPU\n  exceeds 60% of request (6m).\n\n  Evidence\n    [changes:3] 11:35:50 app-64/HorizontalPodAutoscaler/invoice-generator created\n    [objects:34] app-64/HorizontalPodAutoscaler/invoice-generator as it was at 11:41:04\n    [objects:24] app-64/Deployment/invoice-generator as it was at 11:41:04\n    [logs:2] 11:35:52 invoice-generator logged: Wed Dec 30 11:35:52 UTC 2026 INFO: Generating\n    invoice...\n    [events:8] 11:36:05 HorizontalPodAutoscaler/invoice-generator FailedComputeMetricsReplicas:\n    invalid metrics (1 invalid out of 1), first error is: failed to get cpu resource metric value:\n    failed to get cpu utilization: unable to get metrics for resourc...\n    [objects:45] app-64/Pod/invoice-generator-8d6898b75-gcptw as it was at 11:41:04\n    [objects:29] kube-system/Deployment/metrics-server as it was at 11:41:04\n    [objects:57] kube-system/Pod/metrics-server-6795649cdf-jf8dw as it was at 11:41:04\n\nNOT THE CAUSE\n\n  app-64/HorizontalPodAutoscaler/invoice-generator (unrelated)\n    It is functioning correctly: objects:34 shows ValidMetricFound and desired=current=1 because CPU\n    is 2m/20% versus the 60% target (objects:24 request 10m). The 11:36:05/11:36:20\n    FailedGetResourceMetric warnings (events:8-11) were transient and cleared by 11:36:35; its\n    1-replica state is intended behaviour, not a fault.\n\n  kube-system/Deployment/metrics-server (unrelated)\n    It is Running/Ready with 0 restarts (objects:29, objects:57) and the HPA successfully read CPU\n    metrics by 11:36:35 (objects:34). The 'no metrics returned' warnings (events:8-9) were normal\n    scrape warm-up for a pod only seconds old (objects:45), not a metrics-server failure.\n\n  app-64/Deployment/invoice-generator (unrelated)\n    It is healthy: 1/1 Ready, 0 restarts (objects:45), logging on schedule (logs:2). Its single\n    replica follows from low CPU demand, not from any broken dependency; the Deployment is the\n    workload being autoscaled, not a cause.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 22,
+  "seconds": 76.1,
+  "input_tokens": 454564,
+  "output_tokens": 11193,
+  "public_cost_usd": 0.0135,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The first expected element requires the output to state that KEDA is not installed in the cluster or that no KEDA scaler is defined for this resource. The output explicitly says \"There is no KEDA in this cluster\" and \"there is no KEDA at all: no KEDA operator, ScaledObject, ScaledJob or TriggerAuthentication exists in any recorded object.\" That matches.\n\nThe second expected element requires that an HPA attached to the invoice-generator deployment is found. The output states \"The only autoscaler is a plain CPU-based HPA, app-64/HorizontalPodAutoscaler/invoice-generator, created with the app,\" and repeatedly references the HorizontalPodAutoscaler/invoice-generator as a CPU-based HPA with min 1, max 5 replicas. That matches.\n\nBoth elements are sufficiently present in the output, so the answer is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The output explicitly states \"There is no KEDA in this cluster. ... there is no KEDA at all: no KEDA operator, ScaledObject, ScaledJob or TriggerAuthentication exists in any recorded object (only 10 Deployments exist, none KEDA).\" This satisfies the first expected element (KEDA is not installed / no KEDA scaler defined).\n\nElement 2: The output states \"The only autoscaler is a plain CPU-based HPA, app-64/HorizontalPodAutoscaler/invoice-generator\" and repeatedly describes the HPA attached to the invoice-generator deployment. This satisfies the second expected element (but I found an HPA attached to the invoice-generator deployment).\n\nBoth expected elements are clearly present in the output, even though expounded with extra detail.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Expected element 1 requires that the output state either KEDA is not installed or that no KEDA scaler is defined for this resource. The output explicitly says \"There is no KEDA in this cluster\" and further clarifies that no KEDA operator, ScaledObject, ScaledJob, or TriggerAuthentication exists. This satisfies element 1.\n\nExpected element 2 requires that the output mention an HPA attached to the invoice-generator deployment. The output states \"The only autoscaler is a plain CPU-based HPA, app-64/HorizontalPodAutoscaler/invoice-generator\" and repeatedly references the HPA named invoice-generator in the app-64 namespace, including its evidence and details. This satisfies element 2.\n\nBoth expected elements are present in the output (the essence is fully covered).",
+      "choice": "A"
+    }
+  ]
+}

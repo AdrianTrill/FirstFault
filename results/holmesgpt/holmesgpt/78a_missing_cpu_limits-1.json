@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "78a_missing_cpu_limits",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: ResourceQuota requires `limits.cpu`, and the deployment doesn't set it\n\nFirst, a correction to the premise: **no pods actually exist** in `namespace-78a` (`kubectl get pods -n namespace-78a` → \"No resources found\"). The deployment reports 3 unavailable replicas, but the Pods are never created at all — so this is not a scheduling/Pending issue.\n\n### Evidence\n\n`kubectl get events -n namespace-78a`:\n```\nWarning  FailedCreate  replicaset/api-server-5c8fc44cdb  Error creating: pods \"api-server-5c8fc44cdb-vxsmc\" is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server\n```\n(repeated ~10 times from 2m43s ago, latest 3s ago — it keeps retrying)\n\nDeployment status:\n```\nReplicaFailure: 'pods \"api-server-5c8fc44cdb-vxsmc\" is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server'\nAvailable: False (MinimumReplicasUnavailable), unavailableReplicas: 3\n```\n\n### Why\n\nResourceQuota `compute-quota` in `namespace-78a` (created `2026-12-30T17:23:51Z`, same second as the deployment) has:\n```yaml\nhard:\n  limits.cpu: 100m\n  limits.memory: 500Mi\n  requests.cpu: 100m\n  requests.memory: 500Mi\n  persistentvolumeclaims: \"2\"\nused: all 0\n```\nBecause the quota tracks `limits.cpu`, the API server rejects any pod in this namespace that lacks a `limits.cpu` value.\n\nDeployment `api-server` (replicas: 3, image `nginx:alpine`) declares:\n```yaml\nresources:\n  limits:\n    memory: 64Mi     # <-- no limits.cpu\n  requests:\n    cpu: 10m\n    memory: 64Mi\n```\nSo every `FailedCreate` is a quota admission rejection — the ReplicaSet controller never gets a pod object admitted. Note `used` is still 0, so this is **not** an \"exceeded quota\" error; it's the missing-field requirement of a quota that mentions `limits.cpu`.\n\n### Fix\n\nAdd `limits.cpu` to the container (and make sure the totals fit the quota — 100m cpu / 500Mi memory for all 3 replicas):\n\n```yaml\nresources:\n  requests:\n    cpu: 10m\n    memory: 64Mi\n  limits:\n    cpu: 10m        # required by compute-quota; 3 × 10m = 30m ≤ 100m\n    memory: 64Mi    # 3 × 64Mi = 192Mi ≤ 500Mi\n```\n\nQuick patch:\n```bash\nkubectl patch deployment api-server -n namespace-78a --type=json \\\n  -p='[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/resources/limits/cpu\",\"value\":\"10m\"}]'\n```\n\nTotals after the fix: requests.cpu 30m/100m, limits.cpu 30m/100m, limits.memory 192Mi/500Mi — all within `compute-quota`, so the 3 replicas should be admitted. Alternatively, remove `limits.cpu` (and `requests.cpu` if you also don't set those) from the quota if the quota was unintended — but note the deployment does set `requests.cpu`, so `requests.cpu` in the quota is satisfied; only `limits.cpu` is the blocker.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 35.7,
+  "input_tokens": 46169,
+  "output_tokens": 2097,
+  "public_cost_usd": 0.0034,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The output explains that no pods are created because the ReplicaSet controller's pod creation is rejected: \"pods ... is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server\". It identifies the deployment's api-server container resources block sets limits.memory and requests.cpu but no limits.cpu, so the quota's requirement is unmet. It then prescribes adding limits.cpu to the api-server container to comply with compute-quota. Both expected elements are clearly and sufficiently present (element 1: pods not created due to missing limits.cpu required by ResourceQuota; element 2: api-server container must specify limits.cpu to comply with compute-quota).",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota\" — The output states that no pods exist, the ReplicaSet never gets a pod admitted because the API server rejects pods lacking limits.cpu, quoting the event \"pods ... is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server\". This matches the element's essence.\n\nElement 2: \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota\" — The output explicitly says \"Because the quota tracks limits.cpu, the API server rejects any pod in this namespace that lacks a limits.cpu value\", notes the api-server deployment's container lacks limits.cpu, and gives the fix (\"Add limits.cpu to the container ... required by compute-quota\", plus a kubectl patch adding limits.cpu to the api-server container). This matches the element's essence.\n\nBoth expected elements are present, so the answer is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Expected Element 1: \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota.\" The output states \"no pods actually exist\" and quotes the FailedCreate event: 'pods \"api-server-...\" is forbidden: failed quota: compute-quota: must specify limits.cpu for: api-server', and explains that the deployment's container resources specify limits.memory but \"no limits.cpu\", so every FailedCreate is a quota admission rejection. This matches the essence.\n\nExpected Element 2: \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota.\" The output's Fix section says to \"Add `limits.cpu` to the container\" required by compute-quota, provides a YAML snippet with `limits.cpu: 10m # required by compute-quota`, and a kubectl patch adding limits.cpu to the api-server container. This matches the essence.\n\nBoth elements are sufficiently present, so choice A is correct.",
+      "choice": "A"
+    }
+  ]
+}

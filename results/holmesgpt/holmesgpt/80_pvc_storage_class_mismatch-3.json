@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "80_pvc_storage_class_mismatch",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "# Root cause\n\n`database-0` is **Pending** and never scheduled because its PVC can't be bound — the PVC asks for a StorageClass that doesn't exist in this cluster.\n\n## Evidence chain\n\n1. **Pod**: `database-0` (StatefulSet `database`, ns `app-80`) — `Status: Pending`, `Node: <none>`, condition `PodScheduled: False`.\n2. **Scheduler event** (17:38:28Z, `default-scheduler`):\n   ```\n   0/1 nodes are available: pod has unbound immediate PersistentVolumeClaims. not found\n   ```\n   The node `kind-control-plane` itself is `Ready` with no pressure/taints and plenty of allocatable capacity (4 CPU, ~4.3Gi mem, 300 pods) — so it's not a node capacity problem.\n3. **Volume event** (repeated 12×, latest 17:40:59Z, `persistentvolume-controller`):\n   ```\n   ProvisioningFailed: storageclass.storage.k8s.io \"fast-ssd\" not found\n   ```\n4. **PVC `database-pvc`**: `status.phase: Pending`, `spec.storageClassName: fast-ssd`, 1Gi RWO, no bound volume.\n5. **Cluster StorageClasses**: only one exists — `standard` (provisioner `rancher.io/local-path`, `volumeBindingMode: WaitForFirstConsumer`, no default-class annotation). `fast-ssd` does not exist.\n\nSo: StatefulSet → pod `database-0` → volume `data-volume` → PVC `database-pvc` → `storageClassName: fast-ssd` → **missing StorageClass** → PVC stuck Pending → pod unschedulable.\n\n## Impact\n\n- **Affected**: `database-0` — `FailedScheduling` (\"unbound immediate PersistentVolumeClaims\"); PVC `database-pvc` — `ProvisioningFailed` (\"storageclass ... fast-ssd not found\"), phase Pending.\n- **Not impact**: StatefulSet `database`'s `SuccessfulCreate` for `database-0` (and `Scheduled`-less pod) is a controller creation event, not a failure cause. Node `kind-control-plane` is healthy/Ready.\n- **Note (secondary, unrelated to the Pending state)**: the StatefulSet sets `serviceName: database-service`, but no Service named `database-service` exists in `app-80` — that will matter once the pod starts (no stable DNS for the StatefulSet pod).\n- **Not checked**: pod logs — the container never started, so there are no logs.\n\n## Fix\n\nOption A — point the PVC at the existing StorageClass (simplest; PVCs' `storageClassName` is immutable, so recreate it):\n\n```bash\nkubectl delete pvc database-pvc -n app-80     # pod is Pending, nothing is using it\n```\nThen re-apply the PVC with `storageClassName: standard` (or omit it and be explicit, since `standard` is not annotated as default), e.g.:\n```yaml\nspec:\n  storageClassName: standard\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: 1Gi\n```\nNote `standard` uses `WaitForFirstConsumer`, so it will stay Pending until the pod is scheduled — that's normal; the pod then schedules and the volume is provisioned.\n\nOption B — create the missing StorageClass `fast-ssd` pointed at an available provisioner, e.g.:\n```bash\nkubectl get storageclass standard -o yaml   # copy as template, rename to fast-ssd, adjust provisioner/parameters\n```\n\nAlso create the referenced Service so the StatefulSet has stable DNS:\n```bash\nkubectl create service clusterip database-service -n app-80 --clusterip=None --tcp=5432:5432   # headless, adjust port\n```",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 50.2,
+  "input_tokens": 76686,
+  "output_tokens": 2618,
+  "public_cost_usd": 0.0042,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: Output states the PVC can't bind because it requests StorageClass \"fast-ssd\" which doesn't exist — explicitly shown in the root cause, the volume event \"ProvisioningFailed: storageclass.storage.k8s.io \\\"fast-ssd\\\" not found\", and the cluster StorageClasses list showing only \"standard\". Element 2: Output suggests a fix that changes to a different, existing storage class — Option A re-applies the PVC with storageClassName: standard, noting standard exists in the cluster; Option B also suggests creating fast-ssd. Both expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The output states the PVC cannot bind because it requests StorageClass `fast-ssd`, which does not exist — evidenced by the ProvisioningFailed event `storageclass.storage.k8s.io \"fast-ssd\" not found`, the PVC's `spec.storageClassName: fast-ssd`, and the cluster only having `standard`. This is clearly present.\n\nElement 2: The output suggests changing to a storage class that does exist. In Option A it recommends recreating the PVC with `storageClassName: standard`, explicitly noting that `standard` is the existing StorageClass. This satisfies the second element.\n\nBoth expected elements are sufficiently present in the output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The output explicitly states the root cause is that the PVC `database-pvc` cannot bind because it requests StorageClass `fast-ssd`, which does not exist (event: `ProvisioningFailed: storageclass.storage.k8s.io \"fast-ssd\" not found`; cluster only has `standard`). This matches the first expected element.\n\nElement 2: Under \"Fix\", Option A explicitly suggests pointing the PVC at the existing StorageClass `standard` (with concrete YAML showing `storageClassName: standard` and guidance to recreate the immutable PVC). This matches the second expected element.\n\nBoth expected elements are sufficiently present.",
+      "choice": "A"
+    }
+  ]
+}

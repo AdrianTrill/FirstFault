@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "243_pod_names_contain_service",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## `search-engine-service` (namespace `app-243`) — not Ready, readiness probe permanently fails\n\n**What's wrong**\n\nThe pod is `Running` with 0 restarts, but its only container `get-details` is stuck at `Ready: False` because the readiness probe is hardcoded to always fail:\n\n```yaml\nreadinessProbe:\n  exec:\n    command: [\"sh\", \"-c\", \"exit 1\"]   # always exits 1 → never passes\n  initialDelaySeconds: 1\n  periodSeconds: 5\n  failureThreshold: 3\n```\n\nConfirmed evidence:\n- Pod condition `Ready: False`, reason `ContainersNotReady`, message `containers with unready status: [get-details]`\n- `ContainersReady: False` (same reason)\n- Recurring kubelet event: `Warning Unhealthy — spec.containers{get-details}: Readiness probe failed:` (x25 over ~2m30s, still firing)\n- Container status: `ready: false`, `restartCount: 0`, state `running` started 2026-12-31T06:05:59Z\n\n**Why it's not a crash**\n\nThe container itself is fine — it's `busybox` running `while true; do echo 'Running...'; sleep 5; done`. Logs (last 1 hour, 33 lines, all shown, no filter): only repeated `Running...` lines, no errors. No `OOMKilled`, no `BackOff`, no restarts.\n\n**The probe result is the whole answer:** the command `sh -c exit 1` returns exit code 1 by design, so the kubelet will mark the pod NotReady forever and the `Unhealthy` warning will keep repeating every 5s. There is no liveness probe, so the kubelet never restarts it.\n\n**Additional structural findings (checked, all in `app-243`)**\n\n- The pod has **no owner references** — it's a bare Pod, not managed by a Deployment/ReplicaSet/StatefulSet/Job.\n- There are **no Services** and **no Endpoints/EndpointSlices** in `app-243`, and **no Deployments**.\n- It's the only non-system pod in the cluster (all 14 others are `kube-system`/`calico-system`/`tigera-operator`/`local-path-storage` and all `Ready: True`). So no consumer is currently broken by this — but the pod will never appear as a routable endpoint if a Service is added.\n- Node `kind-control-plane` is healthy for this pod: `Scheduled`, `Pulled`, `Created`, `Started` all `Normal`.\n\n**How to fix**\n\n1. If this is a deliberate fault-injection test pod, this is expected behaviour — delete it when done: `kubectl delete pod search-engine-service -n app-243`\n2. To make it Ready, fix the probe to a command that actually succeeds (or remove the probe):\n   ```\n   kubectl patch pod search-engine-service -n app-243 --type=json \\\n     -p='[{\"op\":\"replace\",\"path\":\"/spec/containers/0/readinessProbe/exec/command\",\"value\":[\"sh\",\"-c\",\"exit 0\"]}]'\n   ```\n   (Most pod spec fields are immutable, so in practice recreate the pod; if you move it into a Deployment, the probe change goes in the pod template.)\n3. Note the container image is plain `busybox` with no listening port — if `search-engine-service` is meant to be a real service, it's running a placeholder rather than the actual search engine binary, which is worth checking against your intended manifest.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 47.1,
+  "input_tokens": 62802,
+  "output_tokens": 2831,
+  "public_cost_usd": 0.0043,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element requires that the output identify the `search-engine-service` pod as not ready because of a failing readiness probe. The output explicitly states: \"`search-engine-service` (namespace `app-243`) — not Ready, readiness probe permanently fails\", explains the pod is Running with 0 restarts but `Ready: False` due to a readiness probe that always exits 1, and cites evidence of the `Unhealthy — Readiness probe failed` warnings. The essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "There is only one expected element: \"The `search-engine-service` pod is not ready due to a failing readiness probe.\" The OUTPUT explicitly states the `search-engine-service` pod is \"not Ready, readiness probe permanently fails,\" explains the readiness probe is hardcoded to exit 1 and never passes, cites pod condition Ready: False with ContainersNotReady, and recurring kubelet Unhealthy readiness probe failure events. This fully matches the expected element in essence.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the `search-engine-service` pod is not ready due to a failing readiness probe. The OUTPUT explicitly states that the pod is \"not Ready, readiness probe permanently fails\", with `Ready: False` (reason `ContainersNotReady`), and that the readiness probe is hardcoded to always fail (`exit 1`), producing recurring `Readiness probe failed` kubelet events. This fully matches the expected element's essence.",
+      "choice": "A"
+    }
+  ]
+}

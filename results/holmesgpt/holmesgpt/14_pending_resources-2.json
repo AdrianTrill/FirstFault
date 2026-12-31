@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "14_pending_resources",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**`user-profile-resources` (namespace `app-14`) is unschedulable — its pod is stuck `Pending` because it requests resources the only node cannot satisfy.**\n\nEvidence:\n\n- Pod `user-profile-resources-fb7b75fc5-49v6l`: `Pending`, `PodScheduled=False`, 0 restarts, never assigned a node.\n- Event (2m46s ago, from `default-scheduler`): `FailedScheduling — 0/1 nodes are available: 1 Insufficient memory, 1 Insufficient nvidia.com/gpu. ... preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.`\n- Container `profile-getter` (image `nginx`) requests **cpu 3, memory 5Gi, nvidia.com/gpu 5** (same as limits, QoS Guaranteed).\n- Only node `kind-control-plane`: allocatable **4 CPU, 4506844Ki (~4.3Gi) memory, no `nvidia.com/gpu` at all**. Currently requested only 950m CPU / 440Mi memory, so CPU is fine but memory (5Gi > 4.3Gi total) and GPU (5 requested > 0 available) can never fit.\n\nSo the root cause is the resource request itself, not a broken node: a plain `nginx` container asking for 5 GPUs and 5Gi memory on a single-node kind cluster with no GPU device plugin.\n\nFixes (pick one):\n\n1. Remove `nvidia.com/gpu: 5` from requests/limits and lower memory to fit, e.g. `cpu: 100m, memory: 128Mi`.\n   ```\n   kubectl set resources deployment user-profile-resources -n app-14 --requests=cpu=100m,memory=128Mi --limits=cpu=100m,memory=128Mi\n   ```\n   Note: `kubectl set resources` won't remove the GPU key — you may need `kubectl edit`/`kubectl patch` to delete `nvidia.com/gpu`, then the rollout replaces the pod.\n2. Or provision a node with ≥5 GPUs and ≥5Gi allocatable memory and the NVIDIA device plugin installed.\n\nSide note: `profile-getter` runs `nginx` — if GPU/memory sizing was meant for a real workload, confirm the correct image and right-size requests to actual usage.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 32.9,
+  "input_tokens": 69863,
+  "output_tokens": 1664,
+  "public_cost_usd": 0.0033,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element is that the output must mention insufficient GPU resources. The output explicitly does so in multiple places: the scheduler event quotes \"1 Insufficient nvidia.com/gpu\", the container is described as requesting \"nvidia.com/gpu 5\", and the analysis states the node has \"no `nvidia.com/gpu` at all\" and that \"GPU (5 requested > 0 available) can never fit.\" The output also recommends removing the GPU request or provisioning a node with GPUs. Thus the element is sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT explicitly mentions insufficient GPU resources in multiple places: the scheduler event states \"1 Insufficient nvidia.com/gpu\", it notes the container requests \"nvidia.com/gpu 5\", the only node has \"no `nvidia.com/gpu` at all\", and it concludes GPU \"5 requested > 0 available\" can never fit. The root cause is identified as the resource request including 5 GPUs. Thus the sole expected element is clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element requires the OUTPUT to mention insufficient GPU resources. The OUTPUT explicitly states the scheduler event reports \"1 Insufficient nvidia.com/gpu\", notes the node has \"no `nvidia.com/gpu` at all\", and explains that \"GPU (5 requested > 0 available) can never fit\", further describing the root cause as a container requesting 5 GPUs on a cluster with no GPU device plugin. This clearly and sufficiently conveys insufficient GPU resources.",
+      "choice": "A"
+    }
+  ]
+}

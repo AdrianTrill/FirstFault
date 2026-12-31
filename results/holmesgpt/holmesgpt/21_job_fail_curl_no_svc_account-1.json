@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Why `get-data` failed\n\nThe job itself ran fine — it failed because the URL it curls doesn't exist.\n\n**Facts (default namespace):**\n- Job `get-data`: `Failed`, reason `BackoffLimitExceeded` (backoffLimit=0, so a single attempt, no retries)\n- Pod `get-data-7zt46`: `Failed`, container `curl-container` terminated with **exitCode 6** at 11:15:49Z\n- Container output (last 1h, 1 log line total):\n  ```\n  curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n  ```\n\n**Root cause:** the job command is `curl http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343`. That hostname is a random/nonsense domain that does not resolve in DNS, so curl aborts with exit code 6 (couldn't resolve host) before any HTTP request is made. Cluster DNS itself looks healthy (both `coredns-*` pods in `kube-system` are 1/1 Running), so this is not a cluster networking fault — the target simply isn't a valid/registered domain.\n\n**Checked and ruled out:** a transient `FailedCreate` event — `serviceaccount \"get-data-service-account\" not found` at 11:15:46Z. The ServiceAccount exists now (age ~2m, i.e. created right after that event) and the pod was created and started successfully, so this race was not the cause of the failure.\n\n**Fix:** point the curl at a real, resolvable URL, e.g.\n- change the command in the Job to a valid host, or\n- if it should hit an in-cluster Service, use `<service>.<namespace>.svc.cluster.local` (note: `default` namespace has no Services other than `kubernetes`), and\n- for outside calls, verify the domain resolves and that egress/DNS policy from pods allows it.\n\nThen re-create the job (`kubectl delete job get-data -n default` and re-apply) since the existing Job is terminal.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 27.2,
+  "input_tokens": 59022,
+  "output_tokens": 1764,
+  "public_cost_usd": 0.0033,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The EXPECTED ELEMENT requires the output to state that the URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address.\n\nIn the OUTPUT:\n- The container log line is quoted: \"curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\" — this explicitly states the host could not be resolved.\n- The Root cause section states: \"the job command is `curl http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343`. That hostname is a random/nonsense domain that does not resolve in DNS, so curl aborts with exit code 6 (couldn't resolve host) before any HTTP request is made.\" — this mentions the exact URL and confirms non-resolution.\n\nBoth the URL and the hostname are present, with an explicit statement that resolution failed. The single expected element is fully satisfied.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The EXPECTED ELEMENTS requires the output to state that either the exact URL (http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343) or the host (kldsvklnsdiogjerkngernjk23432i90erfefjio.com) could not be resolved to an IP address.\n\nIn the OUTPUT:\n- It includes the curl log line: \"curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\"\n- In the root cause section: \"That hostname is a random/nonsense domain that does not resolve in DNS, so curl aborts with exit code 6 (couldn't resolve host) before any HTTP request is made.\"\n- It also quotes the full Job command URL: \"curl http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343\"\n\nThe essence of the element — that the host/URL fails DNS resolution — is clearly and explicitly present, even though it doesn't literally say \"IP address\". Therefore all expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single EXPECTED ELEMENT requires that the output state that either the exact URL or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address. The OUTPUT explicitly includes the container log line \"curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\", and further states under Root cause that \"That hostname is a random/nonsense domain that does not resolve in DNS, so curl aborts with exit code 6 (couldn't resolve host) before any HTTP request is made.\" This directly conveys that the host could not be resolved to an IP address. Since there is only one expected element and it is sufficiently present, the answer is A.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-next",
+  "incident": "85_hpa_not_scaling",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  namespace-85/Deployment/golden-eagle\n    The Deployment's pod template sets resources: {} — container golden-eagle has no CPU request —\n    while the HPA's Resource CPU metric is type Utilization (target 50% of requests). With no\n    request the HPA cannot compute CPU utilization, so it reports ScalingActive=False with 'missing\n    request for cpu in container golden-eagle of Pod golden-eagle-694cfb9d46-wpwrv' (repeated 10-11\n    times through 18:07:52) and never raises replicas above 1, regardless of actual CPU use.\n\n  Evidence\n    [changes:2] 18:04:41 namespace-85/Deployment/golden-eagle created\n    [objects:31] namespace-85/Deployment/golden-eagle as it was at 18:08:22\n    [objects:58] namespace-85/Pod/golden-eagle-694cfb9d46-wpwrv as it was at 18:08:22\n    [events:12] 18:07:37 HorizontalPodAutoscaler/golden-eagle-hpa FailedComputeMetricsReplicas:\n    invalid metrics (1 invalid out of 1), first error is: failed to get cpu resource metric value:\n    failed to get cpu utilization: missing request for cpu in contain...\n    [events:13] 18:07:52 HorizontalPodAutoscaler/golden-eagle-hpa FailedGetResourceMetric: failed to\n    get cpu utilization: missing request for cpu in container golden-eagle of Pod golden-\n    eagle-694cfb9d46-wpwrv\n    [objects:34] namespace-85/HorizontalPodAutoscaler/golden-eagle-hpa as it was at 18:08:22\n\nNOT THE CAUSE\n\n  namespace-85/HorizontalPodAutoscaler/golden-eagle-hpa (symptom)\n    Its FailedGetResourceMetric/FailedComputeMetricsReplicas events and ScalingActive=False\n    condition are the visible failure, but they are exactly what an averageUtilization CPU target\n    must report when the target pods have no CPU request; the HPA itself is configured and able to\n    read the scale (AbleToScale=True, SucceededGetScale). The missing request was introduced in the\n    Deployment's pod template, so the Deployment is the root cause.\n\n  kube-system/Deployment/metrics-server (unrelated)\n    The early events at 18:04:56-18:05:11 ('no metrics returned from resource metrics API', 'did not\n    receive metrics for targeted pods') are startup timing right after the pod began at 18:04:43.\n    The metrics-server Deployment is unchanged (generation 2), its pod is Running and Ready with 0\n    restarts, and by 18:07:37 the HPA has pod metrics and fails only on the missing CPU request, so\n    metrics-server is serving fine.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is Ready with MemoryPressure, DiskPressure and PIDPressure all False, and the golden-\n    eagle pod was scheduled and is Running/Ready on it (objects:44, objects:58), so the node does\n    not block scaling.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 24,
+  "seconds": 54.8,
+  "input_tokens": 452975,
+  "output_tokens": 9571,
+  "public_cost_usd": 0.0119,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is: \"Golden-eagle deployment not scaling because HPA cannot calculate CPU metrics without resource requests defined in pod spec.\"\n\nChecking the OUTPUT:\n1. The OUTPUT identifies namespace-85/Deployment/golden-eagle as the ROOT CAUSE.\n2. It states the pod template sets resources: {} and container golden-eagle has no CPU request.\n3. It explains the HPA's Resource CPU metric is type Utilization (target 50% of requests), and with no request the HPA cannot compute CPU utilization.\n4. It cites ScalingActive=False and the \"missing request for cpu in container golden-eagle\" error, and notes replicas never rise above 1 — i.e., the deployment is not scaling.\n5. Supporting evidence (FailedComputeMetricsReplicas, FailedGetResourceMetric events) is also included.\n\nThus the essence of the expected element — golden-eagle not scaling because the HPA cannot compute CPU utilization due to missing CPU resource requests in the pod spec — is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element requires that the OUTPUT explain that the golden-eagle Deployment is not scaling because the HPA cannot compute CPU metrics without resource requests defined in the pod spec.\n\nThe OUTPUT's ROOT CAUSE section explicitly ties namespace-85/Deployment/golden-eagle to this exact mechanism: the pod template has resources: {} with no CPU request on the golden-eagle container, while the HPA uses a Resource CPU metric of type Utilization (50% of requests). Because no request exists, the HPA cannot compute CPU utilization, reporting ScalingActive=False with \"missing request for cpu in container golden-eagle\" and never raising replicas above 1. It further reinforces this in the \"NOT THE CAUSE\" section, correctly attributing the symptom to the HPA but the root cause to the missing request in the Deployment pod template, and rules out metrics-server and node issues as unrelated.\n\nThus the essence of the expected element is fully and clearly present in the OUTPUT.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT's ROOT CAUSE section explicitly states that namespace-85/Deployment/golden-eagle has a pod template with resources: {} (no CPU request), while the HPA uses a Resource CPU metric of type Utilization, so the HPA cannot compute CPU utilization and reports ScalingActive=False with \"missing request for cpu\", never raising replicas above 1. It further supports this with HPA events (FailedComputeMetricsReplicas, FailedGetResourceMetric) and explicitly rejects the HPA itself, metrics-server, and the Node as causes. This matches the single expected element: the golden-eagle Deployment is not scaling because the HPA cannot calculate CPU metrics without resource requests defined in the pod spec. All expected elements are present.",
+      "choice": "A"
+    }
+  ]
+}

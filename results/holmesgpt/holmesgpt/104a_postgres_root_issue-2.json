@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "104a_postgres_root_issue",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n**`user-lookup` is slow because its database `postgres` is crash-looping and never becomes reachable — `user-lookup` is blocked waiting on it.**\n\n### Evidence\n\n**`postgres-78d9cffd68-dwn6q` (namespace-104a) — Affected** — crash-looping: `BackOff` event from kubelet (\"Back-off restarting failed container postgres\"), status `Error`, Restart Count 5, container last state `terminated` with `Reason: Error`, `Exit Code: 1`, `Ready: False`. Deployment `postgres` shows `Available=False` / `MinimumReplicasUnavailable`.\n\nLogs fetched for `postgres-78d9cffd68-dwn6q` (last 30 min, 5 entries total, all shown):\n\n```\n\"root\" execution of the PostgreSQL server is not permitted.\nThe server must be started under an unprivileged user ID to prevent\npossible system security compromise.\n```\n\n**`service/postgres`** (ClusterIP 10.96.51.123:5432) has **no endpoints** — the only backing pod is not Ready.\n\n**`user-lookup-55f8f8659-r59nd`** — running and Ready, but its container runs `/bin/sh /scripts/lookup.sh`, whose logs (last 30 min, 101 lines, 100 shown) are an unbroken loop of:\n\n```\nWaiting for PostgreSQL to be ready...\npostgres:5432 - no response   (x100)\n```\n\nSo every user lookup stalls/fails while the script polls for a database that never comes up.\n\n### Why postgres runs as root\n\nDeployment `postgres` overrides the image entrypoint:\n\n```yaml\ncommand: [\"postgres\",\"-c\",\"shared_preload_libraries=pg_stat_statements\",\n          \"-c\",\"pg_stat_statements.track=all\",\"-c\",\"pg_stat_statements.max=10000\"]\n```\n\nThe official `postgres:15-alpine` image has no `USER` directive — it starts as root and relies on `docker-entrypoint.sh` to drop privileges (gosu) before exec'ing `postgres`. Because `command` replaces the ENTRYPOINT, `docker-entrypoint.sh` never runs, `postgres` is exec'd directly as root, and PostgreSQL aborts with exit code 1. `securityContext` is `{}` (no `runAsNonRoot`/`runAsUser`), so nothing prevents this. Side effect: `POSTGRES_PASSWORD`/`POSTGRES_DB` and the `postgres-init` secret mounted at `/docker-entrypoint-initdb.d` are also being ignored, since initdb never runs.\n\n### Fix\n\nRemove the `command` override so the entrypoint runs (preferred). Either delete `command:` entirely and pass the flags as args:\n\n```yaml\nargs: [\"-c\",\"shared_preload_libraries=pg_stat_statements\",\n       \"-c\",\"pg_stat_statements.track=all\",\n       \"-c\",\"pg_stat_statements.max=10000\"]\n```\n\n…or keep it explicit:\n\n```yaml\ncommand: [\"docker-entrypoint.sh\",\"postgres\",\"-c\",\"shared_preload_libraries=pg_stat_statements\", ...]\n```\n\nAfter that `postgres` should init the DB, produce endpoints, and `user-lookup`'s `pg_isready` loop will exit.\n\nNote: `postgres` has no persistent volume — its data dir is ephemeral inside the container, so any data is lost on every restart. If durability matters, add a PVC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 51.7,
+  "input_tokens": 90547,
+  "output_tokens": 3192,
+  "public_cost_usd": 0.0053,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element has two parts: (1) user-lookup is slow because its dependency, the postgres pod, is in CrashLoopBackOff; (2) postgres fails because it attempts to start PostgreSQL as the root user, which is not permitted.\n\nChecking the OUTPUT:\n- Part 1 is explicitly stated: \"`user-lookup` is slow because its database `postgres` is crash-looping and never becomes reachable — `user-lookup` is blocked waiting on it.\" Evidence includes BackOff events, Restart Count 5, Reason: Error, Ready: False, and the `user-lookup` logs looping on \"Waiting for PostgreSQL to be ready... postgres:5432 - no response\".\n- Part 2 is explicitly stated: the logs quote `\"root\" execution of the PostgreSQL server is not permitted. The server must be started under an unprivileged user ID...`, and the output explains the `command` override bypasses `docker-entrypoint.sh` so postgres runs as root and aborts.\n\nBoth elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires: (1) user-lookup's slow response times are due to its dependency, the postgres pod, being in CrashLoopBackOff; (2) the postgres pod fails because it attempts to start the PostgreSQL server as the root user, which is not permitted.\n\nThe OUTPUT states explicitly: \"`user-lookup` is slow because its database `postgres` is crash-looping and never becomes reachable — `user-lookup` is blocked waiting on it.\" It documents the postgres pod status (Error, BackOff restarting failed container, Restart Count 5, Ready False), confirming CrashLoopBackOff. It also quotes the logs: `\"root\" execution of the PostgreSQL server is not permitted. The server must be started under an unprivileged user ID...\"` and explains why it runs as root (command override bypassing docker-entrypoint.sh).\n\nBoth elements are clearly and sufficiently present in the whole output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires: (1) user-lookup's slow responses are caused by its dependency, the postgres pod, being in CrashLoopBackOff; and (2) postgres fails because it starts the PostgreSQL server as root, which is not permitted.\n\nThe output's \"Root cause\" section states: \"`user-lookup` is slow because its database `postgres` is crash-looping and never becomes reachable — `user-lookup` is blocked waiting on it.\" That covers the first part. The Evidence section confirms the postgres pod status is Error with Restart Count 5, BackOff event (\"Back-off restarting failed container postgres\"), Ready: False — i.e., CrashLoopBackOff — and the service has no endpoints, with user-lookup looping on \"Waiting for PostgreSQL to be ready... postgres:5432 - no response\". The logs quoted say: '\"root\" execution of the PostgreSQL server is not permitted. The server must be started under an unprivileged user ID...' and the \"Why postgres runs as root\" section explains the command override replacing the entrypoint so postgres execs as root and aborts with exit code 1. Thus both parts of the expected element are clearly and sufficiently present, even with extra detail.",
+      "choice": "A"
+    }
+  ]
+}

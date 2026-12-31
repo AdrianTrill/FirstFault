@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "107_log_filter_http_status_code",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause (confirmed)\n\nThe 503s are generated **inside the app** and affect only **`POST /api/reports/generate`**, which hangs until an upstream timeout fires at exactly 30s.\n\nFrom `api-server-68bb8f5859-cfvxl` in `app-107` (logs from last 1 hour, 66 entries total, all shown, no filter applied):\n\n```\n18:20:53.005Z [ERROR] \"POST /api/reports/generate HTTP/1.1\" 503 30001ms - Service timeout after 30s\n18:20:53.021Z [ERROR] \"POST /api/reports/generate HTTP/1.1\" 503 30002ms - Gateway timeout - upstream service not responding\n18:20:53.041Z [ERROR] \"POST /api/reports/generate HTTP/1.1\" 503 30000ms - Upstream timeout: report service overloaded\n18:20:53.043Z [ERROR] \"POST /api/reports/generate HTTP/1.1\" 503 30003ms - Report generation timeout\n18:20:53.061Z [ERROR] \"POST /api/reports/generate HTTP/1.1\" 503 30001ms - Report service timeout\n18:20:53.062Z [ERROR] \"POST /api/reports/generate HTTP/1.1\" 503 30000ms - Gateway timeout\n18:20:53.070Z [WARN]  Report generation service experiencing high latency\n18:20:53.071Z [ERROR] 6 requests to /api/reports/generate resulted in 503 errors in the last minute\n18:20:53.072Z [INFO]  All 503 errors timeout after exactly 30 seconds\n18:20:53.073Z [INFO]  Other endpoints operating normally with avg response time 45ms\n```\n\nEvery other endpoint (`/api/products`, `/api/orders`, `/api/inventory`, `/api/auth/verify`) returns 200 in 23–90ms.\n\n**Deepest cause found:** the report-generation backend dependency that `api-server` calls does not respond. I searched the whole cluster for it: `kubectl get deploy,sts,svc,pods -A | grep -i report` returns **nothing** — there is no report service, deployment, statefulset, or pod in any namespace (`app-107`, `calico-system`, `default`, `kube-system`, `local-path-storage`, `throwaway`, `tigera-operator`). So the upstream is either external to this cluster, in a different cluster, or was never deployed. Combined with the `report service overloaded` / `high latency` messages, the dependency is ailing, and the app's hard 30s timeout converts that into 503s.\n\nSecondary contributing factors observed:\n- Requests are **synchronous** and hold the connection the full 30s, so report latency directly becomes client-visible 503 instead of a fast failure.\n- The `api-server` container has **no declared `ports`**, **no Service**, and **no Ingress** in the cluster — the only service in `app-107` would be none at all. That confirms these 503s are app-generated, not kube-proxy/ingress \"no endpoints\"-style 503s.\n\n## Healthy / unaffected\n\n- `deployment/api-server` in `app-107`: 1/1 ready, 1 available, revision 1, `Available=True`, `Progressing=True (NewReplicaSetAvailable)`.\n- `pod/api-server-68bb8f5859-cfvxl`: `Running`, `Ready=True`, **0 restarts**, no `Unhealthy`/probe events, no `OOMKilled` (limit 128Mi, no memory pressure).\n- Events in `app-107`: only normal startup events — `Scheduled`, `SuccessfulCreate` (from `replicaset/api-server-68bb8f5859`), `ScalingReplicaSet` (from `deployment/api-server`, 0→1), `Pulled`, `Created`, `Started`. The pod is 2m46s old and was rolled out by its own controller, so the age is a deployment, not impact.\n- Node `kind-control-plane`: pod is running there fine; other namespaces' workloads unaffected as far as the 503 path goes.\n\n## Suggested fixes\n\n1. **Find/fix the report backend.** It isn't in this cluster — confirm its real address and health (external service or another cluster) before anything else. There is no in-cluster `report` Service to route to, so no selector/endpoint bug can be the cause here.\n2. **Make report generation asynchronous.** Return `202 Accepted` with a job id from `/api/reports/generate` and process in the background (queue/worker), so a slow report no longer blocks a request thread and trips the 30s timeout.\n3. **If it must stay synchronous**, raise the 30s timeout or add a circuit breaker + retry with backoff so it fails fast (e.g. 504/503 in <1s) rather than pinning connections for 30s.\n4. **Expose the app properly if external traffic is expected**: add a `containerPort`, a `Service` (release-of-record labels `app: api-server`), and an Ingress/route — none exist in `app-107` today.\n5. **Add probes.** No `readinessProbe`/`livenessProbe` is configured; without them a stalled app stays `Ready` and keeps receiving traffic.\n\nNote: the app source lives in the Secret `api-server-app` (mounted at `/app`) — Secret reads are blocked for me, so I could not inspect the timeout/upstream configuration in `app.py` directly.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 61.9,
+  "input_tokens": 90370,
+  "output_tokens": 4079,
+  "public_cost_usd": 0.0057,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element requires that the output convey that 503 status codes occur on the /api/reports/generate endpoint when requests take longer than 30 seconds.\n\nChecking the OUTPUT:\n1. The \"Root cause (confirmed)\" section explicitly says the 503s are generated inside the app and affect only `POST /api/reports/generate`, which hangs until an upstream timeout fires at exactly 30s.\n2. The quoted log lines show `POST /api/reports/generate HTTP/1.1\" 503 30001ms`, `503 30002ms`, `503 30000ms`, etc., directly tying 503s to ~30s request durations.\n3. A log line states: `All 503 errors timeout after exactly 30 seconds`, and another states `6 requests to /api/reports/generate resulted in 503 errors in the last minute`.\n4. The summary also confirms that other endpoints return 200 quickly and that the 30s hard timeout converts the ailing upstream dependency into 503s.\n\nAll of this matches the essence of the expected element: 503s on /api/reports/generate occurring specifically for requests exceeding the 30-second timeout.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The EXPECTED ELEMENT states that 503 status codes occur on the /api/reports/generate endpoint when requests take longer than 30 seconds.\n\nThe OUTPUT explicitly confirms this in multiple places:\n- \"The 503s are generated **inside the app** and affect only **`POST /api/reports/generate`**, which hangs until an upstream timeout fires at exactly 30s.\"\n- Multiple log lines showing `\"POST /api/reports/generate HTTP/1.1\" 503 30001ms` / `30002ms` / `30000ms` / `30003ms` with messages about timeouts after 30s.\n- \"All 503 errors timeout after exactly 30 seconds\"\n- \"the app's hard 30s timeout converts that into 503s\"\n\nThe essence—503s on /api/reports/generate caused by requests exceeding 30 seconds—is fully present. Since there is only one expected element and it is present, the answer is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that 503 status codes occur on the /api/reports/generate endpoint when requests take longer than 30 seconds. The OUTPUT explicitly reports: \"The 503s are generated inside the app and affect only POST /api/reports/generate, which hangs until an upstream timeout fires at exactly 30s,\" and provides log lines like `18:20:53.005Z [ERROR] \"POST /api/reports/generate HTTP/1.1\" 503 30001ms - Service timeout after 30s`, plus \"[INFO] All 503 errors timeout after exactly 30 seconds.\" This matches the expected element's essence fully — 503s on /api/reports/generate, caused by requests exceeding the 30s timeout.",
+      "choice": "A"
+    }
+  ]
+}

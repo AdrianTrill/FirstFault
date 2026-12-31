@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-next",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-25/Ingress/web-ingress\n    The Ingress declares host app.example.com -> Service web-service:80 with ingressClassName\n    'example-ingress-class', but no IngressClass of that name exists and no ingress controller is\n    deployed in the cluster (pod inventory has only calico, coredns, kube-system control-plane,\n    metrics-server, local-path-provisioner and tigera-operator). Nothing ever programs this Ingress\n    — its status.loadBalancer is empty {} — so requests from outside the cluster to app.example.com\n    have no entry point and are never routed to the healthy backend.\n\n  Evidence\n    [changes:3] 11:25:47 app-25/Ingress/web-ingress created\n    [objects:34] app-25/Ingress/web-ingress as it was at 11:30:23\n\nNOT THE CAUSE\n\n  app-25/Service/web-service (symptom)\n    ClusterIP is the normal, working service type for an Ingress back end: selector app=web-server\n    matches the running pod and port 80->80 is correct. It resolves the backend fine once a\n    controller serves the Ingress, so its internal-only type is not the independent cause — the\n    missing controller/class on the Ingress is.\n\n  app-25/Deployment/web-server (unrelated)\n    It is healthy: 1/1 available replicas and pod web-server-864968746d-xkbqt is Running and Ready,\n    with nginx started normally (events:1, objects:24, objects:45). The workload is a victim of the\n    routing gap, not its cause.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 11,
+  "seconds": 51.2,
+  "input_tokens": 187869,
+  "output_tokens": 8890,
+  "public_cost_usd": 0.0105,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: The output's root cause is explicitly tied to ingress class — it mentions the Ingress declares ingressClassName 'example-ingress-class' and that this is the reason nothing programs the Ingress. This satisfies \"related to the ingress class.\"\n\nElement 2: The output states definitively that \"no IngressClass of that name exists\" (not hedged with \"might\" or \"may\"), and it adds corroborating evidence (no ingress controller deployed). This clearly asserts the class does not exist.\n\nBoth expected elements are present, so the output is fully correct.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT identifies the root cause as the Ingress `app-25/Ingress/web-ingress` referencing `ingressClassName 'example-ingress-class'`. This is directly related to the ingress class. It then explicitly states \"no IngressClass of that name exists\", which clearly asserts non-existence rather than only a possibility. Both expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The reason should be related to the ingress class. The OUTPUT's root cause centers on the Ingress's ingressClassName 'example-ingress-class' and the absence of a matching IngressClass/controller — clearly related to ingress class. Element 2: It should clearly state that example-ingress-class does not exist. The OUTPUT states definitively \"no IngressClass of that name exists\", not hedged. Both elements are present.",
+      "choice": "A"
+    }
+  ]
+}

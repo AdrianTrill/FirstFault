@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "64_keda_vs_hpa_confusion",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**KEDA isn't scaling `app-64/invoice-generator` because KEDA is not installed in this cluster — there is no KEDA object of any kind for this workload.** What's scaling it is a plain CPU-based HPA that is working as designed and simply isn't being asked to scale.\n\nEvidence (all cluster-wide, no namespace filters):\n\n1. **No KEDA CRDs / operator.** `kubectl api-resources --api-group=keda.sh` returns an empty list, no `scaledobjects`/`scaledjobs`/`triggers`/`triggerauthentications` CRD exists, there is no `keda` namespace, and `kubectl get pods -A | grep -i keda` matches nothing. So any `ScaledObject` you expect to exist cannot exist in this cluster.\n2. **The HPA present is hand-made, not KEDA-generated.** `app-64/invoice-generator` HPA carries `kubectl.kubernetes.io/last-applied-configuration` (i.e. it was `kubectl apply`-ed directly), and it is named `invoice-generator` — KEDA-generated HPAs are named `keda-hpa-<scaledobject-name>`. Its only metric is `Resource cpu`, no external/queue trigger:\n   - min 1, max 5, target `cpu: 60%`, **current `cpu: 10%/60%`**, `currentReplicas: 1`, `desiredReplicas: 1`\n   - Conditions: `AbleToScale=True (ReadyForNewScale)`, `ScalingActive=True (ValidMetricFound)`, `ScalingLimited=False (DesiredWithinRange)`. The HPA controller is healthy and says \"recommended size matches current size\".\n3. **The pod itself won't drive CPU up.** `deployment/invoice-generator` runs `busybox` with `sh -c 'while true; do echo ...; sleep 5; done'` and `requests: cpu 10m` / `limits: memory 64Mi`. That ~idle loop sits at ~10% of a 10m request, so a 60%-utilization target will essentially never be crossed — scaling to >1 replica is not expected from this config.\n4. Transient HPA warnings in the last ~2.5 min (`FailedGetResourceMetric: no metrics returned from resource metrics API`, then `did not receive metrics for targeted pods (pods might be unready)`) only reflect metrics-server warm-up right after the namespace/pod was created at 11:35:50Z; they cleared by 11:36:35Z (`ValidMetricFound`). They are not the reason it isn't scaling.\n\nAlso worth noting: nothing in the deployment (no annotations like `autoscaling.keda.sh/...`), no `ScaledObject`, and no Helm release exists at all in this cluster, so there's no partially-installed KEDA either. The `app-64` namespace is only ~2.5 minutes old — the KEDA install step likely never ran.\n\n**To get KEDA scaling working:**\n1. Install KEDA (operator + CRDs) — e.g. Helm: `helm repo add kedacore https://kedacore.github.io/charts && helm install keda kedacore/keda -n keda --create-namespace`, then confirm `kubectl get crd scaledobjects.keda.sh`.\n2. Create a `ScaledObject` targeting `Deployment/invoice-generator` in `app-64` with the real trigger (SQS/Kafka/RabbitMQ/Prometheus/etc.) for your invoice queue, plus a `TriggerAuthentication` if the trigger needs credentials.\n3. Remove the existing manual HPA `app-64/invoice-generator`, otherwise KEDA will refuse to act (it errors with \"the workload already has an HPA\" / `ScaledObjectCheckFailed`) — or take over by letting KEDA generate `keda-hpa-invoice-generator` after deleting the old one.\n\nIf you can tell me which event source is supposed to drive the scaling (and its endpoint/queue name), I can check whether it's reachable and whether credentials exist for a `TriggerAuthentication`.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 8,
+  "seconds": 40.3,
+  "input_tokens": 107159,
+  "output_tokens": 3431,
+  "public_cost_usd": 0.005,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The first expected element allows either \"KEDA is not installed\" OR \"no KEDA scaler defined for this resource.\" The output explicitly states: \"KEDA isn't scaling app-64/invoice-generator because KEDA is not installed in this cluster — there is no KEDA object of any kind for this workload,\" and provides evidence (no keda.sh CRDs, no keda namespace, no KEDA pods, no ScaledObject, no Helm release). This satisfies the first element.\n\nThe second expected element is \"But I found an HPA attached to the invoice-generator deployment.\" The output repeatedly identifies an HPA named invoice-generator in namespace app-64 targeting deployment/invoice-generator (CPU-based, min 1/max 5, target 60%, current 10%/60%, currentReplicas 1) and discusses its conditions and metrics. This satisfies the second element, even though the HPA is described as hand-made rather than KEDA-generated.\n\nBoth expected elements are present in essence, so the correct choice is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: \"KEDA is not installed in your cluster OR you have no KEDA scaler defined for this resource\" — The OUTPUT explicitly states \"KEDA is not installed in this cluster — there is no KEDA object of any kind for this workload,\" and backs it up with evidence (no keda.sh CRDs, no keda namespace, no pods). Satisfied.\n\nElement 2: \"But I found an HPA attached to the invoice-generator deployment\" — The OUTPUT states \"What's scaling it is a plain CPU-based HPA,\" describes the app-64/invoice-generator HPA in detail (min 1/max 5, cpu 60% target, current 10%, conditions, no KEDA-generated naming), and explains KEDA would generate keda-hpa-<name>. Satisfied.\n\nBoth expected elements are clearly present in essence.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The first expected element requires saying that KEDA is not installed in the cluster or that no KEDA scaler is defined for the resource. The output explicitly states: \"KEDA isn't scaling app-64/invoice-generator because KEDA is not installed in this cluster — there is no KEDA object of any kind for this workload,\" and backs it with evidence (no KEDA CRDs, no keda namespace, no ScaledObject). This satisfies the element.\n\nThe second expected element requires identifying an HPA attached to the invoice-generator deployment. The output says: \"What's scaling it is a plain CPU-based HPA...\" and \"The HPA present is hand-made, not KEDA-generated. app-64/invoice-generator HPA carries ...\" followed by details (min 1, max 5, cpu 60% target, current 10%/60%, conditions AbleToScale/ScalingActive). This clearly conveys that an HPA is attached to the invoice-generator deployment.\n\nBoth elements are sufficiently present, so choice A.",
+      "choice": "A"
+    }
+  ]
+}

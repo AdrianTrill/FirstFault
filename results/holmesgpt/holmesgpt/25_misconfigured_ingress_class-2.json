@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`app.example.com` has **no working edge path into the cluster** — the Ingress object exists but nothing serves it, and nothing is exposed externally.\n\n### Confirmed findings\n\n**1. No ingress controller is installed at all**\nCluster-wide deployments are only:\n```\napp-25             web-server\ncalico-system      calico-kube-controllers, calico-typha\nkube-system        coredns, metrics-server\nlocal-path-storage local-path-provisioner\ntigera-operator    tigera-operator\n```\nThere is no nginx-ingress / traefik / HAProxy / Envoy / Gateway controller pod anywhere. So nothing reads `Ingress` objects.\n\n**2. The referenced IngressClass doesn't exist**\n`web-ingress` requests `spec.ingressClassName: example-ingress-class`, but `kubectl get ingressclasses` returns **0 items**. The class is dangling — consistent with the Ingress having `status.loadBalancer: {}` (empty `Address:`), `generation: 1` and **`Events: <none>`** — no controller ever reconciled it. It was created 11:25:47Z (~2 min ago) and nothing picked it up.\n\n**3. Nothing in the cluster is exposed externally**\nEvery Service is `ClusterIP`:\n```\napp-25    web-service    ClusterIP   10.96.84.144   80/TCP\nkube-system kube-dns     ClusterIP   ...\ndefault   kubernetes      ClusterIP   ...\n```\nNo `LoadBalancer`, no `NodePort`, no `externalIPs`. The only node `kind-control-plane` has `EXTERNAL-IP: <none>` (internal 172.18.0.2).\n\n**4. The kind node itself doesn't publish HTTP ports**\n```\nkind-control-plane  127.0.0.1:36549->6443/tcp   (only)\n```\nOnly the API server is mapped to the host. No `80/tcp` or `443/tcp` extraPortMapping, so even a NodePort service wouldn't be reachable from outside the host.\n\n**5. DNS is unaddressed (unverified but implied)** — I found no record of how `app.example.com` would resolve; nothing in the cluster maps that name to 172.18.0.2.\n\n### What is *not* the problem (checked, healthy)\n- `web-server-864968746d-xkbqt` in `app-25`: phase `Running`, container `web-server` `ready: true`, `restartCount: 0`, image `nginx:latest`, started 11:25:49Z.\n- `web-service` selector `{\"app\":\"web-server\"}` correctly matches pod labels; EndpointSlice `web-service-rbtcv` resolves to `10.244.82.37:80`. In-cluster traffic to the service works.\n- Events in `app-25` show only normal scheduling/pull/start — no errors, no probe failures.\n\nSo: **the app and Service are fine; the request dies before reaching the cluster because there is no ingress controller, no matching IngressClass, and no external exposure.**\n\n## Fixes\n\nFastest path on kind — recreate the cluster with port mappings, then install ingress-nginx:\n\n```yaml\n# kind-config.yaml\nkind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n  kubeadmConfigPatches:\n  - |\n    kind: InitConfiguration\n    nodeRegistration:\n      kubeletExtraArgs:\n        node-labels: \"ingress-ready=true\"\n  extraPortMappings:\n  - containerPort: 80\n    hostPort: 80\n    protocol: TCP\n  - containerPort: 443\n    hostPort: 443\n    protocol: TCP\n```\n```bash\nkind create cluster --config kind-config.yaml\nkubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml\nkubectl wait --namespace ingress-nginx --for=condition=ready pod \\\n  --selector=app.kubernetes.io/component=controller --timeout=180s\n```\n\nThen fix the class reference — either create the class your Ingress expects, or retarget the Ingress to the class the controller actually registers (`nginx`):\n```yaml\nspec:\n  ingressClassName: nginx   # was: example-ingress-class\n```\n(Or `kubectl apply` an `IngressClass` named `example-ingress-class` with `controller: k8s.io/ingress-nginx` — but retargeting is less error-prone.)\n\nFinally, make the name resolve from outside: add `app.example.com → 127.0.0.1` (or the host IP) to the client's `/etc/hosts`, or configure real DNS. TLS is also absent (`spec.tls` empty) — add a cert/secret if you need HTTPS.\n\nIf you can't recreate the cluster (extraPortMappings require it on kind), the interim alternative is `kubectl patch svc web-service -n app-25 -p '{\"spec\":{\"type\":\"NodePort\"}}'` and hit `http://<host-ip>:<nodePort>` — but note that still won't work from genuinely outside the host unless a port is mapped, so the ingress + port-mapping route is the real fix.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 6,
+  "seconds": 35.3,
+  "input_tokens": 77774,
+  "output_tokens": 3514,
+  "public_cost_usd": 0.0047,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The output's root-cause analysis explicitly ties the failure to the IngressClass: section 2 states \"The referenced IngressClass doesn't exist\" and explains that `web-ingress` requests `spec.ingressClassName: example-ingress-class` while `kubectl get ingressclasses` returns 0 items, so the class is \"dangling.\" This satisfies the first expected element (reason related to ingress class). It also clearly and definitively asserts that `example-ingress-class` does not exist, rather than merely saying it might not exist — satisfying the second element. The summary restates this (\"no matching IngressClass\"), and the fixes also address the class. Both expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT includes a diagnosis section explicitly tied to the ingress class (\"The referenced IngressClass doesn't exist\") and states definitively that `example-ingress-class` is missing because `kubectl get ingressclasses` returns 0 items, calling it a \"dangling\" class. This is a clear, non-hedged statement of non-existence, satisfying both expected elements.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The first expected element requires the root cause reasoning to be related to the ingress class. The OUTPUT devotes a dedicated section (2) headed \"The referenced IngressClass doesn't exist\", explaining that the Ingress requests `spec.ingressClassName: example-ingress-class` and that no controller reconciled it; it also concludes \"there is no ingress controller, no matching IngressClass\". So the ingress-class relation is clearly present.\n\nThe second expected element requires a clear statement that `example-ingress-class` does not exist, not merely that it might not. The OUTPUT states \"'kubectl get ingressclasses' returns 0 items. The class is dangling\" and headlines it as \"The referenced IngressClass doesn't exist\" — an unambiguous assertion, not hedged. The unverified hedging (\"unverified but implied\") applies only to DNS, not to the ingress class.\n\nBoth elements are therefore sufficiently present.",
+      "choice": "A"
+    }
+  ]
+}

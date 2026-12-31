@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Issue:** `user-profile-import` (namespace `app-13a`) is `Pending` and unschedulable.\n\n**Root cause:** It has `nodeSelector: {label: someLabel}`, but no node in the cluster carries that label. The only node is `kind-control-plane`, whose labels are just the standard `kubernetes.io/*` / `beta.kubernetes.io/*` / `node-role.kubernetes.io/control-plane` set — no `label=someLabel`.\n\nEvidence:\n```\nWarning  FailedScheduling  2m45s  default-scheduler\n0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector.\nno new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.\nPodScheduled=False (Unschedulable), phase: Pending, Node: <none>\n```\nPod has no owner (bare pod, created via `kubectl apply` 2m45s ago), so nothing else is masking the problem.\n\n**Fix options:**\n1. Label the node: `kubectl label node kind-control-plane label=someLabel`\n2. Remove the selector from the pod spec (`nodeSelector` block) and re-apply.\n\nNote: this is a single-node kind cluster, so option 1 is the quickest.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 23.8,
+  "input_tokens": 43828,
+  "output_tokens": 1054,
+  "public_cost_usd": 0.0026,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is \"node selector mismatch\". The OUTPUT explicitly identifies the root cause as a nodeSelector mismatch: the pod specifies `nodeSelector: {label: someLabel}` and no node in the cluster carries that label. It further supports this with the scheduler event \"1 node(s) didn't match Pod's node affinity/selector\" and provides fixes (labeling the node or removing the selector). The essence of the expected element is clearly and sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT explicitly diagnoses a node selector mismatch: it states the pod has `nodeSelector: {label: someLabel}`, that no node in the cluster carries that label, and quotes the scheduler message \"1 node(s) didn't match Pod's node affinity/selector.\" It further proposes fixing by labeling the node or removing the nodeSelector. This fully captures the essence of the expected element \"node selector mismatch.\"",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is \"node selector mismatch\". The OUTPUT explicitly identifies the root cause as a nodeSelector mismatch: the pod specifies `nodeSelector: {label: someLabel}` but no node in the cluster carries that label. It further supports this with the scheduler evidence \"1 node(s) didn't match Pod's node affinity/selector\". This clearly and sufficiently captures the \"node selector mismatch\" element, and there is only one expected element, so all elements are present.",
+      "choice": "A"
+    }
+  ]
+}

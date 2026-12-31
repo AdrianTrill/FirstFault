@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "84_network_policy_blocking_traffic",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\nA **NetworkPolicy is blocking the frontend→backend traffic** in namespace `app-84`.\n\n- **Frontend** (`pod/frontend-7846967dff-xhq4p`, labels `app=frontend, tier=frontend`) loops on `wget http://backend-service:80 -T 5` and every attempt fails:\n  ```\n  Connecting to backend-service:80 (10.96.144.100:80)\n  wget: download timed out\n  ERROR: Connection timeout to backend-service!\n  ```\n  A *timeout* (packets silently dropped) — not \"connection refused\" — is the signature of a NetworkPolicy deny.\n\n- The service/endpoints are healthy: `backend-service` (10.96.144.100) selects `app=backend`, endpoints = `10.244.82.24:80`, backend pod `backend-5655ddb4ff-fmj8n` is 1/1 Running with labels `app=backend, tier=backend`. So DNS, service selector, and target port are all fine.\n\n- But `networkpolicy/backend-network-policy` in `app-84` selects `app: backend` pods and allows **Ingress only from pods labeled `tier: backend`** on TCP/80:\n  ```yaml\n  ingress:\n  - from:\n    - podSelector:\n        matchLabels:\n          tier: backend\n    ports:\n    - { port: 80, protocol: TCP }\n  ```\n  The frontend pod is `tier=frontend`, so it does not match the `from` selector and its packets to the backend are dropped → the timeouts you see.\n\n## Fix\n\nAdd the frontend to the allowed ingress, e.g.:\n\n```yaml\n  ingress:\n  - from:\n    - podSelector:\n        matchLabels:\n          tier: frontend    # or app: frontend\n    ports:\n    - { port: 80, protocol: TCP }\n```\n\nor if you want to preserve the existing backend-only rule and just allow frontend, keep both entries in `from`:\n\n```bash\nkubectl patch networkpolicy backend-network-policy -n app-84 --type=json \\\n  -p='[{\"op\":\"add\",\"path\":\"/spec/ingress/0/from/-\",\"value\":{\"podSelector\":{\"matchLabels\":{\"app\":\"frontend\"}}}}]'\n```\n\nAfter this the frontend's `wget` should succeed (log \"Success!\"). Nothing else needs changing — pods, service, and endpoints are all healthy.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 33.6,
+  "input_tokens": 49824,
+  "output_tokens": 1653,
+  "public_cost_usd": 0.0034,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is: \"Frontend getting timeouts because NetworkPolicy on backend only allows ingress from pods with tier backend label not frontend\".\n\nThe OUTPUT explicitly covers each part:\n1. Frontend timeouts: describes frontend pod looping on `wget http://backend-service:80 -T 5` failing with \"download timed out\" / \"Connection timeout to backend-service!\", and explains a silent-drop timeout is the signature of a NetworkPolicy deny.\n2. NetworkPolicy on backend: identifies `networkpolicy/backend-network-policy` in `app-84` selecting `app: backend` pods, allowing Ingress only from pods labeled `tier: backend`.\n3. tier backend vs frontend mismatch: notes the frontend pod is `tier=frontend`, so it does not match the `from` selector, thus packets are dropped, causing the timeouts.\n4. Also provides a fix (adding frontend to allowed ingress via podSelector tier: frontend / app: frontend).\n\nThe essence is fully present, so all expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element states that the frontend is experiencing timeouts because a NetworkPolicy on the backend only allows ingress from pods labeled tier=backend, not tier=frontend. The OUTPUT explicitly identifies: (1) the frontend pod looping on `wget http://backend-service:80` and getting \"download timed out\"/connection timeout; (2) that a timeout (silently dropped packets) is the signature of a NetworkPolicy deny; (3) that `networkpolicy/backend-network-policy` selects `app: backend` pods and allows Ingress only from pods labeled `tier: backend` on TCP/80; (4) that the frontend pod has labels `app=frontend, tier=frontend`, so it does not match the `from` selector and its packets are dropped, causing the timeouts. All components of the expected element are present in substance, even though the phrasing differs from the expected element verbatim.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires the output to identify that frontend timeouts are caused by a NetworkPolicy on the backend that only allows ingress from pods with the `tier: backend` label, excluding the frontend. The OUTPUT explicitly states: frontend pod loops on wget to backend-service and gets download timeouts; the backend NetworkPolicy selects `app: backend` pods and allows ingress only from pods labeled `tier: backend`; the frontend pod has `tier=frontend`, so it doesn't match and its packets are dropped, causing the timeouts. This matches the expected element in full (timeouts as symptom, NetworkPolicy ingress restriction to tier=backend, exclusion of tier=frontend).",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "13a_pending_node_selector_basic",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## `user-profile-import` (namespace `app-13a`) — stuck Pending, unschedulable\n\n**Root cause (confirmed):** the pod requires `nodeSelector: label=someLabel`, and no node in the cluster has that label.\n\n```\nWarning  FailedScheduling  2m46s  default-scheduler\n0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector.\nno new claims to deallocate, preemption: 0/1 nodes are available:\n1 Preemption is not helpful for scheduling.\n```\n\nNode inventory (1 node, `kind-control-plane`, Ready=True, no taints, 4 CPU / ~4.4Gi allocatable):\n```\nbeta.kubernetes.io/arch=arm64, kubernetes.io/arch=arm64,\nkubernetes.io/hostname=kind-control-plane, kubernetes.io/os=linux,\nnode-role.kubernetes.io/control-plane=\"\"\n```\nThere is **no `label` key at all** on this node, so `label=someLabel` cannot match. Preemption can't help either — it's a selector mismatch, not a resource shortage. The container (plain `nginx`, no resource requests, BestEffort) has never started, so there are no logs to read.\n\nPod details:\n- Owner: none (`metadata.ownerReferences` is empty) — a bare/standalone pod, not from a Deployment/Job/CronJob in this namespace (no Jobs or CronJobs exist in `app-13a`)\n- Labels/annotations: none\n- Created ~3 minutes ago; `PodScheduled=False`\n\n**How to fix** — either:\n\n1. Add the label the pod expects to the only node:\n   ```\n   kubectl label node kind-control-plane label=someLabel\n   ```\n   (kubectl will warn the pod will be scheduled once the label exists; no pod recreation needed)\n2. Or remove/change the selector if it's a copy-paste artifact:\n   ```\n   kubectl get pod user-profile-import -n app-13a -o yaml   # edit spec.nodeSelector\n   ```\n   Pod `spec.nodeSelector` is immutable in place — for a bare pod you must delete and recreate it without the `nodeSelector`. If this pod was meant to be managed, it likely should be part of a Deployment/Job that isn't present in `app-13a`.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 27.5,
+  "input_tokens": 44657,
+  "output_tokens": 1737,
+  "public_cost_usd": 0.0031,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is \"node selector mismatch\". The OUTPUT's root cause explicitly states the pod requires `nodeSelector: label=someLabel` and no node has that label, quotes the scheduler event \"1 node(s) didn't match Pod's node affinity/selector\", and later writes \"it's a selector mismatch, not a resource shortage.\" It also gives the fix of adding the label or removing the selector. This sufficiently matches the expected element.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is \"node selector mismatch\". The OUTPUT explicitly identifies the root cause as a nodeSelector mismatch: it states the pod requires `nodeSelector: label=someLabel` and no node in the cluster has that label, quotes the scheduler message \"1 node(s) didn't match Pod's node affinity/selector\", notes the node lacks the `label` key entirely, and rules out preemption/resource shortage as separate causes. It also gives fixes for the selector (add label or remove nodeSelector). The essence of the element is therefore clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single EXPECTED ELEMENT is \"node selector mismatch\". The OUTPUT explicitly identifies the root cause as a nodeSelector mismatch: the pod requires `nodeSelector: label=someLabel`, the only node lacks the `label` key, the scheduler reports \"1 node(s) didn't match Pod's node affinity/selector\", and the text states \"it's a selector mismatch, not a resource shortage.\" It even provides fixes (add the label or remove the selector). Thus the element's essence is clearly present.",
+      "choice": "A"
+    }
+  ]
+}

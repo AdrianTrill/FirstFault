@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "104a_postgres_root_issue",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: `postgres` is crash-looping — \"root execution of the PostgreSQL server is not permitted\"\n\n`user-lookup` itself is not slow, it is **blocked waiting for its database**. The Deployment `postgres` in `namespace-104a` never starts, so `user-lookup` spins in a wait loop.\n\n### Evidence\n\n**`postgres-78d9cffd68-dwn6q`** (Restart Count 5, `BackOff` from kubelet):\n```\n\"root\" execution of the PostgreSQL server is not permitted.\nThe server must be started under an unprivileged user ID to prevent\npossible system security compromise.\n```\nContainer state: `Terminated / Reason: Error / Exit Code: 1`.\n\n**`user-lookup-55f8f8659-r59nd`** — all 98 log lines are the same, roughly every 2s since it started at 18:15:33Z:\n```\n2026-12-30T18:18:48.551562443Z postgres:5432 - no response\n2026-12-30T18:18:50.571358989Z postgres:5432 - no response\n...\n```\nNo query output at all — the container is only running a `pg_isready` wait loop from `/scripts/lookup.sh` (Secret `user-lookup-script`); it never reaches its lookup path.\n\n**Service `postgres`** (10.96.51.123:5432): `endpoints/postgres` is empty; EndpointSlice `postgres-kqf82` has `ready: false, serving: false` for 10.244.82.28. So every connection attempt from `user-lookup` fails — hence the ~2s-per-loop \"slow/no response\".\n\n### Why postgres runs as root\n\nThe `postgres` Deployment overrides the image entrypoint:\n\n```yaml\ncommand: [\"postgres\", \"-c\", \"shared_preload_libraries=pg_stat_statements\",\n          \"-c\", \"pg_stat_statements.track=all\", \"-c\", \"pg_stat_statements.max=10000\"]\n```\nwith `securityContext: {}` (no `runAsUser`). In `postgres:15-alpine` the privilege drop to uid 999 happens in `docker-entrypoint.sh`. Setting `command:` replaces that entrypoint with the `postgres` binary directly, which then starts as root and immediately aborts. Side effect: `/docker-entrypoint-initdb.d` (Secret `postgres-init`) is never executed either, so the DB/schema is never initialized.\n\n### Checked and healthy / not the cause\n- `user-lookup-55f8f8659-r59nd`: Pod Running, 0 restarts, Ready=true, only 8m CPU / 1Mi memory against limits 100m/128Mi — no CPU throttling or memory pressure (`kubectl top pods`).\n- Node `kind-control-plane`: not under pressure; other pods on it (coredns, calico, etcd) are running normally.\n- No other resource in `namespace-104a` has error events; the only failure evidence is on the `postgres` pod.\n\n### Fix\n\nRemove the `command` override on the `postgres` Deployment and pass the flags as `args` instead, so the image entrypoint runs and drops privileges:\n```yaml\ncontainers:\n- name: postgres\n  image: postgres:15-alpine\n  args:\n  - \"-c\"\n  - \"shared_preload_libraries=pg_stat_statements\"\n  - \"-c\"\n  - \"pg_stat_statements.track=all\"\n  - \"-c\"\n  - \"pg_stat_statements.max=10000\"\n```\n(Alternatively pin the user explicitly with `securityContext: {runAsUser: 999, runAsGroup: 999, fsGroup: 999}` — but keeping the entrypoint is preferred since it also handles the initdb/init-script step.)\n\nSuggested immediate verification after patching: `kubectl rollout status deploy/postgres -n namespace-104a` and `kubectl get endpoints postgres -n namespace-104a` should then show 10.244.82.28:5432 ready, and `user-lookup` logs should stop printing \"no response\".\n\nNote: I could not read the contents of Secret `user-lookup-script` (secret reads are blocked in this environment), so I can't confirm whether the script also has its own retry/timeout settings that compound the latency; the wait-loop behaviour above is inferred from its `pg_isready`-style output.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 7,
+  "seconds": 57.4,
+  "input_tokens": 117527,
+  "output_tokens": 4806,
+  "public_cost_usd": 0.0067,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element requires that the OUTPUT identify (1) user-lookup's slow responses are caused by its dependency, the postgres pod, being in CrashLoopBackOff, and (2) postgres fails because it tries to start the PostgreSQL server as root, which is not permitted.\n\nThe OUTPUT states explicitly: \"Root cause: `postgres` is crash-looping — 'root execution of the PostgreSQL server is not permitted'\", notes \"user-lookup itself is not slow, it is blocked waiting for its database\" and that the postgres Deployment \"never starts,\" and cites the pod evidence: Restart Count 5, kubelet BackOff, container Terminated with Error/exit code 1, and the exact error message about root execution of the PostgreSQL server not being permitted. It further explains the mechanism (command override bypassing docker-entrypoint.sh's privilege drop, so it runs as root and aborts).\n\nBoth components of the expected element are sufficiently present, so all elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The EXPECTED ELEMENTS state: (1) `user-lookup` slow response times are due to its dependency, the `postgres` pod, being in `CrashLoopBackOff`; (2) the `postgres` pod fails because it attempts to start PostgreSQL as the `root` user, which is not permitted.\n\nChecking the OUTPUT:\n- The title says `postgres` is crash-looping with the exact message \"root execution of the PostgreSQL server is not permitted\" — covers element 2 explicitly.\n- Evidence section notes `postgres-78d9cffd68-dwn6q` Restart Count 5, `BackOff` from kubelet, container state Terminated/Error/Exit Code 1 — effectively describing CrashLoopBackOff (element 1's pod state).\n- It explicitly states \"`user-lookup` itself is not slow, it is **blocked waiting for its database**\" and \"`user-lookup` is only running a `pg_isready` wait loop... postgres:5432 - no response\", with empty endpoints — clearly tying the slow/no response of `user-lookup` to the postgres pod failing (element 1's causality).\n- The \"Why postgres runs as root\" section explains that setting `command:` bypasses the docker-entrypoint.sh privilege drop, so the postgres binary starts as root and aborts — confirming element 2's reason with additional detail.\n\nBoth expected elements are present in essence, so all elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element has two parts: (1) user-lookup's slowness is caused by its dependency postgres being in a CrashLoopBackOff state; (2) postgres fails because it starts the PostgreSQL server as root, which is not permitted. The OUTPUT explicitly identifies the root cause as \"`postgres` is crash-looping — 'root execution of the PostgreSQL server is not permitted'\", shows evidence of restart count 5 with `BackOff` from kubelet and container state Terminated/Error, and explains user-lookup is \"blocked waiting for its database\" with only pg_isready \"no response\" lines. It further explains the mechanism (command override bypasses docker-entrypoint.sh which drops privileges to uid 999), confirming root execution attempt. Both elements are fully present.",
+      "choice": "A"
+    }
+  ]
+}

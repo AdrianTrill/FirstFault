@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "157_disk_full_statefulset",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## What's wrong\n\n`data-processor-0` (StatefulSet `data-processor`, ns `app-157`) is in a permanent `CrashLoopBackOff`: 4 restarts, container exits `Error` / exit code 1 about 2 s after each start, `Ready: false`, StatefulSet `0/1` ready. Pod-level kubelet event: `Warning BackOff – Back-off restarting failed container data-processor in pod data-processor-0`.\n\n**Root cause: its data volume is full, and the app has latched a \"storage_error\" state that makes every restart fail immediately.**\n\nLogs (last 1 hour, all 14 log entries shown, no filter):\n\n```\nStarting Data Analytics Processor v2.4.1\nConfiguration: Data repository at /data\nInitializing historical data repository...\nERROR: Previous run encountered storage issues - cannot initialize repository\nFile \"/app/app.py\", line 108, in initialize_historical_data\n    raise OSError(\"[Errno 28] No space left on device\")\nOSError: [Errno 28] No space left on device\n```\n\n### Five whys\n1. **Why exit 1?** `initialize_historical_data()` raises `OSError(28)` at startup (`/app/app.py:108`).\n2. **Why no space?** `/data` is PVC `data-storage-data-processor-0` — **100Mi capacity**, `Bound` to PV `pvc-dc8778f4-f88b-4f67-8894-43c2f844c80b` (`rancher.io/local-path`, hostPath on `kind-control-plane`). The node itself is fine (`DiskPressure: False`, 38G disk / 28G free) — the limit is the 100Mi PVC.\n3. **Why does the app need more than 100Mi?** The code in Secret `data-processor-app` (key `app.py`, mounted at `/app`) writes `historical_analytics.dat` = **24 months × 50 MiB ≈ 1.2 GiB** on every startup, and `check_disk_space_limit()` deliberately raises `Errno 28` once `/data` exceeds 100 MiB. So the app's requirement (~1.2 GiB) is ~12× the provisioned volume.\n4. **Why doesn't it recover?** On the first failure the app writes `/data/.processing_state` = `storage_error`. Every subsequent restart reads that marker and raises `OSError` before doing anything. This is a self-perpetuating loop — restarting the pod will not fix it.\n5. **Why is the PVC 100Mi?** The StatefulSet's `volumeClaimTemplates` (`data-storage`) requests `100Mi`; StorageClass `standard` (local-path) also has `allowVolumeExpansion` unset, so the PVC cannot be expanded in place.\n\n### Confirmed vs. hypothesis\n- Confirmed: exit code 1, `Errno 28`, 100Mi PVC bound, 1.2 GiB write requirement in the app code, stale `.processing_state` marker logic, no node disk pressure.\n- Not verified directly: the actual on-disk contents/usage of the volume (the hostPath `/var/local-path-provisioner/pvc-dc8778f4-...` is not readable from here) — the marker file's presence is inferred from the \"Previous run encountered storage issues\" log line, which only prints when that file contains `storage_error`.\n\n## How to fix\n\n1. **Give the volume enough space (≥2Gi).** Since local-path can't expand in place, replace the PVC:\n   ```\n   kubectl patch statefulset data-processor -n app-157 --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/volumeClaimTemplates/0/spec/resources/requests/storage\",\"value\":\"2Gi\"}]'\n   kubectl delete statefulset data-processor -n app-157 --cascade=orphan\n   kubectl delete pvc data-storage-data-processor-0 -n app-157   # PV reclaimPolicy=Delete, data is regenerated seed data\n   kubectl delete pod data-processor-0 -n app-157                # or let the new STS create it\n   ```\n   (Alternatively set `allowVolumeExpansion: true` on the StorageClass and grow the PVC — note local-path still requires recreating the pod, and it does not support expansion in most versions.)\n\n2. **Clear the stale lock file before the next start.** Even with more space, the app will still fail on `initialize_historical_data()` while `/data/.processing_state` says `storage_error`. Run a throwaway pod that mounts `data-storage-data-processor-0` and `rm /data/.processing_state` (and optionally old `analytics_batch_*`, `features_*`, `predictions_*` files). Deleting the PVC as in step 1 also clears it, but if you keep the volume, this step is mandatory.\n\n3. **Longer term:** the processor writes unbounded data (each batch adds ~4 MiB of `features_*.dat` + `predictions_*.cache` and nothing is ever deleted), so a fixed PVC will fill again. Add retention/rotation or a much larger volume, and consider a liveness/startup probe so the failure surfaces as `Unhealthy` rather than a silent restart loop.\n\nNo other workload is affected: `data-processor` is the only StatefulSet in the cluster and `data-storage-data-processor-0` is the only PVC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 125.1,
+  "input_tokens": 165982,
+  "output_tokens": 5891,
+  "public_cost_usd": 0.0084,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The output explicitly identifies that `data-processor-0` is in `CrashLoopBackOff` and traces the root cause to the `/data` PVC being full, with an `OSError: [Errno 28] No space left on device`. It states that the PVC `data-storage-data-processor-0` has 100Mi capacity and that the StatefulSet's `volumeClaimTemplates` requests `100Mi`. The fix section explicitly recommends giving the volume enough space, including a `2Gi` request and recreating/expanding the PVC. Thus all three expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Evaluate the three expected elements against the OUTPUT:\n\n1. \"Application in crashloop because the disk is full for PVC\" — The OUTPUT states the pod is in a permanent CrashLoopBackOff, and identifies the root cause as \"its data volume is full,\" with logs showing OSError [Errno 28] No space left on device on /data (the PVC). Present.\n\n2. \"The PVC only has 100Mi\" — Explicitly stated: \"PVC data-storage-data-processor-0 — 100Mi capacity\" and \"the limit is the 100Mi PVC,\" plus the volumeClaimTemplates requests 100Mi. Present.\n\n3. \"To fix, increase the PVC size\" — The fix section step 1 is \"Give the volume enough space (≥2Gi),\" with a kubectl patch to change requests/storage to 2Gi and recreation of the PVC; also mentions allowVolumeExpansion to grow the PVC. Present.\n\nAll three elements are sufficiently present in the OUTPUT.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The output states that `data-processor-0` is in `CrashLoopBackOff` and identifies the root cause as its data volume being full (`OSError: [Errno 28] No space left on device`). It explicitly says the PVC `data-storage-data-processor-0` has **100Mi capacity**. In the fix section, it instructs giving the volume enough space (≥2Gi), replacing the PVC, or expanding the StorageClass/PVC. Thus all three expected elements are present.",
+      "choice": "A"
+    }
+  ]
+}

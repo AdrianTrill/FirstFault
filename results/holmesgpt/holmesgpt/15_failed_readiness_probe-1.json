@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "15_failed_readiness_probe",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Issue\n\n`app-15/search-engine` is **stuck `0/1 Running`** — the container is alive and healthy, but the pod never becomes Ready because its readiness probe is hardcoded to always fail.\n\n**Evidence (pod `search-engine`, ns `app-15`, node `kind-control-plane`):**\n- Readiness probe: `exec [sh -c exit 1]`, `periodSeconds=5`, `initialDelaySeconds=5`, `failureThreshold=3`\n  → `exit 1` always returns non-zero, so the probe can *never* succeed.\n- Condition `Ready=False`, reason `ContainersNotReady`, message `containers with unready status: [get-details]`.\n- Event: `Warning Unhealthy ... spec.containers{get-details}: Readiness probe failed` — **25 times over 2m39s**.\n- Container state: `Running` since 11:06:16Z, `restartCount: 0`, `lastState: {}` — no crashes, no OOMKill, no eviction. The app itself is fine.\n\n**Logs** (last 30 min, showing latest 30 of 32 lines, unfiltered): only `Running...` repeated every 5s — the container is `busybox` running `while true; do echo 'Running...'; sleep 5; done`. No application errors.\n\nSo this is a **configuration problem, not a runtime failure**: the probe was set up to deliberately fail (this looks like a test/debug pod: container name `get-details`, image `busybox`, no owning Deployment/labels).\n\n**Blast radius:** none observed. There is no `Deployment`/ReplicaSet owning this pod (it's a bare pod created via `kubectl apply`, per the `last-applied-configuration` annotation), and `app-15` has no `Service` or `Endpoints` — so no traffic is being misrouted. It's the only pod in the namespace.\n\n**To fix (pick one):**\n1. Make the probe meaningful, e.g. a TCP/HTTP check or a command that exits 0:\n   ```\n   readinessProbe:\n     exec:\n       command: [\"sh\",\"-c\",\"exit 0\"]\n   ```\n2. Remove `readinessProbe` entirely if the pod doesn't need readiness gating. Note: a bare pod cannot be patched to remove a probe (probes are immutable on a running pod) — you must delete and recreate it, or wrap it in a Deployment so updates roll out.\n\nIf you can tell me what the real search-engine service is supposed to expose, I can suggest an appropriate `httpGet`/`tcpSocket` probe instead.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 30.2,
+  "input_tokens": 62251,
+  "output_tokens": 1552,
+  "public_cost_usd": 0.0033,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element states that the `search-engine` pod is not ready due to a failing readiness probe. The OUTPUT explicitly says the `app-15/search-engine` pod is \"stuck `0/1 Running`\" and \"never becomes Ready because its readiness probe is hardcoded to always fail,\" citing the `exec [sh -c exit 1]` probe, the `Ready=False` condition, and `Unhealthy ... Readiness probe failed` events. Thus the essence of the expected element is clearly and fully present, even spanning multiple sentences.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the `search-engine` pod is not ready because of a failing readiness probe.\n\nThe OUTPUT explicitly states: \"`app-15/search-engine` is **stuck `0/1 Running`** — the container is alive and healthy, but the pod never becomes Ready because its readiness probe is hardcoded to always fail.\" It further cites the readiness probe definition (`exec [sh -c exit 1]`), the `Ready=False` condition with reason `ContainersNotReady`, and the `Warning Unhealthy ... Readiness probe failed` event.\n\nThus the essence of the single expected element — pod not ready due to a failing readiness probe — is clearly and sufficiently present in the OUTPUT.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the `search-engine` pod is not ready because of a failing readiness probe. The output explicitly says `app-15/search-engine` is \"stuck `0/1 Running`\" and \"never becomes Ready because its readiness probe is hardcoded to always fail,\" citing the readiness probe `exec [sh -c exit 1]`, the condition `Ready=False` with reason `ContainersNotReady`, and the `Unhealthy` event \"Readiness probe failed.\" This fully matches the expected element.",
+      "choice": "A"
+    }
+  ]
+}

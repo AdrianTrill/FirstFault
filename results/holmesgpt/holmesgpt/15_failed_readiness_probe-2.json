@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "15_failed_readiness_probe",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`search-engine` in namespace `app-15` is **Running but permanently NotReady** because its readiness probe is hardcoded to always fail.\n\n```yaml\nReadiness:  exec [sh -c exit 1]  delay=5s timeout=1s period=5s #success=1 #failure=3\n```\n\n`sh -c exit 1` returns exit code 1 on every single execution, so the probe can never succeed.\n\n**Evidence:**\n- Pod conditions: `Ready: False`, `ContainersReady: False`, container `get-details` `Ready: False`, `Restart Count: 0`\n- Kubelet events: `Warning Unhealthy 42s (x25 over 2m39s) spec.containers{get-details}: Readiness probe failed:` — 25 consecutive failures since pod start at 13:06:14\n- Logs (last 1 hour, all 34 lines, no filter) are only `Running...` from the `while true; do echo 'Running...'; sleep 5; done` loop — **the app container itself is healthy and produces no errors**. The probe is the only failure.\n\nThe problem is purely a misconfigured probe, not an application fault. Since `#failure=3` at `period=5s`, the pod was marked NotReady ~20s after start and has stayed that way.\n\n## Impact\n\n- No Service or Endpoints exist in `app-15` (checked `svc,endpoints`), so no traffic impact is observable right now.\n- The pod also has **no labels** (`Labels: <none>`) and is a bare pod (`Controlled By` absent) — so even if a Service were created it could not select this pod.\n\n## How to fix\n\nThe probe command needs to actually test the service. E.g. if it listens on 8080:\n\n```yaml\nreadinessProbe:\n  httpGet:\n    path: /healthz\n    port: 8080\n  periodSeconds: 5\n  failureThreshold: 3\n```\n\nor, keeping exec form, something like `exec: [\"sh\",\"-c\",\"wget -qO- http://localhost:8080/healthz || exit 1\"]`. Since this is a bare pod, edit it in place (`kubectl edit pod search-engine -n app-15`) or recreate it from a corrected manifest.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 29.0,
+  "input_tokens": 45039,
+  "output_tokens": 1607,
+  "public_cost_usd": 0.003,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The EXPECTED ELEMENTS list contains a single element: the `search-engine` pod is not ready due to a failing readiness probe. The OUTPUT explicitly states \"`search-engine` in namespace `app-15` is **Running but permanently NotReady** because its readiness probe is hardcoded to always fail,\" and reinforces this with probe details (`Readiness: exec [sh -c exit 1]`, exit code 1 every time), pod conditions (`Ready: False`, `ContainersReady: False`), and events showing repeated \"Readiness probe failed\" warnings. Thus the essence of the element — a NotReady search-engine pod caused by a failing readiness probe — is clearly and fully present. Since there is only one element and it is present, choice A applies.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT explicitly diagnoses the root cause as: \"`search-engine` in namespace `app-15` is **Running but permanently NotReady** because its readiness probe is hardcoded to always fail,\" and backs it up with evidence of readiness probe failures (`Warning Unhealthy ... Readiness probe failed`), `Ready: False`, and recommends fixing the readinessProbe configuration. This directly matches the single expected element: the search-engine pod is not ready due to a failing readiness probe. All elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the `search-engine` pod is not ready due to a failing readiness probe. The OUTPUT explicitly says: \"`search-engine` in namespace `app-15` is **Running but permanently NotReady** because its readiness probe is hardcoded to always fail,\" and supports this with evidence of `Ready: False`, repeated \"Readiness probe failed\" kubelet events, and an `exec [sh -c exit 1]` probe. This matches the expected element's essence fully.",
+      "choice": "A"
+    }
+  ]
+}

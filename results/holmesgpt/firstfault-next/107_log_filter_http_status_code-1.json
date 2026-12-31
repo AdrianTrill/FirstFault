@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-next",
+  "incident": "107_log_filter_http_status_code",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "NOTHING IN THIS CLUSTER IS TO BLAME\n\n  Everything recorded in this cluster is healthy: the api-server Deployment and pod are\n  Available/Ready with 0 restarts (objects:24, objects:44), the node is Ready with no pressure\n  (objects:43), Calico brings the pod endpoint up (logs:109) and coredns is 2/2 Ready (objects:49,\n  objects:50). The only failure is POST /api/reports/generate returning 503 after exactly 30000ms\n  while all other endpoints return 200 in ~45ms (logs:5, logs:41, logs:66): the api-server is\n  waiting on an upstream \"report service\" that never responds (logs:21, logs:63). No recorded object\n  represents that service - the only Services are kubernetes, kube-dns, metrics-server, calico-typha\n  and calico-kube-controllers-metrics (objects:68-72) and there is no Deployment or Pod for a report\n  service (objects:24-33, objects:44-58) - so the cause lies outside this cluster.\n\n  Evidence\n    [objects:24] app-107/Deployment/api-server as it was at 18:25:09\n    [objects:44] app-107/Pod/api-server-68bb8f5859-cfvxl as it was at 18:25:09\n    [objects:43] cluster/Node/kind-control-plane as it was at 18:25:09\n    [logs:109] 18:20:53 calico-node logged: 2026-12-30 18:20:53.586 [INFO][73]\n    felix/status_combiner.go 95: Endpoint up for at least one IP version\n    id=types.WorkloadEndpointID{OrchestratorId:\"k8s\", WorkloadId:\"app-107/api-\n    server-68bb8f5859-cfvxl\", Endpoin...\n    [objects:49] kube-system/Pod/coredns-7d764666f9-6kb8n as it was at 18:25:09\n    [objects:50] kube-system/Pod/coredns-7d764666f9-sz2nj as it was at 18:25:09\n    [logs:5] 18:20:53 api-server logged: 2026-12-30T18:20:53.886510+00:00.005Z [ERROR] \"POST\n    /api/reports/generate HTTP/1.1\" 503 30001ms - Service timeout after 30s\n    [logs:41] 18:20:53 api-server logged: 2026-12-30T18:20:53.886510+00:00.041Z [ERROR] \"POST\n    /api/reports/generate HTTP/1.1\" 503 30000ms - Upstream timeout: report service overloaded\n    [logs:66] 18:20:53 api-server logged: 2026-12-30T18:20:53.886510+00:00.073Z [INFO] Other\n    endpoints operating normally with avg response time 45ms\n    [logs:21] 18:20:53 api-server logged: 2026-12-30T18:20:53.886510+00:00.021Z [ERROR] \"POST\n    /api/reports/generate HTTP/1.1\" 503 30002ms - Gateway timeout - upstream service not responding\n    [logs:63] 18:20:53 api-server logged: 2026-12-30T18:20:53.886510+00:00.070Z [WARN] Report\n    generation service experiencing high latency\n    [objects:68] calico-system/Service/calico-kube-controllers-metrics as it was at 18:25:09\n\nNOT THE CAUSE\n\n  app-107/Deployment/api-server (symptom)\n    Its pod is Running/Ready with 0 restarts (objects:44) and every other endpoint returns 200 in\n    ~45ms (logs:66); only POST /api/reports/generate returns 503, and only after exactly 30000ms\n    waiting on an upstream (logs:41, logs:65). It is the victim of the upstream timeout, not its\n    cause.\n\n  app-107/Secret/api-server-app (unrelated)\n    It is just the mounted /app code volume (objects:24); the container started and served traffic\n    from it with no mount or secret error (events:4-6, objects:44) and no recorded row shows a bad\n    value in it.\n\n  kube-system/Deployment/coredns (unrelated)\n    Both coredns pods are Running and Ready with a standard Corefile (objects:28, objects:49,\n    objects:50) and no log row records any DNS/resolution error; the failing calls hang for 30s\n    instead of failing fast, and in-cluster names work (logs:66).\n\n  calico-system/DaemonSet/calico-node (unrelated)\n    The api-server endpoint was down only ~100ms during pod creation and was already up at\n    18:20:53.561 (logs:88, logs:107, logs:109), before the 503 lines at 18:20:53.887, and the app\n    answered other requests in 45ms at that same instant (logs:1, logs:66).\n\n  cluster/Node/kind-control-plane (unrelated)\n    Node conditions show Ready=True with no MemoryPressure, DiskPressure or PIDPressure\n    (objects:43), and the pod was scheduled and started normally (events:2-6, objects:44).\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 32,
+  "seconds": 113.7,
+  "input_tokens": 1108451,
+  "output_tokens": 22278,
+  "public_cost_usd": 0.0275,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element states that 503 status codes occur on the /api/reports/generate endpoint when requests exceed 30 seconds. The OUTPUT explicitly says \"The only failure is POST /api/reports/generate returning 503 after exactly 30000ms\" and cites logs such as \"POST /api/reports/generate HTTP/1.1\" 503 30001ms - Service timeout after 30s, 503 30000ms - Upstream timeout, and 503 30002ms - Gateway timeout. Thus the essence of the expected element is clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires that 503 status codes occur on the /api/reports/generate endpoint when requests take longer than 30 seconds. The OUTPUT explicitly states: \"The only failure is POST /api/reports/generate returning 503 after exactly 30000ms while all other endpoints return 200 in ~45ms\" and cites log entries showing `\"POST /api/reports/generate HTTP/1.1\" 503 30001ms - Service timeout after 30s` and `503 30000ms - Upstream timeout`. It also restates in the \"NOT THE CAUSE\" section: \"only POST /api/reports/generate returns 503, and only after exactly 30000ms waiting on an upstream.\" Thus the essence of the expected element — 503 responses on /api/reports/generate tied to >30s request duration — is clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that 503 status codes occur on the /api/reports/generate endpoint when requests take longer than 30 seconds. The OUTPUT explicitly reports \"POST /api/reports/generate returning 503 after exactly 30000ms\" and cites log lines such as '\"POST /api/reports/generate HTTP/1.1\" 503 30001ms - Service timeout after 30s' and '503 30000ms - Upstream timeout'. Thus the essence of the expected element (503 on /api/reports/generate tied to ~30s timeout) is fully present.",
+      "choice": "A"
+    }
+  ]
+}

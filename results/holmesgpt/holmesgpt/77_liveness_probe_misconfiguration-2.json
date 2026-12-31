@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "77_liveness_probe_misconfiguration",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root Cause\n\n`web-app` in `namespace-77` is being killed by its own **liveness probe pointing at a port nothing listens on**.\n\nDeployment probe spec:\n```json\nlivenessProbe:  { httpGet: { path: \"/healthz\", port: 8080 }, initialDelaySeconds: 10, periodSeconds: 5, failureThreshold: 3 }\nreadinessProbe: { httpGet: { path: \"/\",        port: 80   }, initialDelaySeconds: 5,  periodSeconds: 5, failureThreshold: 3 }\nports:          [ { containerPort: 80, protocol: \"TCP\" } ]\n```\n\n- Container runs `nginx:alpine` (nginx/1.31.11) with the **default config** — it listens on port **80** only (`Enabled listen on IPv6 in /etc/nginx/conf.d/default.conf`). There is no ConfigMap in the namespace (`kube-root-ca.crt` is the only one) and no volume mount that would add a server on 8080 or a `/healthz` location.\n- So every liveness check is refused: `Liveness probe failed: Get \"http://10.244.82.44:8080/healthz\": dial tcp 10.244.82.44:8080: connect: connection refused` — **18 occurrences in 3m36s**.\n- After 3 consecutive failures (10s delay + 3×5s ≈ 20–25s after start), kubelet kills it: `Container web-app failed liveness probe, will be restarted` — **6 times in 3m27s**, then `BackOff restarting failed container web-app ... in pod web-app-65fdf68f87-mtlzx_namespace-77`.\n- Confirmed in the logs (last 1 hour, all 86 lines shown, current + previous container): nginx starts cleanly, serves `GET / HTTP/1.1 200`, then gets `signal 3 (SIGQUIT) received, shutting down` → workers exit code 0. Container `Last State: Terminated, Reason: Completed, Exit Code: 0` — **not a crash, not OOMKilled**; the 64Mi memory limit is being respected.\n- Readiness probe (`:80/`) succeeds after startup (200s in logs), so the image itself is healthy; only the liveness probe is misconfigured.\n\nRestart count: 5, pod `web-app-65fdf68f87-mtlzx` currently `CrashLoopBackOff` / `Ready: False`, restarts since pod start `2026-12-30T20:14:04Z`.\n\n## How to fix\n\nPick one (all in `namespace-77`, Deployment `web-app`):\n\n1. **Correct the liveness probe to the port nginx actually serves** (fastest):\n   ```\n   livenessProbe.httpGet.port: 80\n   livenessProbe.httpGet.path: /\n   ```\n2. Or add a real health endpoint: mount a ConfigMap with a `location = /healthz { return 200; }` block — but note nginx must then also listen on 8080 for the current probe to pass.\n3. Also consider bumping `initialDelaySeconds` to ≥15s so the probe doesn't race startup.\n\nNote: even with port 80, path `/healthz` will return **404** from default nginx, which `httpGet` counts as a failure — so path and port must both be changed (option 1).\n\nI only looked at `web-app`; I did not check for other workloads in the cluster that may share this misconfigured probe template.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 79.0,
+  "input_tokens": 50649,
+  "output_tokens": 2106,
+  "public_cost_usd": 0.0038,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element requires the OUTPUT to identify that the web app keeps restarting because the liveness probe targets the wrong port 8080 instead of port 80 where nginx listens. The OUTPUT explicitly states: (1) `web-app` is \"being killed by its own liveness probe pointing at a port nothing listens on,\" with livenessProbe port 8080; (2) the container runs `nginx:alpine` with default config and \"listens on port 80 only\"; (3) every liveness check is refused on 10.244.82.44:8080 causing kubelet to kill and restart the container repeatedly (restarts, CrashLoopBackOff); (4) the fix is to \"Correct the liveness probe to the port nginx actually serves ... livenessProbe.httpGet.port: 80\". Thus the restart-due-to-misconfigured-liveness-probe-port (8080 vs 80/nginx) essence is fully and clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the web app keeps restarting because its liveness probe targets port 8080 while nginx actually listens on port 80. The output explicitly identifies this as the root cause: it quotes the Deployment probe spec showing `livenessProbe` on port 8080 and `containerPort` 80, notes that `nginx:alpine` with default config listens only on port 80, cites the repeated `Liveness probe failed: ... :8080/healthz ... connection refused` errors and subsequent kubelet restarts (`Container web-app failed liveness probe, will be restarted`), and explicitly recommends fixing the liveness probe port to 80 (and the path to `/`). This fully captures the essence of the expected element.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT identifies the root cause as the web-app being killed by its liveness probe configured on port 8080, while nginx (default config) listens only on port 80. It explicitly quotes the liveness probe at port 8080, the readiness probe at port 80, notes \"connection refused\" on 8080, repeated restarts/BackOff, and recommends fixing the liveness probe port to 80. This fully captures the expected element.",
+      "choice": "A"
+    }
+  ]
+}

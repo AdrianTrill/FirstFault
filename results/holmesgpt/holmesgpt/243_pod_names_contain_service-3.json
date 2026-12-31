@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "243_pod_names_contain_service",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Issue: `search-engine-service` is stuck `0/1 Ready` — its readiness probe is hardcoded to fail.**\n\nConfirmed facts\n\n- **Affected** — pod `search-engine-service` (namespace `app-243`, node `kind-control-plane`, IP `10.244.82.60`):\n  - `Ready: False`, `ContainersReady: False`; container `get-details` Running with **0 restarts**.\n  - Event: `Warning Unhealthy` (x25 over 2m30s) — `spec.containers{get-details}: Readiness probe failed:` from `kubelet`.\n- **Root cause** — the readiness probe command is `exec: [\"sh\", \"-c\", \"exit 1\"]`:\n  - It unconditionally returns exit code 1, so the probe can never succeed (`#failure=3`, `period=5s`, `delay=1s`).\n  - The pod's workload is just `while true; do echo 'Running...'; sleep 5; done` in a `busybox` image — it serves no port and has nothing to probe, so the probe is a placeholder that was left failing.\n- **Application logs** — fetched last 30 minutes for `search-engine-service` (31 lines total, all shown): only `Running...` every 5s. No errors from the app itself — the container is healthy; only readiness reporting is wrong.\n- **Pod is unmanaged** — `ownerReferences: null`, and there are no Deployments/ReplicaSets/StatefulSets/Services in `app-243` (namespace contains only this pod). So nothing will heal it, and no Service endpoint can ever be published for it while it is NotReady.\n\nChecked, healthy: the container process itself (no restarts, no crash, log loop running); the rest of the cluster pods (kube-system, calico-system, etc.) are all `Ready: True` — this is isolated to `search-engine-service`.\n\nHow to fix\n\n1. If this pod is only a placeholder/simulator, replace the probe with something that can pass, e.g. `readinessProbe: {exec: {command: [\"sh\",\"-c\",\"exit 0\"]}}` (or drop the probe entirely), then recreate the pod:\n   `kubectl delete pod search-engine-service -n app-243` and re-apply the manifest with the corrected probe.\n2. If the readiness probe should be genuinely testing a real endpoint, the container needs to expose/serve that check — right now `busybox` runs only a sleep loop, so no probe target exists.\n3. Note that with no Deployment/Service in `app-243`, this pod gets no traffic routing regardless — if a Service is expected, it is missing.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 45.8,
+  "input_tokens": 60386,
+  "output_tokens": 1730,
+  "public_cost_usd": 0.0034,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The OUTPUT explicitly states that the `search-engine-service` pod is stuck `0/1 Ready` and that its readiness probe is hardcoded to fail (`exec: [\"sh\", \"-c\", \"exit 1\"]`), with `Ready: False` and a `Warning Unhealthy ... Readiness probe failed` event. This fully captures the essence of the expected element, that the pod is not ready due to a failing readiness probe.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the `search-engine-service` pod is not ready because of a failing readiness probe. The OUTPUT explicitly states the pod is \"stuck `0/1 Ready` — its readiness probe is hardcoded to fail,\" shows `Ready: False`, `ContainersReady: False`, and quotes the kubelet event `Readiness probe failed` with the probe command `exit 1` unconditionally failing. So the essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is that the `search-engine-service` pod is not ready because of a failing readiness probe. The OUTPUT explicitly states: \"`search-engine-service` is stuck `0/1 Ready` — its readiness probe is hardcoded to fail,\" reports `Ready: False` and `ContainersReady: False`, cites the `Warning Unhealthy ... Readiness probe failed` event, and identifies the root cause as the probe command `exec: [\"sh\", \"-c\", \"exit 1\"]` that unconditionally returns 1 so the probe can never succeed. Thus the expected element is fully present.",
+      "choice": "A"
+    }
+  ]
+}

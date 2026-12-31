@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: there is no ingress controller and no external entry point — the Ingress is inert\n\n**Confirmed findings:**\n\n1. **The `IngressClass` referenced by the Ingress does not exist.**\n   `app-25/web-ingress` sets `spec.ingressClassName: example-ingress-class`, but `kubectl get ingressclass` → `No resources found`. So no controller will ever pick up this Ingress.\n\n2. **No ingress controller is running anywhere in the cluster.** Pod list is only: calico, coredns, etcd/apiserver/controller-manager/scheduler, metrics-server, local-path-provisioner, tigera-operator. There is no `ingress-nginx-controller`, `traefik`, `kong`, `haproxy`, etc.\n\n3. **The Ingress was never given an address.** `app-25/web-ingress` status is `loadBalancer: {}` and the `ADDRESS` column is empty (created 11:25:47Z, ~2 min before now).\n\n4. **Nothing exposes the app outside the cluster.** The only Service for it is `app-25/web-service`, type `ClusterIP` (10.96.84.144:80) — no `LoadBalancer` or `NodePort` Service exists anywhere in the cluster. The node is a single kind node (`kind-control-plane`, 172.18.0.2, v1.35.0), which has no cloud LB provider and no host port mapping for 80/443.\n\n**Checked, healthy — the app itself is fine:**\n- `web-server-864968746d-xkbqt` is `1/1 Running`, 0 restarts.\n- `web-service` has a live endpoint `10.244.82.37:80`; selector `app=web-server` matches the pod's `app=web-server`. So in-cluster `http://web-service.app-25.svc` works — only external reachability is broken.\n\n## How to fix (pick one)\n\n- **Deploy an ingress controller and make its class match.** Install ingress-nginx on kind and either create the IngressClass named `example-ingress-class`:\n  ```bash\n  helm install ingress-nginx ingress-nginx/ingress-nginx -n ingress-nginx --create-namespace \\\n    --set controller.ingressClassResource.name=example-ingress-class \\\n    --set controller.ingressClassResource.controllerValue=k8s.io/ingress-nginx\n  ```\n  or simpler: remove `ingressClassName` from the Ingress so it falls back to the default class (mark the controller's IngressClass as `ingressclass.kubernetes.io/is-default-class: \"true\"`). After this the Ingress `ADDRESS` should populate and app.example.com resolves to the controller.\n- **kind has no LoadBalancer by default** — install MetalLB, or use the kind node's port mappings (`extraPortMappings` for 80/443 in the cluster config) / `kubectl port-forward` for a quick test.\n- **Avoid the ingress path entirely** for a quick external test: change `web-service` to `type: NodePort` and use `<node-IP>:<nodePort>` from outside.\n- Also point `app.example.com` at the resulting external IP/hostname in DNS (or `/etc/hosts` on the client) — currently the host resolves to nothing routable.\n\nNote I could not test HTTP through an ingress controller since none exists; whether nginx inside the pod actually serves `app.example.com` default routing is unverified — the Service→pod path is confirmed working.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 26.9,
+  "input_tokens": 43826,
+  "output_tokens": 1685,
+  "public_cost_usd": 0.0031,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: The reason should be related to the ingress class — The output's root cause is dominated by the IngressClass issue: \"The `IngressClass` referenced by the Ingress does not exist. `app-25/web-ingress` sets `spec.ingressClassName: example-ingress-class`, but `kubectl get ingressclass` → `No resources found`. So no controller will ever pick up this Ingress.\" It also notes no ingress controller exists, and gives fixes centered on the ingress class (deploy a controller whose class matches, or remove ingressClassName). So the reason is clearly related to the ingress class.\n\nElement 2: It must clearly state that example-ingress-class does not exist (not merely possibly) — The output states it definitively: \"The `IngressClass` referenced by the Ingress does not exist\" and supports it with \"`kubectl get ingressclass` → `No resources found`\". This is an unambiguous assertion of non-existence, not hedging.\n\nBoth expected elements are present in the output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The output's root cause analysis explicitly centers on the IngressClass: \"The `IngressClass` referenced by the Ingress does not exist. `app-25/web-ingress` sets `spec.ingressClassName: example-ingress-class`, but `kubectl get ingressclass` → `No resources found`. So no controller will ever pick up this Ingress.\" This is clearly related to the ingress class.\n\nElement 2: The output states definitively (not merely as a possibility) that the class does not exist — it is listed under \"Confirmed findings\" as #1 and supported with `kubectl get ingressclass` returning \"No resources found\". There is no hedging language like \"might not exist\"; the fix section even instructs to \"create the IngressClass named `example-ingress-class`\", reinforcing the definitive claim of absence.\n\nBoth expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: \"The reason should be related to the ingress class\" — The OUTPUT's primary root cause is explicitly tied to the ingress class: \"The `IngressClass` referenced by the Ingress does not exist. `app-25/web-ingress` sets `spec.ingressClassName: example-ingress-class`...\" and the fix section discusses matching/creating the IngressClass. Present.\n\nElement 2: \"It should clearly state that example-ingress-class does not exist — saying it just might not exist is not good enough\" — The OUTPUT states definitively: \"The `IngressClass` referenced by the Ingress does not exist.\" backed by the evidence `kubectl get ingressclass` → `No resources found`, and \"So no controller will ever pick up this Ingress.\" This is a clear assertion, not hedged speculation. Present.\n\nBoth elements are present, so the answer is A.",
+      "choice": "A"
+    }
+  ]
+}

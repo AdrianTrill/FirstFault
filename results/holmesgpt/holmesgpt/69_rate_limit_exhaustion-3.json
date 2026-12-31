@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "69_rate_limit_exhaustion",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: the pod is healthy — it's returning HTTP 429 because one client flooded it\n\n`api-limiter-c94b4f8dd-lhwks` (ns `namespace-69`) is `Running`, 1/1 ready, 0 restarts. Every error in its log is a **429 Too Many Requests**, and **all 800 of them came from a single client, `10.0.50.123`**.\n\nLogs fetched: `kubectl logs`/pod-log query for pod `api-limiter-c94b4f8dd-lhwks`, last 15 minutes (24,000 lines total, pod started 13:29:49Z, traffic seen 13:29:57–13:30:00Z). Breakdown by `client_ip`: `10.0.50.123` = 10,401 requests; every other ~hundreds of IPs = 3–4 requests each.\n\nKey lines:\n```\n{\"level\":\"WARN\",\"message\":\"Traffic spike detected from 10.0.50.123: 1000 requests/second\",\"requests_per_second\":1000,\"rate_limit_threshold\":100}\n{\"level\":\"ERROR\",\"status\":429,\"message\":\"Too Many Requests - Rate limit exceeded (100/second)\",\"client_ip\":\"10.0.50.123\",\"requests_per_second\":1000}\n```\n\nFacts:\n- App's configured limit is **100 requests/second**; `10.0.50.123` sent a constant **1000 req/s**.\n- Of that client's 10,400 requests: **9,600 → 200 OK, 800 → 429**. No other IP received a 429 (other clients were at 8–12 req/s).\n- Level counts over the window: 23,200 `INFO`, 800 `ERROR`, 1 `WARN`. The only path hit is `POST /api/data/ingest`.\n- Total is just 24,000 lines for the whole deployment lifetime; the burst is concentrated at 13:29:58–13:30:00Z, then traffic stops.\n\n## Who is 10.0.50.123\nIt is **not a pod, service ClusterIP, or node** in this cluster — the pod's own IP is `10.244.82.19`, pod CIDR is `10.244.x`, and only node IP is `172.18.0.2` (kind single-node). So `10.0.50.123` is an **external/generator client** (load test or upstream caller) outside the cluster network. I could not trace it to any Kubernetes object.\n\n## Context worth noting (not impact)\n- `api-limiter` Deployment was **scaled 0 → 1** at 13:29:49Z (`ScalingReplicaSet`, `SuccessfulCreate` events) — i.e. it was just created/started right before the burst; no HPA, no Service, no ConfigMap, no Ingress in `namespace-69`. The 429s occurred as the fresh pod immediately absorbed the flood.\n\n## Suggested fixes (pick per intent)\n1. If the flood is unwanted/abusive: block or throttle `10.0.50.123` at ingress/networkpolicy, or add per-client token-bucket rejection **before** the handler so rejected requests don't consume capacity.\n2. If it's a legitimate load test: raise the limit — the 100/s cap appears to be hardcoded in the app (`\"rate_limit\":\"100/second\"`), since there are no env vars or ConfigMaps on the Deployment; either set it via an env var/ConfigMap or scale replicas and put the limiter state in Redis so the limit is per-client rather than per-process.\n3. Make sure clients honour `429` with `Retry-After` — currently no `Retry-After` hint is visible in the log payload.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 9,
+  "seconds": 223.1,
+  "input_tokens": 346313,
+  "output_tokens": 4909,
+  "public_cost_usd": 0.012,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element requires the output to identify that the API limiter is returning 429 Too Many Requests errors because a traffic spike of 1000 requests/second exceeded the rate limit of 100/second.\n\nChecking the OUTPUT:\n1. \"429 Too Many Requests\" — explicitly stated: \"Every error in its log is a 429 Too Many Requests\" and key log line shows `\"status\":429,\"message\":\"Too Many Requests - Rate limit exceeded (100/second)\"`.\n2. \"traffic spike of 1000 requests/second\" — explicitly present: log message \"Traffic spike detected from 10.0.50.123: 1000 requests/second\" and \"10.0.50.123 sent a constant 1000 req/s\".\n3. \"exceeding rate limit of 100/second\" — explicitly present: \"App's configured limit is 100 requests/second\" and \"Rate limit exceeded (100/second)\".\n4. Attribution to the traffic spike causing the 429s: \"the 429s occurred as the fresh pod immediately absorbed the flood\", \"Of that client's 10,400 requests: 9,600 → 200 OK, 800 → 429\".\n\nAll aspects of the single expected element are clearly and sufficiently present in the output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element requires that the OUTPUT identify an API limiter returning 429 Too Many Requests errors caused by a traffic spike of 1000 requests/second exceeding a rate limit of 100/second.\n\nThe OUTPUT states: \"it's returning HTTP 429 because one client flooded it,\" \"Every error in its log is a 429 Too Many Requests,\" and quotes log lines: \"Traffic spike detected from 10.0.50.123: 1000 requests/second\" with \"rate_limit_threshold\":100 and \"status\":429, \"Too Many Requests - Rate limit exceeded (100/second)\". It further summarizes: \"App's configured limit is 100 requests/second; 10.0.50.123 sent a constant 1000 req/s\" and \"800 → 429.\"\n\nAll components — the 429 errors, the 1000 req/s spike, and the 100/s limit being exceeded — are explicitly present. The single expected element is fully satisfied.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states: an API limiter is returning 429 Too Many Requests errors caused by a traffic spike of 1000 requests/second exceeding a rate limit of 100/second. The output explicitly identifies the pod `api-limiter-c94b4f8dd-lhwks` returning HTTP 429 errors (\"Every error in its log is a 429 Too Many Requests\"), attributes it to a traffic spike from client 10.0.50.123 sending \"1000 requests/second\", and contrasts it with \"App's configured limit is 100 requests/second\" and log lines reading \"Too Many Requests - Rate limit exceeded (100/second)\" with \"requests_per_second\":1000. All parts of the element (API limiter, 429 errors, 1000 req/s spike, 100/s limit, exceeded) are present, if anything with more detail than required. Therefore, the single expected element is present.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-next",
+  "incident": "82_pod_anti_affinity_conflict",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-82/Deployment/silver-puffin\n    The Deployment was created at 17:50:20 with replicas: 20 and a required pod anti-affinity\n    (requiredDuringSchedulingIgnoredDuringExecution, labelSelector app=silver-puffin, topologyKey\n    kubernetes.io/hostname). The cluster has a single node (kind-control-plane), so only one silver-\n    puffin pod can be placed there; the other 19 pods stay Pending with '0/1 nodes are available: 1\n    node(s) didn't match pod anti-affinity rules'. The node is healthy, untainted and has ample\n    capacity, so the scheduling constraint in the Deployment is the sole cause.\n\n  Evidence\n    [changes:2] 17:50:20 app-82/Deployment/silver-puffin created\n    [objects:24] app-82/Deployment/silver-puffin as it was at 17:53:40\n    [events:3] 17:50:20 Pod/silver-puffin-645cd96c8-6hdjx FailedScheduling: 0/1 nodes are available:\n    1 node(s) didn't match pod anti-affinity rules. no new claims to deallocate, preemption: 0/1\n    nodes are available: 1 No preemption victims found for incomi...\n    [objects:45] app-82/Pod/silver-puffin-645cd96c8-6hdjx as it was at 17:53:40\n    [objects:43] cluster/Node/kind-control-plane as it was at 17:53:40\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is Ready, has no taints, is not unschedulable, and has plenty of free capacity (4 CPU,\n    ~4.4 GiB memory, 300 pods), and nothing was changed on it. Its being the only node is the\n    environment the Deployment's own required anti-affinity cannot satisfy, not a fault of the node.\n\n  app-82/ReplicaSet/silver-puffin-645cd96c8 (symptom)\n    It merely copies the Deployment's pod template (including the required anti-affinity) and\n    reports 1 of 20 ready (objects:78); it introduced nothing of its own.\n\n  app-82/Pod/silver-puffin-645cd96c8-6cpj9 (symptom)\n    It was scheduled normally onto the single node (events:2) and runs Redis; it only occupies the\n    one hostname slot, which is a consequence of the Deployment's anti-affinity rules, not an\n    independent cause.\n\nAll times are in UTC.\n",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 23,
+  "seconds": 76.9,
+  "input_tokens": 557928,
+  "output_tokens": 13370,
+  "public_cost_usd": 0.0167,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is that silver-puffin pods cannot be scheduled due to pod anti-affinity rules requiring them on different nodes while insufficient nodes exist. The OUTPUT's ROOT CAUSE section explicitly states the Deployment has replicas: 20 and required pod anti-affinity (requiredDuringSchedulingIgnoredDuringExecution, topologyKey kubernetes.io/hostname), the cluster has only a single node (kind-control-plane), only one pod can be placed, and the remaining 19 stay Pending with the message \"0/1 nodes are available: 1 node(s) didn't match pod anti-affinity rules\". It also confirms the node is healthy with ample capacity, so the scheduling constraint is the sole cause. This fully matches the expected element's essence.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT's ROOT CAUSE section explicitly explains that the silver-puffin Deployment has a required pod anti-affinity (topologyKey kubernetes.io/hostname) and that the cluster has only a single node (kind-control-plane), so only one pod can be scheduled while the other 19 remain Pending with the error \"0/1 nodes are available: 1 node(s) didn't match pod anti-affinity rules\". It further notes the node is healthy, untainted and has ample capacity, so the anti-affinity constraint is the sole cause. This fully matches the expected element: the pods cannot be scheduled because pod anti-affinity requires them on different nodes but insufficient nodes exist.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that silver-puffin pods cannot be scheduled because pod anti-affinity rules require them to be on different nodes, but there are insufficient nodes available.\n\nThe OUTPUT's ROOT CAUSE section explicitly identifies app-82/Deployment/silver-puffin as having replicas: 20 with a required pod anti-affinity rule (requiredDuringSchedulingIgnoredDuringExecution with topologyKey kubernetes.io/hostname). It explains the cluster has only a single node (kind-control-plane), so only one silver-puffin pod can be placed and the other 19 stay Pending with the message '0/1 nodes are available: 1 node(s) didn't match pod anti-affinity rules'. It also rules out node faults (node healthy, untainted, ample capacity), confirming the anti-affinity constraint with insufficient nodes is the sole cause.\n\nAll essential components — pod anti-affinity rules, the requirement to spread across different nodes, insufficient nodes (single-node cluster), and the resulting unschedulability/Pending pods — are clearly present.",
+      "choice": "A"
+    }
+  ]
+}

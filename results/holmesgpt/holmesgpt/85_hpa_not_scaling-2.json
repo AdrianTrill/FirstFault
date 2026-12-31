@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "85_hpa_not_scaling",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause: HPA can't compute CPU utilization — the container has no CPU request\n\n**Confirmed facts:**\n\nThe HPA `namespace-85/golden-eagle-hpa` (autoscaling/v2, target `Deployment/golden-eagle`, min 1 / max 5, target CPU utilization 50%) is **not scaling because it cannot compute a utilization value**:\n\n```\nScalingActive  False  FailedGetResourceMetric\n\"the HPA was unable to compute the replica count: failed to get cpu utilization:\n missing request for cpu in container golden-eagle of Pod golden-eagle-694cfb9d46-wpwrv\"\n```\n\n- `Deployment/golden-eagle` → container `golden-eagle` (image `busybox`) has `resources: {}` — **no requests and no limits at all**.\n- Utilization-based HPA metrics (`type: Utilization`) are defined as *usage ÷ request*. With no `requests.cpu`, there is no denominator, so the HPA reports `invalid metrics (1 invalid out of 1)` and keeps `currentReplicas: 1`.\n- The HPA status also shows a stale `desiredReplicas: 0` with an empty `currentMetrics[{type: \"\"}]` — a side effect of never having computed a valid metric.\n\n**Events on `golden-eagle-hpa` (namespace-85) explain the timeline:**\n\n| Time | Reason | Message |\n|---|---|---|\n| 18:04:56Z | `FailedGetResourceMetric` | no metrics returned from resource metrics API (transient — metrics-server had no sample yet) |\n| 18:05:11Z | `FailedGetResourceMetric` | did not receive metrics for targeted pods (pods might be unready) (transient — pod just started) |\n| 18:07:23Z | `FailedGetResourceMetric` | **missing request for cpu in container golden-eagle** (persistent, blocking) |\n\n**Metrics pipeline is fine** — `kube-system/metrics-server-6795649cdf-ns8tq` is Running and serving data; `kubectl top` returns `golden-eagle-694cfb9d46-wpwrv` at **15m CPU / 1Mi memory**. So the failure is purely the missing request, not a metrics-server outage.\n\n**On \"high CPU usage\":** the pod's measured usage is only 15m (its command is `sh -c \"while true; do echo 'Working...'; sleep 1; done\"`). Because there's no request, its *utilization percentage is undefined*, not high — no HPA decision is possible either way. If you expected scaling from an external CPU signal, that's a separate matter; from the HPA's perspective no utilization number exists.\n\n**Fix — add a CPU request to the container** (the HPA target of 50% then means \"scale out when usage exceeds 50% of that request\"):\n\n```yaml\nspec:\n  template:\n    spec:\n      containers:\n      - name: golden-eagle\n        image: busybox\n        resources:\n          requests:\n            cpu: 100m   # HPA scales when usage > ~50m\n          limits:\n            cpu: 200m\n```\nApply via `kubectl edit deployment golden-eagle -n namespace-85` (or your manifest), which will roll a new pod. Also consider adding a memory request for consistency.\n\n**Verification after the fix:**\n```\nkubectl -n namespace-85 describe hpa golden-eagle-hpa   # ScalingActive should become True, currentMetrics populated\nkubectl -n namespace-85 get hpa golden-eagle-hpa -w\n```\n\nNote: if you set the request to `100m` but actual usage stays at ~15m, the HPA still won't scale — 15m/100m = 15% < 50%. Pick the request so your expected \"high CPU\" load actually exceeds 50% of it.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 32.8,
+  "input_tokens": 48571,
+  "output_tokens": 1851,
+  "public_cost_usd": 0.0033,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element is that the golden-eagle deployment is not scaling because the HPA cannot calculate CPU metrics without resource requests in the pod spec. The OUTPUT explicitly states the root cause: \"HPA can't compute CPU utilization — the container has no CPU request.\" It further explains that Deployment/golden-eagle's container `golden-eagle` has `resources: {}` with no requests/limits, that Utilization metrics are usage ÷ request, and with no `requests.cpu` there is no denominator, so the HPA reports invalid metrics and keeps currentReplicas at 1. It also includes the HPA event message \"missing request for cpu in container golden-eagle\" and recommends adding a CPU request as the fix. This fully matches the expected element.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is: the golden-eagle deployment is not scaling because the HPA cannot calculate CPU metrics without resource requests defined in the pod spec. The OUTPUT's headline states exactly this: \"Root cause: HPA can't compute CPU utilization — the container has no CPU request.\" It names the HPA (namespace-85/golden-eagle-hpa) targeting Deployment/golden-eagle, cites the FailedGetResourceMetric error \"missing request for cpu in container golden-eagle\", explains that Utilization metrics are usage ÷ request so no requests.cpu means no denominator and no scaling (currentReplicas: 1), and confirms metrics-server is healthy so the fault is the missing request. It even supplies the fix (adding requests.cpu). The essence of the expected element is fully present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the golden-eagle deployment isn't scaling because the HPA cannot calculate CPU metrics since no resource requests are defined in the pod spec. The OUTPUT explicitly identifies this as the root cause: \"HPA can't compute CPU utilization — the container has no CPU request\", shows the FailedGetResourceMetric / ScalingActive False error (\"missing request for cpu in container golden-eagle\"), notes the container has `resources: {}` with no requests/limits, explains utilization is usage ÷ request with no denominator, and recommends adding a CPU request. Thus the element is fully present.",
+      "choice": "A"
+    }
+  ]
+}

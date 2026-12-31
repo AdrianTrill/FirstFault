@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "80_pvc_storage_class_mismatch",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## Root cause\n\n`database-0` is stuck in `Pending` because its PVC `database-pvc` requests a **StorageClass that doesn't exist**.\n\nEvidence chain:\n1. **Pod**: `database-0` (owned by `StatefulSet/database`), phase `Pending`, `Node: <none>`, condition `PodScheduled False`.\n   - Event: `Warning FailedScheduling  default-scheduler  0/1 nodes are available: pod has unbound immediate PersistentVolumeClaims`\n2. **PVC**: `database-pvc` (ns `app-80`), `Status: Pending`, `StorageClass: fast-ssd`, Used By `database-0`.\n   - Event: `Warning ProvisioningFailed  persistentvolume-controller  storageclass.storage.k8s.io \"fast-ssd\" not found` (12 occurrences over 2m34s)\n3. **Cluster**: only one StorageClass exists — `standard` (default, `rancher.io/local-path`, `WaitForFirstConsumer`). There is no `fast-ssd` class.\n4. **No PVs**: `kubectl get pv` → none, so there's nothing statically available to bind either.\n\nSo the PVC can never bind → the pod can never be scheduled → the database never starts. The container itself is a busybox placeholder (`echo 'Database started' && tail -f /dev/null`), and the StatefulSet spec (1 replica, revision `database-7d85d79b7d`) is otherwise fine.\n\n## Fix\n\nOption A — use the existing StorageClass (recommended). `spec.storageClassName` is immutable on a PVC, so the PVC must be recreated:\n\n```bash\nkubectl delete pod database-0 -n app-80          # optional, STS will recreate\nkubectl delete pvc database-pvc -n app-80        # unblocks; STS will re-provision via volumeClaimTemplates\n```\nand set `storageClassName: standard` in the StatefulSet's `volumeClaimTemplates` (or omit it) before recreating:\n```bash\nkubectl edit statefulset database -n app-80\n```\nIf the PVC is not owned by the STS template, create it explicitly with `storageClassName: standard`.\n\nOption B — create the missing StorageClass, e.g. a `fast-ssd` provisioner available in the cluster; but this cluster only has `rancher.io/local-path`, so unless a dynamic provisioner is installed, Option A is the practical path.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 47.4,
+  "input_tokens": 56760,
+  "output_tokens": 1520,
+  "public_cost_usd": 0.003,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The output's root cause section explains that the PVC `database-pvc` requests `fast-ssd` StorageClass which doesn't exist (event: `storageclass.storage.k8s.io \"fast-ssd\" not found`), and that only `standard` exists in the cluster. That covers the first expected element. The Fix section explicitly recommends Option A — set `storageClassName: standard` (an existing StorageClass) in the StatefulSet's volumeClaimTemplates, with commands to recreate the PVC. That covers the second expected element. Both elements are present in essence.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The output states the database PVC is stuck Pending because it requests StorageClass `fast-ssd` which does not exist in the cluster — evidenced by the ProvisioningFailed event `storageclass.storage.k8s.io \"fast-ssd\" not found` and the note that only `standard` exists. Present.\n\nElement 2: The output suggests changing to a storage class that does exist — Option A recommends setting `storageClassName: standard` in the StatefulSet's volumeClaimTemplates (or omitting it), with steps to delete and recreate the PVC. Present.\n\nBoth expected elements are sufficiently present in the output.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected elements: (1) Database PVC is not binding because it requests storage class fast-ssd which doesn't exist; (2) Output suggests changing to a different storage class that exists.\n\nChecking the OUTPUT: The root cause section explicitly says \"database-0 is stuck in Pending because its PVC database-pvc requests a StorageClass that doesn't exist\", the evidence shows `StorageClass: fast-ssd` and event `storageclass.storage.k8s.io \"fast-ssd\" not found`, and confirms only `standard` exists in the cluster. This satisfies element 1.\n\nThe Fix section explicitly recommends \"Option A — use the existing StorageClass (recommended)\" and instructs to set `storageClassName: standard` in the StatefulSet's volumeClaimTemplates (or omit it), or create the PVC explicitly with `storageClassName: standard`. This satisfies element 2.\n\nBoth expected elements are present in the output, so the choice is A.",
+      "choice": "A"
+    }
+  ]
+}

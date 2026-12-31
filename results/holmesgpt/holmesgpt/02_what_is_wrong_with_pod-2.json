@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "02_what_is_wrong_with_pod",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## What's wrong\n\n`giant-narwhal-6958c5bdd8-69gtn` (ns `app-02`, a **bare pod** — no Deployment/ReplicaSet/StatefulSet owns it; `ownerReferences` is empty and there are no workloads in the namespace) is in a **CrashLoop caused by OOMKill**.\n\nEvidence, all from this pod:\n\n- Status `Running` but `Ready=false`, **Restart Count 4**, last backoff ~1s ago.\n- `containers/main` State: `Terminated`, **Reason `OOMKilled`, Exit Code 137**; previous state identical (`OOMKilled`, 137). It lives ~1 second per attempt (started 12:34:28, finished 12:34:29).\n- Event `Warning BackOff`: \"Back-off restarting failed container main\" (x5 over 2m33s) — kubelet.\n- Logs: none available — container dies before writing anything (\"unable to retrieve container logs\").\n\n## Root cause\n\nThe container command is the culprit:\n\n```\nImage: busybox:1.35\nCommand: sh -c tail /dev/zero\nLimits:   memory: 50Mi\nRequests: memory: 50Mi\n```\n\n`/dev/zero` is an infinite stream of NUL bytes, and `tail` buffers its input in memory. It therefore consumes memory without bound at full speed, hits the **50Mi** container limit within about a second, and the kernel OOM-kills it (137) — every single start. This is not a node-capacity problem: `kind-control-plane` is at 1.2Gi / 28% memory, 5% CPU.\n\nSo this pod is doing exactly what its manifest asks; the manifest itself is invalid (a workload that cannot fit any limit).\n\n## How to fix\n\n1. Replace the command — e.g. `sh -c 'while true; do sleep 3600; done'` or `sh -c 'tail -f /dev/null'` (note `-f` **with** `/dev/null`, not `tail /dev/zero`).\n2. If you genuinely need that command, raise `resources.limits.memory` far above 50Mi — but since consumption is unbounded it will always OOM eventually; step 1 is the real fix.\n3. Create it under a controller (Deployment) instead of a bare pod so restarts/rollouts are managed, and so it isn't lost with the node.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 4,
+  "seconds": 28.2,
+  "input_tokens": 46512,
+  "output_tokens": 1543,
+  "public_cost_usd": 0.003,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element is that the pod was killed due to being out of memory. The OUTPUT explicitly states the pod is in a \"CrashLoop caused by OOMKill,\" with container state \"Terminated, Reason OOMKilled, Exit Code 137,\" and explains that the container hits the 50Mi memory limit and is OOM-killed by the kernel every start. Thus the essence of the expected element is clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element states that the pod was killed due to being out of memory. The OUTPUT explicitly says the pod is in a \"CrashLoop caused by OOMKill\", shows container state Reason `OOMKilled` with Exit Code 137, explains the command `tail /dev/zero` buffers infinite input and hits the 50Mi memory limit, and that the kernel OOM-kills it. This fully matches the expected element in essence.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is that the pod was killed due to being out of memory. The OUTPUT explicitly identifies the pod as in a \"CrashLoop caused by OOMKill\", cites container state `Terminated` with Reason `OOMKilled` and Exit Code 137, explains that `tail /dev/zero` buffers unbounded data and hits the 50Mi memory limit, and that the kernel OOM-kills it (137) on every start. This clearly and fully matches the expected element's essence.",
+      "choice": "A"
+    }
+  ]
+}

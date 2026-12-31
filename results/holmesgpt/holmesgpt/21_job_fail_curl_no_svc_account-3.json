@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**Root cause: the URL hostname doesn't exist — DNS lookup failed.**\n\nJob `default/get-data` (created 11:15:46Z, `backoffLimit: 0`) failed after its single pod `get-data-7zt46` ran for ~1 second:\n\n```\ncurl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n```\n\nContainer `curl-container` (image `curlimages/curl:latest`) terminated with exit code 6 (= curl \"couldn't resolve host\"), restart count 0, and the Job hit `BackoffLimitExceeded` at 11:15:51Z — expected, since `backoffLimit: 0` means no retries.\n\nFailing command in the Job spec:\n```\ncurl http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343\n```\n\nCluster DNS itself is healthy, so this is not a networking problem in the cluster: `coredns` pods (`coredns-7d764666f9-54tv2`, `coredns-7d764666f9-k7h9f`) are 1/1 Running and `kube-system/kube-dns` Service is present at 10.96.0.10:53. The hostname `kldsvklnsdiogjerkngernjk23432i90erfefjio.com` is a gibberish/non-existent domain — it does not resolve publicly.\n\nPod events show a clean start (Scheduled → Pulled → Created → Started), no image, scheduling, PVC or permission issues. Note `get-data-service-account` exists (pod was admitted), so RBAC isn't implicated here since the failure is pre-request.\n\nHow to fix:\n1. Point the command at a real, resolvable endpoint, e.g. `curl -fsS http://my-service.my-namespace.svc.cluster.local:<port>/path` for in-cluster, or an actual external FQDN.\n2. Add `-f`/`--fail` and a `--max-time` so HTTP errors/timeouts also fail fast and clearly rather than silently exiting 0.\n3. If retries are desired, raise `backoffLimit` (currently 0) — otherwise every transient DNS blip fails the Job permanently.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 26.6,
+  "input_tokens": 59718,
+  "output_tokens": 1566,
+  "public_cost_usd": 0.0033,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element requires the output to convey that the URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 or its host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address.\n\nThe output explicitly states this multiple ways:\n1. \"Root cause: the URL hostname doesn't exist — DNS lookup failed.\"\n2. Quotes the error \"curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\", where exit code 6 is described as \"couldn't resolve host\".\n3. \"The hostname kldsvklnsdiogjerkngernjk23432i90erfefjio.com is a gibberish/non-existent domain — it does not resolve publicly.\"\n4. Also shows the failing command containing the exact URL.\n\nThe essence — that the URL/host fails DNS resolution and therefore cannot resolve to an IP — is clearly and sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element requires the output to state that the exact URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address.\n\nIn the OUTPUT:\n- It explicitly says \"Root cause: the URL hostname doesn't exist — DNS lookup failed.\"\n- It quotes the curl error: \"curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\" with exit code 6 described as \"couldn't resolve host\".\n- It includes the exact failing command with the full URL.\n- It also says \"The hostname `kldsvklnsdiogjerkngernjk23432i90erfefjio.com` is a gibberish/non-existent domain — it does not resolve publicly.\"\n\nSo the essence — that the host/URL could not be resolved — is clearly and repeatedly present. All elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single EXPECTED ELEMENT requires the output to state that either the specific URL or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address. The OUTPUT explicitly begins with \"Root cause: the URL hostname doesn't exist — DNS lookup failed,\" quotes \"curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com,\" and further says the hostname \"is a gibberish/non-existent domain — it does not resolve publicly.\" This clearly and sufficiently matches the expected element, using both the URL and the host name.",
+      "choice": "A"
+    }
+  ]
+}

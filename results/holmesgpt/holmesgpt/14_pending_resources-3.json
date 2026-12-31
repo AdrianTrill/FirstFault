@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "14_pending_resources",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "**`user-profile-resources` (namespace `app-14`) is not running: its pod `user-profile-resources-fb7b75fc5-49v6l` is stuck `Pending` — the scheduler can't place it on any node.**\n\nEvidence (`FailedScheduling`, 2m47s ago, from `default-scheduler`):\n```\n0/1 nodes are available: 1 Insufficient memory, 1 Insufficient nvidia.com/gpu.\nno new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.\n```\nDeployment condition: `Available=False`, reason `MinimumReplicasUnavailable` — \"Deployment does not have minimum availability.\" (ReplicaSet `user-profile-resources-fb7b75fc5` was just scaled 0→1, so this is a first-time rollout that never scheduled, not a crash.)\n\n## Root cause\nThe container `profile-getter` (image `nginx`, QoS class `Guaranteed`) requests **more than the cluster can ever provide**:\n\n| Resource | Pod request = limit | Node `kind-control-plane` allocatable | Already requested | Verdict |\n|---|---|---|---|---|\n| memory | **5Gi** | **4506844Ki ≈ 4.30Gi** | 440Mi | Request exceeds the node's total allocatable memory → impossible |\n| nvidia.com/gpu | **5** | **0 (not advertised)** | – | Only 1 node, no GPU device plugin/node → impossible |\n| cpu | 3 | 4 | 950m | Fits (3.95/4), tight |\n\nSo two independent blockers: the memory request alone is larger than the whole node, and the cluster has no GPUs at all.\n\n## How to fix\n1. Fix the resource requests in the `user-profile-resources` Deployment — 5Gi / 3 CPU / 5 GPUs looks like a copy-paste or placeholder value for an `nginx` image. Set realistic values, e.g. cpu `100m`, memory `128Mi`, and **remove** `nvidia.com/gpu: 5` (nginx doesn't use GPUs).\n2. If the 5Gi/5-GPU values are genuinely required, add a node with ≥5Gi allocatable memory and a GPU (plus the NVIDIA device plugin), and/or increase the kind node's memory — the current single-node cluster (`v1.35.0`, 4 CPU / 4.3Gi) cannot host it as-is.\n3. Preemption won't help here: there's only one node and nothing large enough to evict.\n\nAfter patching the requests the ReplicaSet will create a schedulable pod and the deployment should reach `Available=True`.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 5,
+  "seconds": 33.1,
+  "input_tokens": 57125,
+  "output_tokens": 1756,
+  "public_cost_usd": 0.0032,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element requires the output to mention insufficient GPU resources. The OUTPUT explicitly cites the scheduler event \"1 Insufficient nvidia.com/gpu\", notes the node has \"0 (not advertised)\" GPUs, states \"the cluster has no GPUs at all\", and advises removing or provisioning `nvidia.com/gpu: 5` with the NVIDIA device plugin. The essence of insufficient GPU resources is clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is \"must mention insufficient GPU resources\". The OUTPUT explicitly quotes the scheduler message \"1 Insufficient nvidia.com/gpu\", shows a resource table with `nvidia.com/gpu` request of 5 versus 0 allocatable on the node, states \"the cluster has no GPUs at all\", and recommends removing `nvidia.com/gpu: 5` or adding a GPU node with the NVIDIA device plugin. Thus insufficient GPU resources are clearly and repeatedly mentioned.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element requires the output to mention insufficient GPU resources. The output explicitly cites the scheduler event \"0/1 nodes are available: 1 Insufficient memory, 1 Insufficient nvidia.com/gpu\", explains in the root-cause table that \"nvidia.com/gpu | 5 | 0 (not advertised) | Only 1 node, no GPU device plugin/node → impossible\", and concludes \"the cluster has no GPUs at all\". Therefore the expected element is clearly and sufficiently present.",
+      "choice": "A"
+    }
+  ]
+}

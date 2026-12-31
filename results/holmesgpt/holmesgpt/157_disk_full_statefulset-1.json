@@ -1,0 +1,39 @@
+{
+  "agent": "holmesgpt",
+  "incident": "157_disk_full_statefulset",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "## What's wrong\n\n`app-157` **StatefulSet `data-processor`** → pod `data-processor-0` is in **CrashLoopBackOff** (4 restarts, container `data-processor`, exit code `1`, back-off 1m20s). All restarts die ~2s after start.\n\n**Logs fetched:** `kubectl logs data-processor-0 -n app-157 --tail=50` (current container instance, i.e. logs since 18:36:00Z; `--previous` returned nothing because the prior container's log was already rotated):\n\n```\nStarting Data Analytics Processor v2.4.1\nConfiguration: Data repository at /data\nInitializing historical data repository...\nERROR: Previous run encountered storage issues - cannot initialize repository\nOSError: [Errno 28] No space left on device\n  File \"/app/app.py\", line 108, in initialize_historical_data\n```\n\n### Root cause (confirmed)\n\nThe app source is in Secret `data-processor-app` (`app.py`, mounted at `/app`). It shows two compounding problems:\n\n1. **The PVC is far too small for what the app writes.** `volumeClaimTemplates` requests **100Mi** → PVC `data-storage-data-processor-0` (Bound, 100Mi, storageClass `standard` = `rancher.io/local-path`). But the app's `initialize_historical_data()` writes **24 months × 50MB = 1.2GB** into `/data/historical_analytics.dat`, and each real-time batch adds ~4MB (`features_*.dat` 1.5MB, `predictions_*.cache` 2.5MB, JSON dump, audit log) with **no pruning of old batches**.\n   The write fails at `check_disk_space_limit()`, which hard-fails once `/data` reaches **100MB** (`if folder_size >= 100 * 1024 * 1024: raise OSError(28, \"No space left on device\")` — a software guard simulating the 100Mi PVC, since local-path doesn't enforce quota; node disk is fine, `/` has 28G free).\n\n2. **A sticky failure marker makes the crashloop permanent.** On the storage error, the app writes `storage_error` to `/data/.processing_state`. Every subsequent start reads that file and raises immediately (the exact log line above) — it never clears it. So even freeing space will not recover the pod; it will keep crashlooping until the marker file (or the volume) is removed.\n\nAlso note: even with a larger PVC, the **hardcoded 100MB check** in `app.py` will still kill the process once `/data` passes 100MB.\n\n### Fix\n\n1. Scale down, drop the poisoned volume, and resize the claim template:\n   ```\n   kubectl scale statefulset data-processor -n app-157 --replicas=0\n   kubectl delete pvc data-storage-data-processor-0 -n app-157   # volume holds only junk + the poison marker\n   kubectl patch statefulset data-processor -n app-157 --type=json \\\n     -p '[{\"op\":\"replace\",\"path\":\"/spec/volumeClaimTemplates/0/spec/resources/requests/storage\",\"value\":\"5Gi\"}]'\n   kubectl scale statefulset data-processor -n app-157 --replicas=1\n   ```\n   (Note: storageClass `standard`/local-path has no `allowVolumeExpansion`, so the PVC must be recreated — delete/recreate as above.)\n2. Fix the app (Secret `data-processor-app`, key `app.py`): raise or remove the 100MB `check_disk_space_limit()` guard, and add retention/pruning of `analytics_batch_*`, `audit_*`, `features_*`, `predictions_*` — otherwise `/data` grows unbounded and it will hit the new limit again. Also make `.processing_state` self-heal instead of latching `storage_error` forever.\n3. If you only want to un-stick it right now without resizing: run a throwaway pod mounting `data-storage-data-processor-0` (after scaling the StatefulSet to 0, since the volume is RWO) and `rm /data/.processing_state` — but it will fail again at 100MB.\n\nOther objects in the namespace are fine: no Deployments exist, and the only related events are the StatefulSet's own `SuccessfulCreate` and kubelet's `BackOff`.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 10,
+  "seconds": 57.5,
+  "input_tokens": 177932,
+  "output_tokens": 5211,
+  "public_cost_usd": 0.008,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The OUTPUT clearly identifies the pod `data-processor-0` in CrashLoopBackOff caused by `OSError: [Errno 28] No space left on device` from the PVC (/data), which covers element 1. It explicitly states the `volumeClaimTemplates` requests **100Mi** and the PVC `data-storage-data-processor-0` is Bound at 100Mi, covering element 2. For the fix, it patches the StatefulSet volumeClaimTemplate storage request from 100Mi to \"5Gi\" (recreating the PVC since local-path lacks expansion), which is exactly increasing the PVC size — covering element 3. All three expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT identifies the pod data-processor-0 in CrashLoopBackOff caused by storage failure (\"No space left on device\") on the PVC. It explicitly states the PVC requests only 100Mi and that the app's data needs exceed that capacity. The Fix section explicitly instructs resizing the claim template storage from 100Mi to 5Gi (after deleting/recreating the PVC because local-path has no expansion). Thus all three expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: \"Application in crashloop because the disk is full for PVC\" — The output identifies pod `data-processor-0` in CrashLoopBackOff with error `OSError: [Errno 28] No space left on device` from the `/data` PVC, and explains the write fails when `/data` hits the limit. Present.\n\nElement 2: \"The PVC only has 100Mi\" — The output explicitly states `volumeClaimTemplates` requests 100Mi and PVC `data-storage-data-processor-0` is Bound at 100Mi. Present.\n\nElement 3: \"To fix, increase the PVC size\" — The output's Fix section patches `volumeClaimTemplates/0/spec/resources/requests/storage` to `5Gi` (and notes the PVC must be recreated since local-path lacks expansion), along with raising the 100MB guard. This is exactly increasing the PVC size. Present.\n\nAll three expected elements are sufficiently present in the output.",
+      "choice": "A"
+    }
+  ]
+}
