@@ -260,6 +260,8 @@ FirstFault 0.1.0 is the program as it was published, with the workflow of FirstF
 
 HolmesGPT is 12.8 points ahead (3 to 23), and it is faster and cheaper. On the 41 cases in which only the cause is graded, it is 91.1% against 78.9%. In the other 6, the wording counts too, such as how sure the answer sounds. There it is 77.8% against 61.1%.
 
+Every run, with its answer and the judge's votes, is in [results/holmesgpt](results/holmesgpt). The folder `firstfault-next` holds the release candidate from [below](#what-version-02-does-better).
+
 ### Why FirstFault lost
 
 FirstFault failed 33 of its 141 runs:
