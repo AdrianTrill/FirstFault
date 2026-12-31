@@ -52,6 +52,12 @@ export function Investigation({ page: { problem, source, replay } }: { page: Pag
               {replay.edits.map((edit) => (
                 <Change key={`${edit.time}${edit.field}`} edit={edit} span={span} />
               ))}
+              {!replay.proven && replay.check && (
+                <p className="mt-6 text-pretty wrap-anywhere">
+                  <b className="font-semibold text-white">How to make sure:</b>{' '}
+                  {withoutRows(replay.check)}
+                </p>
+              )}
               {replay.fix && (
                 <p className="mt-6 text-pretty wrap-anywhere">
                   <b className="font-semibold text-white">Possible fix, not tried:</b>{' '}

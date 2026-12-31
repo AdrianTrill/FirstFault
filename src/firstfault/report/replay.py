@@ -107,6 +107,7 @@ class Replay(BaseModel):
     proven: bool
     # What only the investigation of a live cluster asks for.
     summary: str
+    check: str
     fix: str
     # The first change or event that the root cause cites.
     began: datetime | None
@@ -165,6 +166,7 @@ def build_replay(
         root_causes=conclusion.root_causes,
         proven=conclusion.proven,
         summary=conclusion.summary,
+        check=conclusion.check,
         fix=conclusion.fix,
         began=began,
         edits=_edits(connection, conclusion.root_causes),

@@ -72,7 +72,7 @@ class OpenConclusion(Conclusion):
         list[Finding],
         Field(
             max_length=MAX_SUSPECTS,
-            description="Usually one. Only name another if something would still be broken after "
+            description="Usually one. Only name another if the problem would still be there after "
             "the first was put right.",
         ),
         BeforeValidator(unwrap),
@@ -91,6 +91,14 @@ class OpenConclusion(Conclusion):
             description="Only if root_causes is empty: first what the logs or events complain "
             "about, if anything, then why nothing in this cluster caused it. 1-4 sentences that "
             "cite rows, such as objects:12."
+        ),
+    ] = ""
+    check: Annotated[
+        Text,
+        Field(
+            description="Only if proven is false: one command that would show whether this lead is "
+            "right, such as kubectl exec deploy/cache -- redis-cli ping, and what it would print. "
+            "You can't run it, but the person on call can."
         ),
     ] = ""
     fix: Annotated[

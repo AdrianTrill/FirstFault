@@ -16,6 +16,12 @@ IGNORED_ANNOTATIONS = {
 }
 BOILERPLATE = IGNORED_FIELDS | {"apiVersion", "kind"}
 MISSING = "(not set)"
+UNKNOWN = "(not recorded)"
+# Stands in the last version of an object that is gone. It holds the time when it was last seen.
+LAST_SEEN = "lastSeenAt"
+# Marks a version from before the whole object was applied again, if nobody knows what that changed.
+BEFORE_APPLY = "beforeItWasAppliedAgain"
+APPLIED_AGAIN = "applied again, but it isn't recorded what that changed"
 
 type Json = dict[str, Any]
 
@@ -50,7 +56,7 @@ def find_changes(versions: Sequence[Version], recording_start: str) -> list[Chan
     changes: list[Change] = []
 
     def add(
-        time: str, action: Literal["created", "updated"], field: str, old: str, new: str
+        time: str, action: Literal["created", "updated", "deleted"], field: str, old: str, new: str
     ) -> None:
         changes.append(
             Change(
@@ -65,15 +71,29 @@ def find_changes(versions: Sequence[Version], recording_start: str) -> list[Chan
             )
         )
 
-    created = _utc(metadata.get("creationTimestamp", ""))
-    if created >= recording_start:
-        settings = {k: v for k, v in versions[0].body.items() if k not in BOILERPLATE}
-        add(created, "created", "", MISSING, _show(settings))
+    def add_creation(body: Json) -> None:
+        created = _utc(body.get("metadata", {}).get("creationTimestamp", ""))
+        if created >= recording_start:
+            left_out = BOILERPLATE | {BEFORE_APPLY}
+            settings = {key: value for key, value in body.items() if key not in left_out}
+            add(created, "created", "", MISSING, _show(settings))
+
+    add_creation(versions[0].body)
     for before, after in pairwise(versions):
+        if LAST_SEEN in after.body:
+            day, _, moment = after.body[LAST_SEEN].partition(" ")
+            seen = moment if after.seen_at.startswith(day) else f"{day} {moment}"
+            add(after.seen_at, "deleted", "", f"last seen at {seen}", MISSING)
+            continue
+        if LAST_SEEN in before.body:
+            add_creation(after.body)
+            continue
         time = _edited_at(after.body, before.seen_at) or after.seen_at
-        for field, old, new in _differences(
-            _desired_state(before.body), _desired_state(after.body)
-        ):
+        old_state, new_state = _desired_state(before.body), _desired_state(after.body)
+        was_marked, is_marked = (each.pop(BEFORE_APPLY, False) for each in (old_state, new_state))
+        if was_marked and not is_marked:
+            add(time, "updated", "", UNKNOWN, APPLIED_AGAIN)
+        for field, old, new in _differences(old_state, new_state):
             add(time, "updated", field, old, new)
     return changes
 

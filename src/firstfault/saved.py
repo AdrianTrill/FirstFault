@@ -27,7 +27,7 @@ PARALLEL = 3
 def save(kubectl: Kubectl, scope: Scope, folder: Path) -> None:
     """Save what `firstfault investigate` reads in the current cluster, and how long that takes."""
     started, recording = time.monotonic(), folder / "recording.jsonl"
-    record_objects(wait_for_effects(kubectl, print), recording)
+    record_objects(kubectl, wait_for_effects(kubectl, print), recording)
     collect(kubectl, scope, folder / "incident", recording)
     (folder / "seconds.txt").write_text(f"{time.monotonic() - started:.1f}", "utf-8")
 

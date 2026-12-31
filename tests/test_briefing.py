@@ -67,7 +67,7 @@ def test_edits_come_first_then_what_is_broken(connection: duckdb.DuckDBPyConnect
 
 
 def test_what_was_created_alone_stands_out(connection: duckdb.DuckDBPyConnection) -> None:
-    [*_, happened, _] = sections(connection)
+    [*_, happened, _, _] = sections(connection)
 
     [together] = [line for line in happened.splitlines() if "created together" in line]
     assert "Service/bank, Service/cart, Service/mail, Service/stock" in together

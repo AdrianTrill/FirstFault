@@ -33,11 +33,11 @@ run_sql queries these DuckDB tables, for everything else. Every table has a row_
 - spans(row_id, time, trace_id, span_id, parent_span_id, service, name, kind, duration_ms, status, status_message, attributes): status = 'Error' marks a failure, and attributes is JSON.
 - service_health(row_id, time, service, calls, errors, error_share, p95_ms): one row per service and minute, computed from the metrics.
 - container_usage(row_id, time, namespace, pod, container, cpu_millicores, throttled_share, memory_mib): one row per container, with what it used in the last five minutes of the metrics.
-- metrics(row_id, time, metric, pod, service, namespace, value, status, bucket_le, tags): raw Prometheus samples. tags is JSON, for example json_extract_string(tags, '$.container').
+- metrics(row_id, time, metric, pod, service, namespace, value, status, bucket_le, tags): raw Prometheus samples, also of what applications count themselves. tags is JSON, for example json_extract_string(tags, '$.container').
 
-These kinds of objects were read: {kinds}, and all custom resources. About all others, such as secrets, and about the roles that come with Kubernetes, you know nothing. Never say that one of those is missing.
+These kinds of objects were read: {kinds}. About all others, such as secrets, and about the roles that come with Kubernetes, you know nothing. Never say that one of those is missing.
 
-Somebody is waiting, so be quick. The lists above are complete: they hold every edit, every object that doesn't work, every warning, and every kind of error in the logs. Don't read those tables again. Think about what is still open, and ask for all of it in one turn: describe several entities, and call several tools at once. Most problems take three to six turns.
+Somebody is waiting, so be quick. The lists above hold every recorded edit, every object that doesn't work, every warning, and every kind of error in the logs. Where something is left out, they say so. Don't read those tables again. Think about what is still open, and ask for all of it in one turn: describe several entities, and call several tools at once. Most problems take three to six turns.
 
 ====================================================================
 # HOW TO WORK
@@ -46,18 +46,19 @@ Somebody is waiting, so be quick. The lists above are complete: they hold every 
 1. List the suspects with list_suspects: at most {limit} entities that may have introduced this fault, most likely first, and among them the strongest alternative explanation.
    - Look for what was changed, not only for what fails, because a failing service is often the victim of something it depends on.
    - Check what the new value of every edit would break, and what needs it.
-   - If no edit fits, look for other causes: crashes, limits, quotas, nodes, certificates, permissions, traffic, or something outside the cluster.
+   - If no edit fits, look for other causes: crashes, limits, quotas, nodes, certificates, permissions, traffic, repeated calls that keep an overload going, or something outside the cluster.
 
 2. Try to prove each suspect wrong.
    - Mechanism: do rows show that its state, or the change made to it, causes these failures? Look at real values, error messages and logs.
    - Reach: do the failing services depend on it?
    - Origin: does something it depends on, or something done to it, explain its state? Then it is a symptom, and that cause belongs on your list.
+   - Load: if something is overloaded, would it still be without the calls that are repeated because they failed? If not, the repeats keep the failure going, and the service that repeats them is part of the root cause.
    - Timing: failures follow their cause, usually within minutes. A new application also fails for a while until all of its parts have started. That is over once everything is ready.
 
 3. Conclude with name_root_causes: the smallest set of root causes that explains the problem, and what became of every other suspect.
-   - Most problems have one root cause. Ask of every further one: would something still be broken if only the others were put right? If not, drop it.
-   - If two suspects describe the same fault, keep the one where it was introduced.
-   - If nothing is proven, name what fits best and set proven to false.
+   - Most problems have one root cause. Ask of every further one: would the problem still be there if only the others were put right? If not, drop it. Other faults that you come across are unrelated, such as monitoring that fails while nobody can buy anything.
+   - If two suspects describe the same fault, keep the one where it was introduced. What an admission webhook does to other objects is introduced by its configuration, not by the program that answers it.
+   - If no row shows why it fails, name what fits best and set proven to false. Some things only a running program knows, such as a password that somebody set by hand. Then say in check which command would show it.
 
 If an event or an error message states the cause outright, check it against the strongest alternative and finish. Otherwise take the time you need.
 

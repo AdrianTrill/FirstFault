@@ -11,6 +11,8 @@ from typing import Any
 import duckdb
 import networkx as nx
 
+from firstfault.data.changes import LAST_SEEN
+
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet")
 # Policies that affect every workload in their namespace.
 NAMESPACE_POLICIES = ("ResourceQuota", "LimitRange", "NetworkPolicy")
@@ -22,8 +24,11 @@ CALLS = """
         ON callee.parent_span_id = caller.span_id AND callee.trace_id = caller.trace_id
     WHERE caller.service <> callee.service GROUP BY ALL
 """
-LATEST_OBJECTS = """
-    SELECT kind, namespace, name, arg_max(body, seen_at) FROM objects GROUP BY kind, namespace, name
+LATEST_OBJECTS = f"""
+    SELECT * FROM (
+        SELECT kind, namespace, name, arg_max(body, seen_at) AS body FROM objects
+        GROUP BY kind, namespace, name)
+    WHERE json_extract(body, '$.{LAST_SEEN}') IS NULL
 """
 # Kinds without a recorded object are custom resources, such as chaos experiments.
 CUSTOM_EVENTS = """
@@ -116,14 +121,16 @@ def _permissions_and_storage(
     for (kind, namespace, name), body in objects.items():
         if kind in ("RoleBinding", "ClusterRoleBinding"):
             role = body["roleRef"]
-            scope = namespace if role["kind"] == "Role" else ""
+            # OpenShift leaves the kind out.
+            role_kind = role.get("kind") or "ClusterRole"
+            scope = namespace if role_kind == "Role" else ""
             for subject in body.get("subjects") or []:
                 if subject["kind"] == "ServiceAccount":
                     account = _id(
                         subject.get("namespace", namespace), "ServiceAccount", subject["name"]
                     )
                     why = f"has its permissions, through {kind} {name}"
-                    yield account, _id(scope, role["kind"], role["name"]), why
+                    yield account, _id(scope, role_kind, role["name"]), why
         storage = body.get("spec", {}).get("storageClassName")
         if kind == "PersistentVolumeClaim" and storage:
             yield (
@@ -134,14 +141,14 @@ def _permissions_and_storage(
 
 
 def owner_of(namespace: str, pod: Any, objects: dict[tuple[str, str, str], Any]) -> str | None:
-    """Find the workload that a pod belongs to, looking through its replica set."""
+    """Find the workload that a pod belongs to, looking through its replica set or job."""
     for reference in pod["metadata"].get("ownerReferences") or []:
         kind, name = reference["kind"], reference["name"]
-        if kind == "ReplicaSet":
-            replica_set = objects.get((kind, namespace, name), {}).get("metadata", {})
-            for parent in replica_set.get("ownerReferences") or []:
+        if kind in ("ReplicaSet", "Job"):
+            between = objects.get((kind, namespace, name), {}).get("metadata", {})
+            for parent in between.get("ownerReferences") or []:
                 return _id(namespace, parent["kind"], parent["name"])
-        elif kind in WORKLOADS:
+        if kind in WORKLOADS or (kind == "Job" and between):
             return _id(namespace, kind, name)
     return None
 

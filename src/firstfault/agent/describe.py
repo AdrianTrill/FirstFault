@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Iterator, Sequence
+from datetime import datetime
 from typing import Annotated, Any
 
 import duckdb
@@ -14,6 +15,7 @@ from firstfault.agent.answers import unwrap
 from firstfault.agent.condition import LATEST, find_troubles
 from firstfault.agent.evidence import cited_in
 from firstfault.agent.graph import Graph, owner_of
+from firstfault.agent.timeline import clock, edit_text
 from firstfault.agent.toolbox import find_node, neighbours
 from firstfault.agent.usage import read_use
 
@@ -45,27 +47,30 @@ DEFAULTS: dict[str, Any] = {
 }
 
 CHANGES = """
-    SELECT row_id, strftime(time, '%H:%M:%S'), action, field, old_value, new_value FROM changes
+    SELECT row_id, time, action, field, old_value, new_value FROM changes
     WHERE kind = $kind AND namespace = $namespace AND name = $name ORDER BY time DESC LIMIT $most
 """
 EVENTS = """
-    SELECT max_by(row_id, time), strftime(min(time), '%H:%M:%S'), strftime(max(time), '%H:%M:%S'),
-        kind, max_by(name, time), type, reason, sum(count), max_by(message, time)
+    SELECT max_by(row_id, time), min(time), max(time), kind, max_by(name, time), type, reason,
+        sum(count), max_by(message, time)
     FROM events WHERE namespace = $namespace AND list_contains($names, name)
     GROUP BY kind, type, reason, regexp_replace(message, '\\w*\\d\\w*', '#', 'g')
     ORDER BY type = 'Normal', max(time) DESC LIMIT $most
 """
 PATTERNS = """
-    SELECT example, strftime(first, '%H:%M:%S'), strftime(last, '%H:%M:%S'), lines, body
+    SELECT example, first, last, lines, body
     FROM log_patterns JOIN logs ON logs.row_id = example
     WHERE log_patterns.namespace = $namespace AND log_patterns.service = $name
     ORDER BY coalesce(status, 0) >= 500 OR upper(log_patterns.severity) IN ('ERROR', 'FATAL',
         'PANIC', 'WARN', 'WARNING') DESC, first DESC LIMIT $most
 """
 NEWEST_LINES = """
-    SELECT row_id, strftime(time, '%H:%M:%S'), pod, body FROM (
+    SELECT row_id, time, pod, body FROM (
         SELECT * FROM logs WHERE namespace = $namespace AND service = $name
         ORDER BY time DESC, row_id DESC LIMIT $most) ORDER BY time, row_id
+"""
+DELETED = """
+    SELECT kind, namespace, name, row_id, old_value FROM changes WHERE action = 'deleted'
 """
 
 
@@ -111,23 +116,30 @@ class Reader:
         self.refs = {(kind, scope, name): f"objects:{row}" for kind, scope, name, row, _ in rows}
         self.troubles = {trouble.entity: trouble.text for trouble in find_troubles(connection)}
         self.uses = read_use(connection)
+        deleted = connection.execute(DELETED).fetchall()
+        self.gone = {
+            f"{namespace or 'cluster'}/{kind}/{name}": f"was deleted, {last_seen} [changes:{row}]."
+            for kind, namespace, name, row, last_seen in deleted
+        }
+        [(self.now,)] = connection.execute("SELECT max(seen_at) FROM objects").fetchall()
 
     def describe(self, entity: str) -> str:
         key = self._find(entity)
         if key is None:
-            return f"{entity}: no object of this name is recorded."
+            gone = self.gone.get(entity, "no object of this name is recorded.")
+            return f"{entity}: {gone}"
         kind, namespace, name = key
         full = f"{namespace or 'cluster'}/{kind}/{name}"
         pods = [
             pod
             for pod in self.bodies
-            if pod == key
-            or (pod[0] == "Pod" and owner_of(pod[1], self.bodies[pod], self.bodies) == full)
+            if pod[0] == "Pod" and (pod == key or full in self._owners(pod))
         ]
-        service = name
-        if kind == "Pod" and (owner := owner_of(namespace, self.bodies[key], self.bodies)):
-            service = owner.rsplit("/", 1)[1]
-        names = [name, *(pod for _, _, pod in pods), *self._replica_sets(key)]
+        # Logs are kept under the name of the workload, or of the pod if there is none.
+        owner = owner_of(namespace, self.bodies[key], self.bodies) if kind == "Pod" else None
+        above = self._owners(key) if kind != "Pod" else []
+        service = (owner or [full, *above][-1]).rpartition("/")[2]
+        names = [name, *(pod for _, _, pod in pods), *self._between(key)]
         node = find_node(self.graph, full)
         parts = {
             "": [_show(self.bodies[key])],
@@ -158,12 +170,25 @@ class Reader:
                 return kind, namespace, name
         return same[0] if len(same) == 1 else None
 
-    def _replica_sets(self, key: tuple[str, str, str]) -> list[str]:
+    def _owners(self, key: tuple[str, str, str]) -> list[str]:
+        """List the job or replica set of a pod, and the workload that it belongs to."""
+        kind, namespace, _ = key
+        body = self.bodies[key]
+        direct = [
+            f"{namespace}/{owner['kind']}/{owner['name']}"
+            for owner in body["metadata"].get("ownerReferences") or []
+            if kind in ("Pod", "Job", "ReplicaSet")
+        ]
+        top = owner_of(namespace, body, self.bodies) if kind == "Pod" else None
+        return [*direct, *([top] if top and top not in direct else [])]
+
+    def _between(self, key: tuple[str, str, str]) -> list[str]:
+        """List the replica sets of a deployment, or the jobs of a schedule."""
         kind, namespace, name = key
         return [
             other
             for (found, scope, other), body in self.bodies.items()
-            if found == "ReplicaSet" and scope == namespace
+            if found in ("ReplicaSet", "Job") and scope == namespace
             for owner in body["metadata"].get("ownerReferences") or []
             if (owner["kind"], owner["name"]) == (kind, name)
         ]
@@ -201,15 +226,16 @@ class Reader:
         kind, namespace, name = key
         values = {"kind": kind, "namespace": namespace, "name": name, "most": MOST_CHANGES}
         return [
-            f"[changes:{row}] {time} {action}"
-            + (f" {field}: {_cut(old)} -> {_cut(new)}" if action == "updated" else "")
+            f"[changes:{row}] {self._at(time)} "
+            + (edit_text(field, _cut(old), _cut(new)) if action == "updated" else action)
             for row, time, action, field, old, new in self._rows(CHANGES, values)
         ]
 
     def _events(self, namespace: str, names: Sequence[str]) -> list[str]:
         values = {"namespace": namespace, "names": [*names], "most": MOST_EVENTS}
         return [
-            f"[events:{row}] {first}-{last} {kind}/{name} {type_} {reason} ({count} times): "
+            f"[events:{row}] {self._at(first)}-{last:%H:%M:%S} {kind}/{name} {type_} {reason} "
+            f"({count} times): "
             f"{_cut(message)}"
             for row, first, last, kind, name, type_, reason, count, message in self._rows(
                 EVENTS, values
@@ -219,16 +245,19 @@ class Reader:
     def _patterns(self, namespace: str, service: str) -> list[str]:
         values = {"namespace": namespace, "name": service, "most": MOST_PATTERNS}
         return [
-            f"[logs:{row}] {first}-{last}, {count} lines like: {_cut(body)}"
+            f"[logs:{row}] {self._at(first)}-{last:%H:%M:%S}, {count} lines like: {_cut(body)}"
             for row, first, last, count, body in self._rows(PATTERNS, values)
         ]
 
     def _newest(self, namespace: str, service: str) -> list[str]:
         values = {"namespace": namespace, "name": service, "most": LAST_LINES}
         return [
-            f"[logs:{row}] {time} {pod}: {_cut(body)}"
+            f"[logs:{row}] {self._at(time)} {pod}: {_cut(body)}"
             for row, time, pod, body in self._rows(NEWEST_LINES, values)
         ]
+
+    def _at(self, time: datetime) -> str:
+        return clock(time, self.now)
 
     def _rows(self, query: str, values: dict[str, Any]) -> Iterator[tuple[Any, ...]]:
         yield from self.connection.execute(query, values).fetchall()

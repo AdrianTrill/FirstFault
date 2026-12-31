@@ -1,19 +1,20 @@
 """Collecting a running cluster, tested with a stand-in for kubectl."""
 
+import os
 import re
 from base64 import b64encode
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
-from itertools import groupby
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import parse_qs
 
 import duckdb
 import pytest
 from stirrup.core.models import AssistantMessage, ToolCall
 
-from cluster import EDIT, Cluster, config_map, deployment, plain, replica_sets
+from cluster import EDIT, Cluster, config_map, deployment, plain
 from fakes import FakeModel, use
 from firstfault.agent.evidence import TABLES
 from firstfault.agent.graph import build_graph
@@ -22,7 +23,6 @@ from firstfault.data.load import load_incident
 from firstfault.live import logs, telemetry
 from firstfault.live.certificates import valid_until
 from firstfault.live.collect import Gaps, Scope, collect, read_gaps, record_objects
-from firstfault.live.history import REVISION, earlier_versions
 from firstfault.live.investigate import Narrator, draw, investigate
 from firstfault.live.kubectl import BUILT_IN, MOST_OF_A_KIND, ClusterError, Kubectl
 from firstfault.live.report import SENTENCES, describe
@@ -89,8 +89,8 @@ def test_a_recording_supplies_the_old_value_and_invents_no_changes(
 ) -> None:
     recording = tmp_path / "recording.jsonl"
     cluster.show([config_map("off", version="1")])
-    assert record_objects(Kubectl().objects(), recording) == 2
-    assert record_objects(Kubectl().objects(), recording) == 0
+    assert record_objects(Kubectl(), Kubectl().objects(), recording) == 2
+    assert record_objects(Kubectl(), Kubectl().objects(), recording) == 0
     edited = f"{datetime.now(UTC) + timedelta(seconds=30):%Y-%m-%dT%H:%M:%SZ}"
     cluster.show([config_map("on", version="2", edited=edited)])
 
@@ -100,20 +100,31 @@ def test_a_recording_supplies_the_old_value_and_invents_no_changes(
         assert _edits(connection) == [(edited, "flags", "data.checkout", "off", "on")]
 
 
-def test_what_an_earlier_investigation_saw_is_forgotten_once_it_is_gone(
-    cluster: Cluster, tmp_path: Path
+@pytest.mark.parametrize("looked_lately", [True, False])
+def test_what_is_gone_only_matters_if_it_was_still_there_in_the_period(
+    looked_lately: bool, cluster: Cluster, tmp_path: Path
 ) -> None:
     recording = tmp_path / "recording.jsonl"
     collect(Kubectl(), SCOPE, tmp_path / "before", recording)
     old, now = recording.read_text(), f"{datetime.now(UTC):%Y-%m-%d}"
+    # Nothing has changed since then, so only the time of the file tells when somebody looked.
     recording.write_text(old.replace(f'["{now}', '["2020-01-01'))
+    if not looked_lately:
+        os.utime(recording, (0, 0))
     cluster.show([config_map("off", version="1")])
 
     collect(Kubectl(), SCOPE, tmp_path / "after", recording)
 
     with open_locked(load_incident(tmp_path / "after", tmp_path)) as connection:
+        deleted = "SELECT kind FROM changes WHERE action = 'deleted'"
         kinds = connection.execute("SELECT DISTINCT kind FROM objects ORDER BY kind").fetchall()
-    assert kinds == [("ConfigMap",), ("Pod",)]
+        assert connection.execute(deleted).fetchall() == [("Deployment",)] * looked_lately
+    forgotten = [("ConfigMap",), ("Pod",)]
+    assert kinds == (
+        [*forgotten[:1], ("Deployment",), *forgotten[1:], ("ReplicaSet",)]
+        if looked_lately
+        else forgotten
+    )
 
 
 @pytest.mark.parametrize("off_limits", ["nodes", "everything"])
@@ -445,6 +456,29 @@ async def test_a_conclusion_that_forgets_a_suspect_counts_if_the_turns_run_out(
 
 
 @pytest.mark.anyio
+async def test_a_lead_that_is_not_proven_comes_with_a_way_to_make_sure(
+    connection: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    [row] = connection.execute("SELECT row_id FROM changes WHERE field LIKE '%CART%'").fetchall()
+    suspect = {"name": WEB, "claim": "It was edited.", "citations": [f"changes:{row[0]}"]}
+    check = "Run kubectl exec deploy/web -- nc -z cart 81. If I am right, it fails."
+    model = FakeModel(
+        use("run_sql", sql="SELECT row_id FROM changes"),
+        use("list_suspects", suspects=[suspect]),
+        use("name_root_causes", root_causes=[suspect], proven=False, check=check),
+    )
+
+    answer = await investigate(
+        tmp_path / "incident", "", model, Narrator(tmp_path / "run.jsonl"), max_turns=3
+    )
+
+    assert f"HOW TO MAKE SURE\n\n  {check}" in answer.report
+    replay = draw(tmp_path / "incident", tmp_path / "run.jsonl", answer.result)
+    assert replay
+    assert replay.check == check
+
+
+@pytest.mark.anyio
 async def test_the_page_shows_the_same_answer_as_the_terminal(
     connection: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
@@ -484,10 +518,15 @@ def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> No
     trace = {"traceID": "t1", "spans": [span], "processes": {"p1": {"serviceName": "web"}}}
     labels = {"__name__": "calls", "service_name": "web", "le": "+Inf", "span_name": "GetCart"}
     result = [{"metric": labels, "values": [[60, "7"]]}]
-    replies = {"services": ["web", "cart"], "traces": [trace], "query_range": {"result": result}}
+    replies = {
+        "services": ["web", "cart"],
+        "traces": [trace],
+        "query_range": {"result": result},
+        "query": {"result": []},
+    }
 
-    def reply(url: str) -> dict[str, object]:
-        return {"data": next(data for name, data in replies.items() if f"/{name}" in url)}
+    def reply(url: str) -> object:
+        return next(data for name, data in replies.items() if f"/{name}?" in f"{url}?")
 
     monkeypatch.setattr(telemetry, "_get", reply)
     start = end = datetime(2025, 1, 1)
@@ -501,9 +540,39 @@ def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> No
     assert metric["tags"] == {"service_name": "web", "le": "+Inf", "span_name": "GetCart"}
 
 
+@pytest.mark.parametrize(("most", "left_out"), [(3, "requests_total"), (4, "")])
+def test_what_applications_count_is_read_except_for_the_longest_lists(
+    most: int, left_out: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = []
+    lengths = {"requests_total": 2, "queue_depth": 1, "retries_total": 1}
+
+    def reply(url: str) -> object:
+        path, _, query = url.partition("?")
+        asked.append(parse_qs(query)["query"][0])
+        if path.endswith("query_range"):
+            return {"result": []}
+        counts = [
+            {"metric": {"__name__": name}, "value": [0, str(length)]}
+            for name, length in lengths.items()
+        ]
+        return {"result": counts}
+
+    monkeypatch.setattr(telemetry, "_get", reply)
+    monkeypatch.setattr(telemetry, "MOST_SERIES", most)
+    moment = datetime(2025, 1, 1)
+
+    assert not [*telemetry.read_metrics("http://prometheus", moment, moment, ["shop"])]
+
+    _, count, own = asked
+    assert 'namespace=~"shop|"' in count
+    assert own.endswith(f'__name__!~"{left_out}"}}' if left_out else 'namespace=~"shop|"}')
+
+
 def test_a_busy_monitoring_server_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
     alerts = BytesIO(b'{"data": {"alerts": [{"state": "firing"}]}}')
-    replies: list[BytesIO | URLError] = [URLError("busy"), alerts, *[URLError("gone")] * 3]
+    other = BytesIO(b'{"name": "a shop"}')
+    replies: list[BytesIO | URLError] = [URLError("busy"), alerts, *[URLError("gone")] * 3, other]
 
     def reply(url: str, timeout: int) -> BytesIO:
         answer = replies.pop(0)
@@ -517,103 +586,8 @@ def test_a_busy_monitoring_server_is_asked_again(monkeypatch: pytest.MonkeyPatch
     assert [*telemetry.read_alerts("http://prometheus")] == [{"state": "firing"}]
     with pytest.raises(ClusterError, match=r"^http://prometheus did not answer: .*gone"):
         next(telemetry.read_alerts("http://prometheus"))
-
-
-ADDRESS = "spec.template.spec.containers.0.env.0.value"
-
-
-def _at(minutes: int) -> str:
-    return f"2025-01-01T10:{minutes:02}:00Z"
-
-
-def _scaled(replica_set: str, old: int, new: int, minutes: int) -> dict[str, object]:
-    direction = "up" if new > old else "down"
-    message = f"Scaled {direction} replica set {replica_set} from {old} to {new}"
-    metadata = {"resourceVersion": str(minutes)}
-    return {"message": message, "lastTimestamp": _at(minutes), "metadata": metadata}
-
-
-def _history(
-    body: dict[str, object],
-    *events: dict[str, object],
-    path: str,
-    revisions: dict[str, tuple[str, str]] | None = None,
-) -> list[tuple[str, object]]:
-    """The versions before now, reduced to one value."""
-    old, new = replica_sets("web")
-    for replica_set in (old, new):
-        if revisions:
-            earlier, current = revisions[replica_set["metadata"]["name"]]
-            notes = {f"{REVISION}-history": earlier, REVISION: current}
-            replica_set["metadata"]["annotations"] = notes
-    old["metadata"]["creationTimestamp"], new["metadata"]["creationTimestamp"] = _at(0), _at(10)
-    versions = earlier_versions([("2026", body)], [old, new], events)
-    found = []
-    for time, version in versions:
-        value: object = version
-        for key in path.split("."):
-            value = value[int(key)] if isinstance(value, list) else value[key]  # type: ignore[index]
-        found.append((time[14:16], value))
-    return found
-
-
-def test_scaling_is_told_apart_from_a_slow_rollout() -> None:
-    body = deployment("web", 2)
-    body["metadata"]["creationTimestamp"] = _at(0)
-    body["spec"]["replicas"] = 0
-    events = [
-        _scaled("web-1", 0, 2, 0),
-        _scaled("web-2", 0, 1, 10),
-        _scaled("web-1", 2, 1, 12),
-        _scaled("web-2", 1, 2, 13),
-        _scaled("web-1", 1, 0, 15),
-        _scaled("web-2", 2, 0, 20),
-    ]
-
-    sizes = _history(body, *events, path="spec.replicas")
-
-    assert sizes == [("00", 2), ("10", 2), ("20", 0)]
-
-
-@pytest.mark.parametrize(
-    ("steps", "sizes"),
-    [
-        # It was edited right after it was created.
-        ([("web-1", 0, 1, 0), ("web-2", 0, 1, 1), ("web-1", 1, 0, 2)], [1]),
-        # The old pod makes room for the new one.
-        ([("web-1", 1, 0, 9), ("web-2", 0, 1, 10)], [1]),
-        # Two old pods do so one after the other.
-        ([("web-1", 2, 1, 9), ("web-2", 0, 1, 10), ("web-1", 1, 0, 11), ("web-2", 1, 2, 12)], [2]),
-        # It was stopped, edited, and only started again after a while.
-        ([("web-1", 1, 0, 5), ("web-2", 0, 1, 10)], [1, 0, 1]),
-        # Another size came with the edit.
-        ([("web-2", 0, 3, 10), ("web-1", 1, 0, 11)], [1, 3]),
-        # The first events are missing.
-        ([("web-2", 2, 1, 11)], [4]),
-    ],
-)
-def test_only_what_a_rollout_leads_to_is_scaling(
-    steps: list[tuple[str, int, int, int]], sizes: list[int]
-) -> None:
-    body = deployment("web", 2)
-    body["metadata"]["creationTimestamp"] = _at(0)
-    body["spec"]["replicas"] = sizes[-1]
-
-    found = _history(body, *(_scaled(*step) for step in steps), path="spec.replicas")
-
-    assert [size for size, _ in groupby(size for _, size in found)] == sizes
-
-
-def test_a_rollback_is_dated_by_its_own_edit() -> None:
-    body = deployment("web", 1)
-    body["metadata"]["creationTimestamp"] = _at(0)
-    fields: dict[str, object] = {"f:spec": {"f:template": {"f:spec": {"f:containers": {}}}}}
-    entry = {"manager": "kubectl-rollout", "time": _at(20), "fieldsV1": fields}
-    body["metadata"]["managedFields"] = [entry]
-
-    values = _history(body, path=ADDRESS, revisions={"web-1": ("1", "3"), "web-2": ("", "2")})
-
-    assert values == [("00", "cart:80"), ("10", "cart:81"), ("20", "cart:80")]
+    with pytest.raises(ClusterError, match="http://shop is something else"):
+        next(telemetry.read_alerts("http://shop"))
 
 
 def test_every_kind_of_row_can_be_described(shop_db: duckdb.DuckDBPyConnection) -> None:
@@ -630,24 +604,3 @@ def test_events_from_before_the_period_are_left_out(
     rows = connection.execute("SELECT kind, reason, message FROM events").fetchall()
 
     assert rows == [("Pod", "Unhealthy", "Readiness probe failed")]
-
-
-def test_making_the_same_edit_again_is_seen_although_its_replica_set_is_reused() -> None:
-    body = deployment("web", 2)
-    body["metadata"]["creationTimestamp"] = _at(0)
-    fields: dict[str, object] = {"f:spec": {"f:template": {"f:spec": {"f:containers": {}}}}}
-    entry = {"manager": "kubectl-set", "time": _at(40), "fieldsV1": fields}
-    body["metadata"]["managedFields"] = [entry]
-    history = {"web-1": ("1", "3"), "web-2": ("2", "4")}
-
-    unknown = _history(body, path=ADDRESS, revisions=history)
-    known = _history(body, _scaled("web-1", 0, 1, 25), path=ADDRESS, revisions=history)
-    marks = _history(body, path="metadata.resourceVersion", revisions=history)
-
-    # Without an event, it isn't known when the first address returned, only that it did.
-    assert unknown == [("00", "cart:80"), ("10", "cart:80"), ("40", "cart:81")]
-    assert known == [("00", "cart:80"), ("10", "cart:81"), ("25", "cart:80"), ("40", "cart:81")]
-    # The loader merges versions that look the same, so each needs its own mark.
-    assert len({mark for _, mark in marks}) == len(marks)
-    sizes = _history(body, _scaled("web-1", 0, 1, 25), path="spec.replicas", revisions=history)
-    assert {size for _, size in sizes} == {1}

@@ -35,6 +35,8 @@ ALERT_SUBJECTS = (
     "node",
     "pod",
 )
+# When an event happened last. Some components write one that repeats as a series.
+LAST_TIMES = ("series.lastObservedTime", "deprecatedLastTimestamp", "lastTimestamp", "eventTime")
 FILE_TIME = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2})[-:]?(\d{2})[-:]?(\d{2})")
 
 
@@ -187,9 +189,8 @@ def _load_events(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
 
         body = raw.text("Body")
         select = f"""
-            SELECT {_timestamp(field("deprecatedLastTimestamp", "lastTimestamp", "eventTime"))}
-                    AS event_time, recorded,
-                try_cast({field("deprecatedCount", "count")} AS INTEGER) AS count,
+            SELECT {_timestamp(field(*LAST_TIMES))} AS event_time, recorded,
+                try_cast({field("series.count", "deprecatedCount", "count")} AS INTEGER) AS count,
                 {field("type")} AS type, {field("reason")} AS reason,
                 {field("regarding.namespace", "involvedObject.namespace")} AS namespace,
                 {field("regarding.kind", "involvedObject.kind")} AS kind,

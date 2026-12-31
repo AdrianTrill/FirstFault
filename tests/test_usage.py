@@ -19,6 +19,8 @@ COUNTERS: dict[tuple[str, str], list[int | None]] = {
     ("web-c", CPU): [0, 6, 9, 12],
     ("db-0", CPU): [0, 60, 120, 180],
     ("db-1", CPU): [0, 0, 0, 0],
+    # Its container started again, and so did the counter.
+    ("job", CPU): [100, 160, 10, 70],
     # It started after the first sample, and was only slowed down before its own first one.
     ("job", PERIODS): [None, 100, 150, 200],
     ("job", THROTTLED): [None, 100, 100, 100],
@@ -81,5 +83,6 @@ def test_the_use_of_a_container_is_described_with_its_limits(
 ) -> None:
     described = {use.pod: str(use).partition("] ")[2] for use in read_use(connection)}
 
+    assert described["job"].startswith("main uses 722m CPU of at most 50m")
     assert described["web-b"] == "main uses 44m CPU of at most 50m, throttled in 10% of the time"
     assert described["web-c"] == "main uses 67m CPU of at most 50m, 97 MiB memory of at most 100Mi"

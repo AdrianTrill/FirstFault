@@ -11,7 +11,8 @@ TABLES = (
 CITATION = re.compile(rf"({'|'.join(TABLES)}):(\d+)")
 # Queries rename and combine row numbers, so they can be in any column, alone or as a list.
 NUMBERS = re.compile(r"\[?\d+(?:, ?\d+)*\]?")
-ENTITY = re.compile(r"[^/\s]+/[A-Z][A-Za-z]+/[^/\s]+")
+# A kind can hold digits, and the group that it belongs to, such as Service.serving.knative.dev.
+ENTITY = re.compile(r"[^/\s]+/[A-Z][A-Za-z0-9.-]*/[^/\s]+")
 SHOWN = 300
 
 

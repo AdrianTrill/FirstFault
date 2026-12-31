@@ -38,15 +38,18 @@ EVENTS = """
     WHERE type = 'Warning' OR kind NOT IN (SELECT DISTINCT kind FROM objects)
     GROUP BY namespace, kind, base, reason
 """
-# Lines that report a problem, by kind. Without a severity, their words have to say so.
-PROBLEMS = """
+# Lines that report a problem. Without a severity, their words have to say so.
+REPORTS_PROBLEM = """
+    upper(patterns.severity) IN ('ERROR', 'FATAL', 'PANIC') OR patterns.status >= 500
+    OR (patterns.severity = '' AND regexp_matches(patterns.pattern,
+        '(?i)exception|refused|denied|time(d )?out|failed|cannot|can''t|unable|not found'))
+"""
+PROBLEMS = f"""
     SELECT patterns.first, patterns.last, patterns.lines, patterns.example, patterns.namespace,
         patterns.service, logs.body, patterns.total
     FROM (SELECT *, sum(lines) OVER (PARTITION BY namespace, service) AS total FROM log_patterns)
         AS patterns JOIN logs ON logs.row_id = patterns.example
-    WHERE upper(patterns.severity) IN ('ERROR', 'FATAL', 'PANIC') OR patterns.status >= 500
-        OR (patterns.severity = '' AND regexp_matches(patterns.pattern,
-            '(?i)exception|refused|denied|time(d )?out|failed|cannot|can''t|unable|not found'))
+    WHERE {REPORTS_PROBLEM}
     QUALIFY row_number() OVER (
         PARTITION BY patterns.namespace, patterns.service ORDER BY patterns.lines DESC, example
     ) <= 4
@@ -143,15 +146,17 @@ def edit_entries(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
             source="change",
             ref=f"changes:{row_id}",
             text=f"{_entity(namespace, kind, name)} "
-            f"{'was deleted' if action == 'deleted' else _edit(field, old, new)}"
+            f"{f'was deleted, {old}' if action == 'deleted' else edit_text(field, old, new)}"
             f"{_company(time, edits)}",
         )
         for time, row_id, action, kind, namespace, name, field, old, new in edits
     ]
 
 
-def _edit(field: str, old: str, new: str) -> str:
+def edit_text(field: str, old: str, new: str) -> str:
     """Name restarts for what they are, because Kubernetes records them as an annotation."""
+    if not field:
+        return f"was {new}"
     if field.endswith("kubectl.kubernetes.io/restartedAt"):
         return "was restarted"
     return f"{field}: {shorten(old)} -> {shorten(new)}"
@@ -217,6 +222,13 @@ def problem_entries(connection: duckdb.DuckDBPyConnection, *, newest: bool = Fal
     ]
 
 
+def count_problems(connection: duckdb.DuckDBPyConnection) -> int:
+    """Count all kinds of errors in the logs, also those that are too many to be listed."""
+    query = f"SELECT count(*) FROM log_patterns AS patterns WHERE {REPORTS_PROBLEM}"
+    [(count,)] = connection.execute(query).fetchall()
+    return int(count)
+
+
 def health_entries(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
     """Find the minute in which each service's errors, latency or traffic shifted the most."""
     rows = connection.execute("""
@@ -271,6 +283,12 @@ def span(start: datetime | None, end: datetime | None) -> str:
     return f"{start:%Y-%m-%d %H:%M} to {end:%H:%M}" if start and end else "no rows"
 
 
-def line(entry: Entry) -> str:
+def line(entry: Entry, now: datetime | None = None) -> str:
     until = f"-{entry.end:%H:%M:%S}" if entry.end and entry.end != entry.start else ""
-    return f"{entry.start:%H:%M:%S}{until} [{entry.ref}] {entry.source}: {entry.text}"
+    return f"{clock(entry.start, now)}{until} [{entry.ref}] {entry.source}: {entry.text}"
+
+
+def clock(time: datetime, now: datetime | None = None) -> str:
+    """Name the day too, if it isn't today."""
+    another_day = now is not None and time.date() != now.date()
+    return f"{time:%Y-%m-%d %H:%M:%S}" if another_day else f"{time:%H:%M:%S}"

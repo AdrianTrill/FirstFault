@@ -85,9 +85,11 @@ export interface Replay {
   root_causes: Finding[]
   /** False if the answer is only the best lead. */
   proven: boolean
-  /** What the model suggests, if it was asked to. */
   /** Empty in investigations by older versions. */
   summary: string
+  /** Which command would show whether an unproven lead is right. */
+  check?: string
+  /** What the model suggests, if it was asked to. */
   fix: string
   /** When the root cause set in. */
   began: string | null
@@ -157,6 +159,13 @@ export interface Match {
   }[]
   lead: Interval
   cases: { case: string; question: string; passed: Record<string, number> }[]
+}
+
+/** The rematch against HolmesGPT, on the faults of SREGym. */
+export interface Rematch {
+  standings: Match['standings']
+  lead: Interval
+  faults: { fault: string; what: string; passed: Record<string, number> }[]
 }
 
 /** An agent's result on the second benchmark. */

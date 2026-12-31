@@ -12,12 +12,15 @@ from typing import Any
 
 import duckdb
 
-from firstfault.agent.condition import Trouble, find_troubles
+from firstfault.agent.condition import LATEST, Trouble, find_troubles
 from firstfault.agent.describe import Reader
 from firstfault.agent.graph import WORKLOADS, Graph
+from firstfault.agent.numbers import find_unreachable, list_numbers
+from firstfault.agent.repeats import find_repeats
 from firstfault.agent.timeline import (
     COVERAGE,
     Entry,
+    count_problems,
     edit_entries,
     health_entries,
     line,
@@ -28,7 +31,8 @@ from firstfault.agent.timeline import (
 from firstfault.agent.usage import find_shortages, read_use
 from firstfault.data.patterns import VARIABLE
 
-MOST_EDITS = 60
+# Longer lists wouldn't fit into what a model can read at once. They say what they leave out.
+MOST_EDITS, MOST_BROKEN, MOST_ENTRIES = 60, 80, 200
 CLOSER_LOOKS = 5
 LAST_EDITED = """
     SELECT namespace, kind, name FROM changes WHERE action = 'updated'
@@ -59,37 +63,48 @@ WARNINGS = f"""
 ALL_COVERAGE = f"""{COVERAGE}
     UNION ALL SELECT 'container_usage', min(time), max(time), count(*) FROM container_usage
 """
-COUNT_WORKLOADS = """
-    SELECT count(DISTINCT (kind, namespace, name)) FROM objects WHERE list_contains(?, kind)
-"""
+COUNT_WORKLOADS = f"SELECT count(*) FROM ({LATEST}) WHERE list_contains(?, kind)"
 
 
 def write_briefing(connection: duckdb.DuckDBPyConnection, graph: Graph, problem: str) -> str:
     edits = edit_entries(connection)
-    troubles = [*find_troubles(connection), *find_shortages(read_use(connection))]
+    troubles = [
+        *find_troubles(connection),
+        *find_shortages(read_use(connection)),
+        *find_repeats(connection),
+        *find_unreachable(connection),
+    ]
     newest = sorted(edits, key=lambda entry: entry.start, reverse=True)
+    # New kinds of errors say more than old ones.
+    errors = problem_entries(connection, newest=True)
+    rest = count_problems(connection) - len(errors)
+    [(now,)] = connection.execute("SELECT max(seen_at) FROM objects").fetchall()
     entries = [
         *edits,
         *_creations(connection),
         *_alerts(connection),
         *_warnings(connection),
-        # New kinds of errors say more than old ones.
-        *problem_entries(connection, newest=True),
+        *errors,
         *health_entries(connection),
     ]
+    happened = sorted(entries, key=lambda entry: entry.start)
+    older = len(happened) - MOST_ENTRIES
     sections = {
         "WHAT WAS EDITED OR DELETED, newest first": [
-            *map(line, newest[:MOST_EDITS]),
+            *(line(entry, now) for entry in newest[:MOST_EDITS]),
             *([f"... and {len(newest) - MOST_EDITS} older edits"] * (len(newest) > MOST_EDITS)),
         ],
-        "WHAT DOESN'T WORK NOW, OR RUNS SHORT": _troubles(connection, troubles),
+        "WHAT DOESN'T WORK NOW, OR RUNS SHORT": _troubles(connection, troubles, problem),
         "A CLOSER LOOK AT WHAT DOESN'T WORK OR WAS JUST EDITED": [
             Reader(connection, graph).describe(entity)
             for entity in _interesting(connection, troubles, problem)
         ],
         "EVERYTHING THAT HAPPENED, oldest first": [
-            *map(line, sorted(entries, key=lambda entry: entry.start))
+            *([f"... after {older} older entries"] * (older > 0)),
+            *(line(entry, now) for entry in happened[-MOST_ENTRIES:]),
+            *([f"... and {rest} more kinds of errors, which only log_patterns lists"] * (rest > 0)),
         ],
+        "WHAT APPLICATIONS COUNT THEMSELVES, biggest changes first": list_numbers(connection),
         "WHAT EACH TABLE COVERS (times are UTC)": [
             f"{name}: {span(start, end)}, {rows} rows"
             for name, start, end, rows in connection.execute(ALL_COVERAGE).fetchall()
@@ -103,28 +118,39 @@ def write_briefing(connection: duckdb.DuckDBPyConnection, graph: Graph, problem:
 def _interesting(
     connection: duckdb.DuckDBPyConnection, troubles: Sequence[Trouble], problem: str
 ) -> list[str]:
-    """Begin with the namespaces in question. Broken and edited objects take turns."""
+    """Broken and edited objects take turns."""
     edited = [
         f"{namespace or 'cluster'}/{kind}/{name}"
         for namespace, kind, name in connection.execute(LAST_EDITED).fetchall()
     ]
     broken = [trouble.owner or trouble.entity for trouble in troubles]
     both = chain.from_iterable(zip_longest(dict.fromkeys(edited), dict.fromkeys(broken)))
+    return _in_question(filter(None, both), problem)[:CLOSER_LOOKS]
+
+
+def _in_question(entities: Iterable[str], problem: str) -> list[str]:
+    """List every entity once, and begin with the namespaces that the problem names."""
     named = {*re.findall(r"[a-z0-9-]+", problem)}
-    found = dict.fromkeys(entity for entity in both if entity)
-    return sorted(found, key=lambda entity: entity.split("/")[0] not in named)[:CLOSER_LOOKS]
+    return sorted(dict.fromkeys(entities), key=lambda each: each.split("/")[0] not in named)
 
 
-def _troubles(connection: duckdb.DuckDBPyConnection, troubles: Sequence[Trouble]) -> list[str]:
+def _troubles(
+    connection: duckdb.DuckDBPyConnection, troubles: Sequence[Trouble], problem: str
+) -> list[str]:
     """Show pods below the workload that they belong to, and similar ones only once."""
-    own = {trouble.entity: trouble for trouble in troubles if not trouble.owner}
+    own: dict[str, list[Trouble]] = {}
+    for trouble in troubles:
+        if not trouble.owner:
+            own.setdefault(trouble.entity, []).append(trouble)
     pods = [trouble for trouble in troubles if trouble.owner]
-    broken = dict.fromkeys(trouble.owner or trouble.entity for trouble in troubles)
+    broken = _in_question((trouble.owner or trouble.entity for trouble in troubles), problem)
     lines = []
-    for entity in broken:
-        itself = own.get(entity)
-        lines.append(f"[{itself.ref}] {entity} {itself.text}" if itself else entity)
+    for entity in broken[:MOST_BROKEN]:
+        itself = [f"[{each.ref}] {entity} {each.text}" for each in own.get(entity, [])]
+        lines += itself or [entity]
         lines += _alike([pod for pod in pods if pod.owner == entity])
+    if rest := broken[MOST_BROKEN:]:
+        lines.append(f"... and {len(rest)} more, such as {', '.join(rest[:MOST_ALIKE])}")
     [(workloads,)] = connection.execute(COUNT_WORKLOADS, [[*WORKLOADS]]).fetchall()
     healthy = workloads - sum(entity.split("/")[1] in WORKLOADS for entity in broken)
     others = f"the other {healthy}" if broken else f"all {healthy}"

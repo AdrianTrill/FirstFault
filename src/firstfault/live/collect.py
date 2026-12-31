@@ -5,7 +5,8 @@ So the loader, the graph and the agent work on a live cluster exactly as on the 
 
 import csv
 import json
-from collections.abc import Iterable, Iterator
+from collections import Counter
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,14 +14,19 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from firstfault.live.history import (
-    Version,
-    earlier_versions,
-    event_time,
-    hide_confidential,
+from firstfault.agent.graph import owner_of
+from firstfault.data.changes import LAST_SEEN
+from firstfault.live.history import Version, earlier_versions, event_time
+from firstfault.live.kubectl import (
+    GROUPS,
+    MOST_OF_A_KIND,
+    ClusterError,
+    Json,
+    Kubectl,
+    group_of,
 )
-from firstfault.live.kubectl import ClusterError, Json, Kubectl
 from firstfault.live.logs import read_logs
+from firstfault.live.privacy import hide_confidential
 from firstfault.live.telemetry import Row, read_alerts, read_metrics, read_spans
 
 OBJECT_COLUMNS = ("Timestamp", "Body")
@@ -58,6 +64,8 @@ METRIC_COLUMNS = (
     "tags",
 )
 GAPS = "gaps.json"
+# What is kept of an object that is gone.
+IDENTITY = ("name", "namespace", "uid", "ownerReferences", "creationTimestamp")
 SYSTEM_NAMESPACES = ("kube-system", "kube-public", "kube-node-lease", "local-path-storage")
 
 
@@ -83,8 +91,10 @@ class Gaps(BaseModel):
     logs: dict[str, str] = {}
     # Why logs could not be read, and of which running pods.
     unread: dict[str, list[str]] = {}
-    # Kinds of objects that the user may not list.
+    # Kinds of objects that the user may not list, or that took too long.
     kinds: list[str] = []
+    # Why other objects could not be listed.
+    failed: list[str] = []
     # Metrics, alerts or traces that could not be read, and why. They often fail with the rest.
     telemetry: dict[str, str] = {}
 
@@ -94,16 +104,43 @@ def read_gaps(folder: Path) -> Gaps:
     return Gaps.model_validate_json(path.read_text("utf-8")) if path.exists() else Gaps()
 
 
-def record_objects(objects: Iterable[Json], recording: Path) -> int:
-    """Add the objects that changed since the last recording, and return how many there were."""
-    known = {_write_number(body) for _, body in read_recording(recording)}
-    now = _format(datetime.now(UTC))
-    new = [body for body in objects if _write_number(body) not in known]
+def record_objects(kubectl: Kubectl, objects: Sequence[Json], recording: Path) -> int:
+    """Add what changed or disappeared since the last look, and return how many objects that is."""
+    versions = read_recording(recording)
+    known = {_write_number(body) for _, body in versions}
+    new = [hide_confidential(body) for body in objects if _write_number(body) not in known]
+    if versions and kubectl.saw_everything():
+        last_look = datetime.fromtimestamp(recording.stat().st_mtime, UTC)
+        new.extend(_gone(versions, objects, last_look))
     recording.parent.mkdir(parents=True, exist_ok=True)
+    now = _format(datetime.now(UTC))
     with recording.open("a", encoding="utf-8") as file:
-        for body in new:
-            file.write(json.dumps([now, hide_confidential(body)]) + "\n")
+        file.writelines(f"{json.dumps([now, body])}\n" for body in new)
+    # Its own time tells when somebody last looked, even if nothing had changed.
+    recording.touch()
     return len(new)
+
+
+def _gone(
+    versions: Iterable[Version], objects: Sequence[Json], last_look: datetime
+) -> Iterator[Json]:
+    """Give everything that isn't there any more a last version that says so."""
+    counts = Counter(body["kind"] for body in objects)
+    present = {_identity(body) for body in objects}
+    # A kind is called differently as soon as another extension uses the same name.
+    ids = {body["metadata"]["uid"] for body in objects}
+    for identity, body in {_identity(body): body for _, body in versions}.items():
+        metadata = body["metadata"]
+        # Extensions can have very many objects, and then only some are read.
+        cut = group_of(body) not in GROUPS and counts[body["kind"]] >= MOST_OF_A_KIND
+        if LAST_SEEN in body or identity in present or metadata["uid"] in ids or cut:
+            continue
+        kept = {key: metadata[key] for key in IDENTITY if key in metadata}
+        yield {
+            "kind": body["kind"],
+            "metadata": kept | {"resourceVersion": "gone"},
+            LAST_SEEN: _format(last_look)[:19],
+        }
 
 
 def _write_number(body: Json) -> tuple[str, str]:
@@ -126,7 +163,7 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
     end = datetime.now(UTC)
     start = end - timedelta(minutes=scope.minutes)
     objects = kubectl.objects()
-    record_objects(objects, recording)
+    record_objects(kubectl, objects, recording)
     recorded = _relevant(read_recording(recording), objects, start)
     first: dict[str, Version] = {}
     for time, body in recorded:
@@ -136,7 +173,9 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
     folder.mkdir(parents=True)
     counts = {
         "objects": write_rows(
-            folder / "k8s_objects_raw.tsv", OBJECT_COLUMNS, _objects([*earlier, *recorded], start)
+            folder / "k8s_objects_raw.tsv",
+            OBJECT_COLUMNS,
+            _objects([*earlier, *recorded], start),
         ),
         "events": write_rows(
             folder / "k8s_events_raw.tsv",
@@ -152,7 +191,8 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
         ),
         **_telemetry(scope, folder, start, end, gaps.telemetry),
     }
-    gaps.kinds.extend(sorted(kubectl.refused))
+    gaps.kinds.extend(sorted(kubectl.refused | kubectl.too_slow))
+    gaps.failed.extend(sorted(kubectl.failed))
     (folder / GAPS).write_text(gaps.model_dump_json(), "utf-8")
     return counts
 
@@ -169,7 +209,9 @@ def _telemetry(
             missing[what] = str(error)
 
     spans = read_spans(scope.jaeger, start, end) if scope.jaeger else ()
-    metrics = read_metrics(scope.prometheus, start, end) if scope.prometheus else ()
+    metrics = (
+        read_metrics(scope.prometheus, start, end, scope.namespaces) if scope.prometheus else ()
+    )
     alerts = [*available("alerts", read_alerts(scope.prometheus))] if scope.prometheus else []
     for name in ("alerts", "metrics"):
         (folder / name).mkdir()
@@ -188,21 +230,27 @@ def _telemetry(
 def _relevant(
     recorded: Iterable[Version], objects: Iterable[Json], start: datetime
 ) -> list[Version]:
-    """Forget what was gone before the period began, such as the pods of an earlier rollout."""
-    existing = {body["metadata"]["uid"] for body in objects}
-    return [
-        (time, body)
-        for time, body in recorded
-        if body["metadata"]["uid"] in existing or time >= _format(start)
-    ]
+    """Forget what was gone before the period began, such as the pods of an earlier rollout.
+
+    An older recording may show confidential values that are hidden by now.
+    """
+    versions = [(time, hide_confidential(body)) for time, body in recorded]
+    wanted = {_identity(body) for body in objects} | {
+        _identity(body) for _, body in versions if body.get(LAST_SEEN, "") >= _format(start)
+    }
+    return [(time, body) for time, body in versions if _identity(body) in wanted]
+
+
+def _identity(body: Json) -> tuple[str, str, str]:
+    metadata = body["metadata"]
+    return body["kind"], metadata.get("namespace", ""), metadata["name"]
 
 
 def _objects(versions: Iterable[Version], start: datetime) -> Iterator[Row]:
     """Keep each object's versions since the start, and the last one before it for comparison."""
     newest_old: dict[tuple[str, str, str], Row] = {}
     for time, body in sorted(versions, key=lambda version: version[0]):
-        metadata = body["metadata"]
-        key = (body["kind"], metadata.get("namespace", ""), metadata["name"])
+        key = _identity(body)
         row = {"Timestamp": time, "Body": body}
         if time < _format(start):
             newest_old[key] = row
@@ -215,27 +263,20 @@ def _objects(versions: Iterable[Version], start: datetime) -> Iterator[Row]:
 
 def _log_rows(kubectl: Kubectl, scope: Scope, objects: Iterable[Json], gaps: Gaps) -> Iterator[Row]:
     """Return every line, and note which logs are incomplete."""
-    bodies = [*objects]
-    owners = {body["metadata"].get("uid"): body for body in bodies}
+    bodies = {_identity(body): body for body in objects}
     pods = [
         body
-        for body in bodies
-        if body["kind"] == "Pod" and scope.covers(body["metadata"].get("namespace", ""))
+        for (kind, namespace, _), body in bodies.items()
+        if kind == "Pod" and scope.covers(namespace)
     ]
     for log in read_logs(kubectl, pods, scope.minutes):
         if log.cut:
             gaps.logs[log.name] = log.start
         if log.problem:
             gaps.unread.setdefault(log.problem, []).append(log.name)
-        yield from log.rows(_workload(log.pod, owners))
-
-
-def _workload(body: Json, owners: dict[str, Json]) -> str:
-    """Follow the owners up from a pod to its deployment."""
-    for owner in body["metadata"].get("ownerReferences") or []:
-        if owner["uid"] in owners:
-            return _workload(owners[owner["uid"]], owners)
-    return str(body["metadata"]["name"])
+        _, namespace, name = _identity(log.pod)
+        owner = owner_of(namespace, log.pod, bodies)
+        yield from log.rows(owner.rpartition("/")[2] if owner else name)
 
 
 def write_rows(path: Path, columns: tuple[str, ...], rows: Iterable[Row]) -> int:

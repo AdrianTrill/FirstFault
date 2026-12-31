@@ -10,25 +10,28 @@ CPU, PERIODS, THROTTLED, MEMORY = (
     "container_cpu_cfs_throttled_periods_total",
     "container_memory_working_set_bytes",
 )
-# A counter that appears later than the others has started at zero, together with its container.
+# A counter that appears later than the others has started at zero, together with its container. So
+# has one that falls.
 CONTAINER_USAGE = f"""
 CREATE TABLE container_usage AS
 WITH samples AS (
     SELECT metric, namespace, pod, try_cast(tags AS JSON) ->> 'container' AS container, time,
-        value, lag(value) OVER series AS before, lag(time) OVER series AS since,
+        value, value - coalesce(lag(value) OVER series, 0) AS increase,
+        lag(time) OVER series AS since,
         min(time) OVER () AS oldest, max(time) OVER () AS newest
     FROM metrics WHERE metric IN ('{CPU}', '{PERIODS}', '{THROTTLED}', '{MEMORY}')
     WINDOW series AS (PARTITION BY metric, pod, tags ORDER BY time)
 ), used AS (
     SELECT namespace, pod, container, max(time) AS time,
-        sum(value - before) FILTER (metric = '{CPU}') / epoch(max(time) FILTER (metric = '{CPU}')
-            - min(since) FILTER (metric = '{CPU}')) AS cores,
-        sum(value - coalesce(before, 0)) FILTER (metric = '{THROTTLED}') / nullif(
-            sum(value - coalesce(before, 0)) FILTER (metric = '{PERIODS}'), 0) AS throttled,
+        sum(if(increase < 0, value, increase)) FILTER (metric = '{CPU}' AND since IS NOT NULL)
+            / epoch(max(time) FILTER (metric = '{CPU}') - min(since) FILTER (metric = '{CPU}'))
+            AS cores,
+        sum(if(increase < 0, value, increase)) FILTER (metric = '{THROTTLED}') / nullif(
+            sum(if(increase < 0, value, increase)) FILTER (metric = '{PERIODS}'), 0) AS throttled,
         max(value) FILTER (metric = '{MEMORY}') AS bytes
     FROM samples
     WHERE container NOT IN ('', 'POD') AND time > newest - INTERVAL {MINUTES} minute
-        AND (before IS NOT NULL OR time > oldest)
+        AND (since IS NOT NULL OR time > oldest)
     GROUP BY namespace, pod, container
 )
 SELECT row_number() OVER (ORDER BY namespace, pod, container) AS row_id, time, namespace, pod,

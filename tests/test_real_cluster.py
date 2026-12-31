@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from collections.abc import Iterator
 
 import duckdb
@@ -10,6 +11,7 @@ import pytest
 
 from firstfault.agent.graph import build_graph
 from firstfault.agent.timeline import build_timeline
+from firstfault.data.changes import APPLIED_AGAIN
 from firstfault.data.load import load_incident
 from firstfault.live.collect import Gaps, Scope, collect, read_gaps
 from firstfault.live.kubectl import Kubectl
@@ -68,7 +70,24 @@ spec:
             echo "INFO book $i is there"
           done
           sleep 3600
+---
+apiVersion: v1
+kind: Pod
+metadata: {{name: till, namespace: bookshop}}
+spec:
+  initContainers:
+  - {{name: opens, image: "busybox:1.36", command: [echo, the till is open]}}
+  containers:
+  - {{name: broken, image: "registry.invalid/none:1"}}
+  - {{name: works, image: "busybox:1.36", command: [sh, -c, "echo the till works; sleep 3600"]}}
 """
+PRICES = """
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prices, namespace: bookshop}
+data: {a: "1", b: "1", c: "1", d: "1", e: "1", f: "1"}
+"""
+WORKS = "jsonpath={.status.containerStatuses[?(@.name=='works')].ready}=true"
 
 
 def _kubectl(*arguments: str, given: str = "") -> None:
@@ -82,7 +101,12 @@ def connection(
 ) -> Iterator[duckdb.DuckDBPyConnection]:
     folder = tmp_path_factory.mktemp("cluster")
     _kubectl("apply", "--filename=-", given=SHOP)
+    _kubectl("apply", "--filename=-", given=PRICES)
+    # Kubernetes only counts in seconds.
+    time.sleep(2)
+    _kubectl("apply", "--filename=-", given=PRICES.replace('f: "1"', 'f: "2"'))
     _kubectl("rollout", "status", "deployment/shelf", "--namespace=bookshop", "--timeout=180s")
+    _kubectl("wait", "pod/till", f"--for={WORKS}", "--namespace=bookshop", "--timeout=180s")
     collect(Kubectl(CONTEXT), Scope(60), folder / "incident", folder / "recording.jsonl")
     assert read_gaps(folder / "incident") == Gaps()
     with open_locked(load_incident(folder / "incident", folder)) as opened:
@@ -106,6 +130,23 @@ def test_an_old_error_in_a_long_log_is_pointed_out(connection: duckdb.DuckDBPyCo
     timeline = build_timeline(connection, with_logs=True)
 
     assert f"bookshop/shelf wrote 1 of its {LINES + 1:,} lines like this: ERROR" in timeline
+
+
+def test_a_container_that_cannot_start_does_not_hide_the_logs_of_the_others(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    rows = connection.execute("SELECT DISTINCT body FROM logs WHERE service = 'till'").fetchall()
+
+    assert {text for (text,) in rows} == {"the till is open", "the till works"}
+
+
+def test_a_config_map_that_was_applied_again_is_an_edit(
+    connection: duckdb.DuckDBPyConnection,
+) -> None:
+    rows = connection.execute("""
+        SELECT new_value FROM changes WHERE name = 'prices' AND action = 'updated'""").fetchall()
+
+    assert rows == [(APPLIED_AGAIN,)]
 
 
 def test_the_graph_leads_from_a_workload_to_its_permissions_and_storage(

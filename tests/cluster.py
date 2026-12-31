@@ -25,16 +25,16 @@ name = "logs.txt" if sys.argv[1] == "logs" else sys.argv[2].split(",")[0] + ".js
 off_limits = (here / "off-limits.txt").read_text().split()
 if "everything" in off_limits and "--all-namespaces" in sys.argv:
     name = "nothing.json"
-text = (here / name).read_text()
+text = (here / name).read_bytes().decode()
 for option in sys.argv:
     if option.startswith("--tail="):
         text = "".join(text.splitlines(keepends=True)[-int(option.removeprefix("--tail=")) :])
 print(text, end="")
-if sys.argv[1] == "get" and off_limits:
-    # Like kubectl, it lists what it may, and then fails.
-    for kind in off_limits:
-        print(f"Error from server (Forbidden): {kind} is forbidden: User x", file=sys.stderr)
-    sys.exit(1)
+problems = [f"Error from server (Forbidden): {kind} is forbidden: User x" for kind in off_limits]
+problems += (here / "problems.txt").read_text().splitlines()
+if sys.argv[1] == "get" and problems:
+    # Like kubectl, it lists what it can, and then fails.
+    sys.exit("\\n".join(problems))
 """
 LONG_AGO, FIRST, EDIT = (
     f"{datetime.now(UTC) - timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%SZ}"
@@ -50,6 +50,7 @@ class Cluster:
         (folder / "kubectl").chmod(0o755)
         self.show([deployment("web", 2), *replica_sets("web"), config_map("off", version="1")])
         self.refuse()
+        self.fail("")
         self.extend({})
         (folder / "certificates.txt").write_text("")
         (folder / "nothing.json").write_text('{"items": []}')
@@ -81,6 +82,10 @@ class Cluster:
     def refuse(self, *kinds: str) -> None:
         """Put some kinds off limits, or everything unless a namespace is named."""
         (self.folder / "off-limits.txt").write_text(" ".join(kinds))
+
+    def fail(self, problem: str) -> None:
+        """Let kubectl complain whenever it lists something."""
+        (self.folder / "problems.txt").write_text(problem)
 
     def calls(self) -> list[str]:
         return (self.folder / "calls.txt").read_text().splitlines()
@@ -115,9 +120,10 @@ def config_map(flag: str, version: str, edited: str = "") -> Json:
     body["metadata"]["resourceVersion"] = version
     body["data"] = {"checkout": flag, "api-token": "planted-secret"}
     if edited:
-        fields: Json = {"f:data": {"f:checkout": {}}}
-        entry = {"manager": "kubectl-edit", "time": edited, "fieldsV1": fields}
-        body["metadata"]["managedFields"] = [entry]
+        body["metadata"]["managedFields"] = [
+            {"manager": "kubectl-create", "time": FIRST, "fieldsV1": {"f:data": {".": {}}}},
+            {"manager": "kubectl-edit", "time": edited, "fieldsV1": {"f:data": {"f:checkout": {}}}},
+        ]
     return body
 
 

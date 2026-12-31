@@ -62,8 +62,9 @@ def record(
     recording = _open_store(_cluster(Kubectl(context))) / "recording.jsonl"
     typer.echo("Recording changes. Stop with Ctrl-C.")
     while True:
+        kubectl = Kubectl(context)
         try:
-            count = record_objects(Kubectl(context).objects(), recording)
+            count = record_objects(kubectl, kubectl.objects(), recording)
         except ClusterError as error:
             typer.echo(f"{datetime.now():%H:%M:%S} {error}", err=True)
         else:
@@ -105,7 +106,7 @@ def investigate(
     typer.echo(f"Reading the cluster, {cluster}")
     try:
         if wait:
-            record_objects(wait_for_effects(kubectl, typer.echo), recording)
+            record_objects(kubectl, wait_for_effects(kubectl, typer.echo), recording)
         counts = collect(kubectl, scope, folder, recording)
     except ClusterError as error:
         advice = "\nName the namespaces that you may read with --namespace." * bool(kubectl.refused)
@@ -113,6 +114,10 @@ def investigate(
     _show_counts(counts)
     if kubectl.refused:
         typer.echo(f"  You may not read {', '.join(sorted(kubectl.refused))}")
+    if kubectl.too_slow:
+        typer.echo(f"  Too slow to be read: {', '.join(sorted(kubectl.too_slow))}")
+    for why in sorted(kubectl.failed):
+        typer.echo(f"  Not everything could be read. {why}")
     for what, why in read_gaps(folder).telemetry.items():
         typer.echo(f"  Without the {what}: {why}")
     typer.echo("Investigating")

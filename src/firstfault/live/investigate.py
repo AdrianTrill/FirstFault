@@ -1,6 +1,7 @@
 """Investigates one collected incident, and shows what the model asks on the way."""
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from firstfault.agent.toolbox import sql_tool
 from firstfault.data.load import load_incident
 from firstfault.live.briefing import write_briefing
 from firstfault.live.collect import Gaps, read_gaps
-from firstfault.live.kubectl import KINDS
+from firstfault.live.kubectl import GROUPS, KINDS
 from firstfault.live.report import WIDTH, write_report
 from firstfault.model import Conversations
 from firstfault.report.replay import Replay, build_replay
@@ -27,6 +28,7 @@ from firstfault.transcript import Transcript
 
 PROMPT = Path(__file__).with_name("prompt.txt").read_text("utf-8")
 NO_PROBLEM = "They didn't say what goes wrong. Find out what does."
+MOST_PODS = 20
 
 
 class Narrator(Transcript):
@@ -54,15 +56,13 @@ async def investigate(
     with open_locked(load_incident(incident, incident / "databases")) as connection:
         gaps, graph = read_gaps(incident), build_graph(connection)
         briefing = write_briefing(connection, graph, problem) + _describe(gaps)
-        # A refused kind also names its group, such as roles.rbac.authorization.k8s.io.
-        refused = {kind.split(".")[0] for kind in gaps.kinds}
         case = Case(
             connection=connection,
             graph=graph,
             briefing=PROMPT.format(
                 problem=problem or NO_PROBLEM,
                 briefing=briefing,
-                kinds=", ".join(kind for kind in KINDS if kind not in refused),
+                kinds=_name_kinds(gaps.kinds),
                 limit=MAX_SUSPECTS,
             ),
             client=client,
@@ -76,17 +76,30 @@ async def investigate(
         return Answer(write_report(connection, result, problem, gaps), result)
 
 
+def _name_kinds(missing: Sequence[str]) -> str:
+    """Say which kinds were read. A missing one also names its group, such as routes.example.com."""
+    own = {name for name, _, group in (kind.partition(".") for kind in missing) if group in GROUPS}
+    others = [kind for kind in missing if kind.partition(".")[2] not in GROUPS]
+    extensions = f"custom resources, except {', '.join(others)}" if others else "custom resources"
+    return f"{', '.join(kind for kind in KINDS if kind not in own)}, and all {extensions}"
+
+
 def _describe(gaps: Gaps) -> str:
     """What is missing may still have happened."""
     lines = [
         *(f"the log of {pod}, before {start}" for pod, start in gaps.logs.items()),
         *(
-            f"the logs of {len(pods)} running pods, {', '.join(pods)}: {why}"
+            f"the logs of {len(pods)} running pods, {_name_some(pods)}: {why}"
             for why, pods in gaps.unread.items()
         ),
+        *(f"some objects: {why}" for why in gaps.failed),
         *(f"the {what}: {why}" for what, why in gaps.telemetry.items()),
     ]
     return "\n".join(["\n\nWHAT COULD NOT BE READ", *lines]) if lines else ""
+
+
+def _name_some(pods: Sequence[str]) -> str:
+    return ", ".join(pods[:MOST_PODS]) + " and others" * (len(pods) > MOST_PODS)
 
 
 def _tools(

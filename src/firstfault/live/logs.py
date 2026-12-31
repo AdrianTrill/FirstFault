@@ -17,6 +17,8 @@ SHARED_LINES = 600_000
 # How many logs to read at once.
 READERS = 8
 SEVERITY = re.compile(r"\b(fatal|panic|error|warn|info|debug)", re.IGNORECASE)
+# All real lines start with a time. Anything else is what kubectl or the node says instead of a log.
+DATED = re.compile(r"\d{4}-\d\d-\d\dT\S+( |$)")
 
 
 @dataclass(frozen=True)
@@ -39,7 +41,9 @@ class Log:
 
     def rows(self, workload: str) -> Iterator[Row]:
         for line in self.lines:
-            time, _, message = line.partition(" ")
+            time, _, text = line.partition(" ")
+            # Of a progress bar, a terminal only shows the last state.
+            message = text.rstrip("\r").rpartition("\r")[2]
             severity = SEVERITY.search(message[:200])
             yield {
                 "Timestamp": plain_time(time),
@@ -68,24 +72,35 @@ def read_logs(kubectl: Kubectl, pods: Sequence[Json], minutes: int) -> Iterator[
 
 
 def _read(kubectl: Kubectl, minutes: int, lines: int, pod: Json) -> Log:
-    metadata = pod["metadata"]
-    statuses = pod.get("status", {}).get("containerStatuses") or []
-    restarted = any(status.get("restartCount") for status in statuses)
-    runs = any("running" in (status.get("state") or {}) for status in statuses)
+    metadata, status = pod["metadata"], pod.get("status") or {}
+    statuses = [
+        *(status.get("initContainerStatuses") or []),
+        *(status.get("containerStatuses") or []),
+    ]
+    restarted = any(each.get("restartCount") for each in statuses)
     found: list[str] = []
     problem = ""
     for previous in (True, False) if restarted else (False,):
         try:
-            found += kubectl.logs(
+            text = kubectl.logs(
                 metadata.get("namespace", ""),
                 metadata["name"],
                 minutes=minutes,
                 lines=lines,
                 previous=previous,
-            ).splitlines()
+            )
         except ClusterError as error:
-            # A container that never started has no log. Its events say why.
-            if runs and not previous:
-                # The address of the log comes first, and is different for every pod.
-                problem = str(error).rpartition('": ')[2]
+            text = str(error)
+        for line in text.split("\n"):
+            if DATED.match(line):
+                found.append(line)
+            # A container that hasn't started has no log. Its state and its events say why.
+            elif line and not previous and "waiting to start" not in line and _runs(statuses):
+                # The address of the log comes first. Like the pod's name, it is always different.
+                reason = line.removeprefix("error: ").rpartition('": ')[2]
+                problem = reason.replace(metadata["name"], "(its name)")
     return Log(pod, found, problem=problem)
+
+
+def _runs(statuses: Sequence[Json]) -> bool:
+    return any("running" in (status.get("state") or {}) for status in statuses)

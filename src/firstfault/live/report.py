@@ -13,26 +13,36 @@ from firstfault.live.collect import Gaps
 WIDTH = 100
 LONGEST_ROW = 240
 
+
+def _at(column: str) -> str:
+    """SQL for the time of a row, with its day if that isn't today."""
+    today = "(SELECT max(seen_at)::DATE FROM objects)"
+    day = f"CASE WHEN {column}::DATE = {today} THEN '' ELSE strftime({column}, '%Y-%m-%d ') END"
+    return f"{day} || strftime({column}, '%H:%M:%S')"
+
+
 # How to say what a cited row shows. Every table has its own way.
 SENTENCES = {
-    "alerts": "strftime(started, '%H:%M:%S') || ' alert ' || name || ': ' || description",
-    "changes": """strftime(time, '%H:%M:%S') || ' ' || coalesce(nullif(namespace, ''), 'cluster')
-        || '/' || kind || '/' || name || ' ' || action || ' '
-        || CASE action WHEN 'updated' THEN field || ': ' || old_value || ' -> ' || new_value
-            ELSE '' END""",
-    "container_usage": """strftime(time, '%H:%M:%S') || ' ' || pod || ' ' || container || ' used '
+    "alerts": f"{_at('started')} || ' alert ' || name || ': ' || description",
+    "changes": f"""{_at("time")} || ' ' || coalesce(nullif(namespace, ''), 'cluster')
+        || '/' || kind || '/' || name || ' ' || CASE
+            WHEN action = 'updated' AND field = '' THEN new_value
+            WHEN action = 'updated'
+                THEN 'updated ' || field || ': ' || old_value || ' -> ' || new_value
+            WHEN action = 'deleted' THEN 'deleted, ' || old_value ELSE action END""",
+    "container_usage": f"""{_at("time")} || ' ' || pod || ' ' || container || ' used '
         || coalesce(cpu_millicores || 'm CPU, ', '') || coalesce(memory_mib || ' MiB memory', '')
         || coalesce(', throttled in ' || round(100 * throttled_share) || '% of the time', '')""",
-    "events": """strftime(time, '%H:%M:%S') || ' ' || kind || '/' || name || ' ' || reason || ': '
+    "events": f"""{_at("time")} || ' ' || kind || '/' || name || ' ' || reason || ': '
         || message""",
-    "logs": "strftime(time, '%H:%M:%S') || ' ' || service || ' logged: ' || body",
-    "metrics": """strftime(time, '%H:%M:%S') || ' ' || metric || ' of '
+    "logs": f"{_at('time')} || ' ' || service || ' logged: ' || body",
+    "metrics": f"""{_at("time")} || ' ' || metric || ' of '
         || coalesce(nullif(pod, ''), service) || ' = ' || value""",
     "objects": """coalesce(nullif(namespace, ''), 'cluster') || '/' || kind || '/' || name
         || ' as it was at ' || strftime(seen_at, '%H:%M:%S')""",
     "service_health": """strftime(time, '%H:%M') || ' ' || service || ': ' || calls || ' calls, '
         || errors || ' errors' || coalesce(', p95 ' || p95_ms || ' ms', '')""",
-    "spans": """strftime(time, '%H:%M:%S') || ' ' || service || ' ' || name || ': ' || status
+    "spans": f"""{_at("time")} || ' ' || service || ' ' || name || ': ' || status
         || ' after ' || round(duration_ms) || ' ms ' || status_message""",
 }
 
@@ -60,6 +70,8 @@ def write_report(
     for cause in result.root_causes:
         lines += ["", f"  {cause.name}", *_paragraph(cause.claim, "    ")]
         lines += _evidence(connection, cause.citations)
+    if conclusion and conclusion.check and not conclusion.proven:
+        lines += ["", "HOW TO MAKE SURE", "", *_paragraph(conclusion.check, "  ")]
     if conclusion and conclusion.fix:
         lines += ["", "POSSIBLE FIX, not tried", "", *_paragraph(conclusion.fix, "  ")]
     dropped = result.conclusion.dropped if result.conclusion else []
