@@ -12,6 +12,7 @@ from firstfault.holmes.judge import JudgedStore, judge_runs
 from firstfault.holmes.match import Match
 from firstfault.holmes.meter import Meter
 from firstfault.holmes.results import FIRSTFAULT, SUCCESSOR, site_match, to_markdown
+from firstfault.holmes.saved import investigate_saved, save_cluster
 from firstfault.holmes.tools import FirstFault, HolmesGPT, install
 from firstfault.model import ModelClient
 from firstfault.report.export import SITE_DATA
@@ -30,10 +31,12 @@ Trial = Annotated[bool, typer.Option("--trial", help="Use the three cases that d
 
 
 @app.command()
-def download() -> None:
+def download(
+    cases_only: Annotated[bool, typer.Option("--cases-only", help="Without the tools.")] = False,
+) -> None:
     """Get HolmesGPT's test cases, and the tools in the versions that are compared."""
     download_cases()
-    for tool in (PLAYER, HolmesGPT(0), IMPROVED):
+    for tool in () if cases_only else (PLAYER, HolmesGPT(0), IMPROVED):
         install(tool)
 
 
@@ -45,17 +48,31 @@ def play(
     """Break the current cluster in 47 ways, and let the tools find the cause three times each."""
     if not trial and not is_frozen(REPOSITORY):
         raise typer.BadParameter("Only frozen code may play the cases that count")
-    selection, settings = load_selection(), ModelSettings()
-    try:
-        cluster = Cluster()
-    except (SetupError, OverloadError) as error:
-        typer.echo(error, err=True)
-        raise typer.Exit(1) from error
+    selection, settings, cluster = load_selection(), ModelSettings(), _open_cluster()
     with Meter(settings) as meter:
         rounds = ((PLAYER, HolmesGPT(settings.context_window)), (IMPROVED,))
         match = Match(cluster, meter, rounds, TRIAL if trial else RESULTS, FOLDER / "records")
         for name in only or (selection.trial if trial else selection.chosen):
             match.play(load_case(name))
+
+
+@app.command()
+def save(
+    part: Annotated[int, typer.Option(help="Which part of the cases, from 0 on.")] = 0,
+    parts: Annotated[int, typer.Option(help="In how many parts they are split.")] = 1,
+) -> None:
+    """Break the current cluster in 47 ways, and save what FirstFault reads there."""
+    cluster = _open_cluster()
+    for name in load_selection().chosen[part::parts]:
+        save_cluster(cluster, load_case(name))
+
+
+@app.command()
+def investigate() -> None:
+    """Let the working copy investigate the saved clusters. Its makers know these cases."""
+    cases = [load_case(name) for name in load_selection().chosen]
+    with Meter(ModelSettings()) as meter:
+        asyncio.run(investigate_saved(meter, RESULTS, cases))
 
 
 @app.command()
@@ -77,3 +94,11 @@ def report(trial: Trial = False) -> None:
         questions = {name: load_case(name).question for name in selection.chosen}
         numbers = site_match(runs, selection, questions).model_dump_json(indent=1)
         (SITE_DATA / "holmesgpt.json").write_text(numbers + "\n", "utf-8")
+
+
+def _open_cluster() -> Cluster:
+    try:
+        return Cluster()
+    except (SetupError, OverloadError) as error:
+        typer.echo(error, err=True)
+        raise typer.Exit(1) from error

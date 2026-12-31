@@ -15,7 +15,7 @@ import yaml
 from pydantic import SecretStr
 
 from fakes import FakeModel, say, use
-from firstfault.holmes import cases, judge, tools
+from firstfault.holmes import cases, judge, saved, tools
 from firstfault.holmes.cases import Case, load_case, load_selection
 from firstfault.holmes.cluster import MARK, Cluster, OverloadError, SetupError
 from firstfault.holmes.judge import JudgedRun, JudgedStore, JudgeError, judge_runs
@@ -30,6 +30,8 @@ from firstfault.holmes.results import (
     to_markdown,
 )
 from firstfault.holmes.tools import Start
+from firstfault.live.investigate import Answer
+from firstfault.model import ModelClient
 from firstfault.runs import Outcome
 from firstfault.scoring.score import Score
 from firstfault.settings import ModelSettings
@@ -73,7 +75,10 @@ class ModelServer(BaseHTTPRequestHandler):
             "completion_tokens": 20,
             "completion_tokens_details": details,
         }
-        text = json.dumps({"usage": usage}).encode()
+        message = {"role": "assistant", "content": "The bank is closed."}
+        choices = [{"index": 0, "message": message, "finish_reason": "stop"}]
+        reply = {"id": "1", "object": "chat.completion", "created": 0, "model": "fake"}
+        text = json.dumps(reply | {"choices": choices, "usage": usage}).encode()
         self.send_response(503 if "outage" in json.dumps(body) else 200)
         self.send_header("Content-Length", str(len(text)))
         self.end_headers()
@@ -217,9 +222,9 @@ def test_a_script_that_hangs_is_a_setup_failure(
 def test_both_tools_get_the_same_settings_and_never_the_key(model_server: ModelSettings) -> None:
     with Meter(model_server) as meter:
         body = json.dumps({"model": "fake", "temperature": 0.0}).encode()
-        urlopen(Request(f"{meter.url('run-1')}/chat/completions", body)).read()
+        urlopen(Request(f"{meter.start('run-1')}/chat/completions", body)).read()
         with pytest.raises(HTTPError, match="503"):
-            urlopen(Request(f"{meter.url('run-2')}/chat/completions", b'{"model": "outage"}'))
+            urlopen(Request(f"{meter.start('run-2')}/chat/completions", b'{"model": "outage"}'))
 
     [(key, asked), _] = ModelServer.asked
     assert key == f"Bearer {KEY}"
@@ -315,6 +320,49 @@ def test_a_case_does_not_count_if_the_computer_was_overloaded(
         Cluster()
 
 
+def test_a_broken_cluster_is_saved_once_and_then_cleaned(
+    machine: Path, case: Case, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[set[str]] = []
+
+    def read(kubectl: object, scope: object, folder: Path, recording: Path) -> None:
+        seen.append({path.name for path in (machine / "namespaces").iterdir()})
+        folder.mkdir(parents=True)
+
+    monkeypatch.setattr(saved, "collect", read)
+    cluster = Cluster()
+
+    saved.save_cluster(cluster, case, tmp_path / "clusters")
+    saved.save_cluster(cluster, case, tmp_path / "clusters")
+
+    assert seen == [{MARK, "bank", "extra"}]
+    assert [path.name for path in (machine / "namespaces").iterdir()] == [MARK]
+
+
+@pytest.mark.anyio
+async def test_the_working_copy_investigates_what_was_saved(
+    case: Case, model_server: ModelSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def solve(incident: Path, problem: str, client: ModelClient, *_: object) -> Answer:
+        await client.generate([], {})
+        return Answer(report=f"{problem} The bank is closed.", replay=None)
+
+    monkeypatch.setattr(saved, "investigate", solve)
+    monkeypatch.setattr(saved, "load_incident", lambda *_: None)
+    (tmp_path / "clusters" / case.name).mkdir(parents=True)
+    (tmp_path / "clusters" / case.name / "seconds.txt").write_text("2.5")
+    results = JudgedStore(tmp_path / "results", repeats=2)
+
+    with Meter(model_server) as meter:
+        await saved.investigate_saved(meter, results, [case], tmp_path / "clusters")
+
+    first, second = results.load()
+    assert (first.agent, first.repeat, second.repeat) == (saved.WORKING_COPY, 1, 2)
+    assert first.outcome.answer == "Why can nobody pay? The bank is closed."
+    assert (first.turns, first.input_tokens) == (1, 100)
+    assert first.seconds >= 2.5
+
+
 def test_holmesgpt_starts_with_the_settings_of_its_own_tests(case: Case, tmp_path: Path) -> None:
     holmes = tools.HolmesGPT(context_window=1000)
 
@@ -408,8 +456,10 @@ def test_the_report_pairs_both_tools_by_case() -> None:
     assert compare([*runs, *later], selection, SUCCESSOR)[0].lead.mean == 0.5
     assert f"| {cause} | 100% | 0% | 100% |" in to_markdown([*runs, *later], selection)
 
-    site = site_match([*runs, *later], selection, {cause: "Why?", wording: "How sure?"})
-    assert [each.tool for each in site.standings] == [FIRSTFAULT, HOLMESGPT, SUCCESSOR]
+    latest = [run.model_copy(update={"agent": "firstfault-9.1"}) for run in later]
+    site = site_match([*runs, *later, *latest], selection, {cause: "Why?", wording: "How sure?"})
+    assert [each.tool for each in site.standings] == [FIRSTFAULT, HOLMESGPT, "firstfault-9.1"]
+    assert site.standings[2].label == "FirstFault 9.1, made after seeing these cases"
     shares = {each.question: each.passed[HOLMESGPT] for each in site.cases}
     assert shares == {"Why?": 0, "How sure?": 1}
 

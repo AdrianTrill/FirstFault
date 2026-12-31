@@ -14,11 +14,16 @@ from urllib.request import Request, urlopen
 
 from stirrup.core.models import TokenUsage
 
-from firstfault.model import TIMEOUT_SECONDS
+from firstfault.model import TIMEOUT_SECONDS, public_cost
+from firstfault.runs import Outcome, RunRecord
 from firstfault.settings import ModelSettings
 
 # What FirstFault asks for when someone investigates a cluster.
 SETTINGS = {"temperature": 1.0, "top_p": 1.0, "reasoning_effort": "high"}
+
+
+def run_name(tool: str, case: str, repeat: int) -> str:
+    return f"{tool}-{case}-{repeat}"
 
 
 class Meter:
@@ -37,14 +42,29 @@ class Meter:
         self._server.shutdown()
         self._server.server_close()
 
-    def url(self, run: str) -> str:
+    def start(self, run: str) -> str:
         """Every run gets an address of its own, so that its calls can be told apart."""
-        return f"http://127.0.0.1:{self._server.server_port}/{run}/v1"
-
-    def forget(self, run: str) -> None:
-        """Start a run that is repeated from zero."""
         self.calls.pop(run, None)
         self.failures.pop(run, None)
+        return f"http://127.0.0.1:{self._server.server_port}/{run}/v1"
+
+    def record(
+        self, tool: str, case: str, repeat: int, answer: str | None, seconds: float
+    ) -> RunRecord:
+        """Write down a finished run, and what it took."""
+        calls = self.calls[run_name(tool, case, repeat)]
+        return RunRecord(
+            agent=tool,
+            incident=case,
+            repeat=repeat,
+            model=self.model.name,
+            outcome=Outcome(answer=answer, finished=answer is not None),
+            turns=len(calls),
+            seconds=round(seconds, 1),
+            input_tokens=sum(call.input for call in calls),
+            output_tokens=sum(call.output for call in calls),
+            public_cost_usd=round(public_cost(calls), 4),
+        )
 
     def pass_on(self, run: str, path: str, body: dict[str, Any]) -> tuple[int, bytes]:
         request = Request(

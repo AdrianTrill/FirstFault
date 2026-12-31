@@ -1,0 +1,38 @@
+name: Broken clusters
+
+# Breaks 47 clusters with HolmesGPT's test cases, and saves what FirstFault reads there. Start it by
+# hand to measure a new version. The model isn't needed here, so neither is its key.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  save:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: bash .github/cluster.sh
+      - run: uv run --locked --no-dev firstfault holmes download --cases-only
+      - run: uv run --locked --no-dev firstfault holmes save --part ${{ matrix.part }} --parts 10
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: clusters-${{ matrix.part }}
+          path: data/holmesgpt/clusters
+          retention-days: 5
+
+  merge:
+    needs: save
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact/merge@v7.0.2
+        with:
+          name: clusters
+          pattern: clusters-*
+          delete-merged: true
+          retention-days: 5

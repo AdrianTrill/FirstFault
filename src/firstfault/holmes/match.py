@@ -12,10 +12,9 @@ from tempfile import TemporaryDirectory
 
 from firstfault.holmes.cases import Case
 from firstfault.holmes.cluster import Cluster, OverloadError, SetupError
-from firstfault.holmes.meter import Meter
+from firstfault.holmes.meter import Meter, run_name
 from firstfault.holmes.tools import Tool
-from firstfault.model import public_cost
-from firstfault.runs import Outcome, RunRecord, RunStore
+from firstfault.runs import RunRecord, RunStore
 
 # Far more than either tool ever needs. Without it, a tool that hangs would stop the match.
 LONGEST_RUN = 1200
@@ -85,12 +84,10 @@ class Match:
         return record
 
     def _run(self, tool: Tool, case: Case, repeat: int) -> RunRecord:
-        run = f"{tool.name}-{case.name}-{repeat}"
-        self.meter.forget(run)
-        model = self.meter.model.name
+        run = run_name(tool.name, case.name, repeat)
         with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             home = Path(folder)
-            start = tool.start(case, self.meter.url(run), model, home)
+            start = tool.start(case, self.meter.start(run), self.meter.model.name, home)
             clock = time.monotonic()
             said = _call(start.command, _environment(home) | start.environment, home)
             seconds = time.monotonic() - clock
@@ -101,19 +98,7 @@ class Match:
             raise ModelServerError
         if answer is None:
             print(f"{run} said: {said[-1000:]}", flush=True)
-        calls = self.meter.calls[run]
-        return RunRecord(
-            agent=tool.name,
-            incident=case.name,
-            repeat=repeat,
-            model=model,
-            outcome=Outcome(answer=answer, finished=answer is not None),
-            turns=len(calls),
-            seconds=round(seconds, 1),
-            input_tokens=sum(call.input for call in calls),
-            output_tokens=sum(call.output for call in calls),
-            public_cost_usd=round(public_cost(calls), 4),
-        )
+        return self.meter.record(tool.name, case.name, repeat, answer, seconds)
 
 
 def _environment(home: Path) -> dict[str, str]:

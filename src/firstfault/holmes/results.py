@@ -17,6 +17,18 @@ LABELS = {
 }
 
 
+def label_of(tool: str) -> str:
+    """Later versions are called after their number, such as firstfault-0.2.0."""
+    number = tool.removeprefix("firstfault-")
+    return LABELS.get(tool, f"FirstFault {number}, made after seeing these cases")
+
+
+def tools_in(runs: Sequence[JudgedRun]) -> list[str]:
+    """The players of the match first, and later versions after them."""
+    played = {run.agent for run in runs}
+    return [*(tool for tool in LABELS if tool in played), *sorted(played - LABELS.keys())]
+
+
 class Standing(BaseModel, frozen=True):
     tool: str
     label: str
@@ -50,7 +62,7 @@ class CaseScores(BaseModel, frozen=True):
 
 
 class SiteMatch(BaseModel, frozen=True):
-    """What the website shows."""
+    """What the website shows: both tools, and the latest version of FirstFault."""
 
     standings: list[Standing]
     lead: Interval
@@ -71,7 +83,7 @@ def standing(runs: Sequence[JudgedRun], tool: str) -> Standing:
     scores = by_case(own, tool)
     return Standing(
         tool=tool,
-        label=LABELS[tool],
+        label=label_of(tool),
         passed=confidence_interval(scores),
         always=sum(score == 1 for score in scores.values()),
         never=sum(score == 0 for score in scores.values()),
@@ -115,25 +127,26 @@ def _compare(
 def site_match(
     runs: Sequence[JudgedRun], selection: Selection, questions: Mapping[str, str]
 ) -> SiteMatch:
-    played = [tool for tool in LABELS if by_case(runs, tool)]
-    scores = {tool: by_case(runs, tool) for tool in played}
+    *_, latest = tools_in(runs)
+    shown = [FIRSTFAULT, HOLMESGPT, latest]
+    scores = {tool: by_case(runs, tool) for tool in shown}
     return SiteMatch(
-        standings=[standing(runs, tool) for tool in played],
+        standings=[standing(runs, tool) for tool in shown],
         lead=compare(runs, selection)[0].lead,
         cases=[
             CaseScores(
                 case=case,
                 question=questions[case],
-                passed={tool: scores[tool][case] for tool in played},
+                passed={tool: scores[tool][case] for tool in shown},
             )
             for case in selection.chosen
-            if all(case in scores[tool] for tool in played)
+            if all(case in scores[tool] for tool in shown)
         ],
     )
 
 
 def to_markdown(runs: Sequence[JudgedRun], selection: Selection) -> str:
-    played = [tool for tool in LABELS if by_case(runs, tool)]
+    played = tools_in(runs)
     scores = {tool: by_case(runs, tool) for tool in played}
     parts = [
         _table(
@@ -142,14 +155,14 @@ def to_markdown(runs: Sequence[JudgedRun], selection: Selection) -> str:
         ),
         *(
             _table(
-                ["Cases", "Number", LABELS[tool], LABELS[HOLMESGPT], "FirstFault's lead"],
+                ["Cases", "Number", label_of(tool), label_of(HOLMESGPT), "FirstFault's lead"],
                 [_weigh(found) for found in compare(runs, selection, tool)],
             )
             for tool in played
             if tool != HOLMESGPT
         ),
         _table(
-            ["Case", *(LABELS[tool] for tool in played)],
+            ["Case", *(label_of(tool) for tool in played)],
             [
                 [case, *(f"{scores[tool][case]:.0%}" for tool in played)]
                 for case in selection.chosen
