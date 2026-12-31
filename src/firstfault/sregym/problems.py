@@ -9,12 +9,13 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from firstfault.data.split import SEED
 
 SOURCE = "https://github.com/SREGym/SREGym"
 FILE = Path(__file__).with_name("problems.json")
+DESCRIPTIONS = Path(__file__).with_name("descriptions.json")
 # The same fault often exists in several applications. Only one of them is drawn.
 APPLICATION = re.compile(r"(_long_delay)?_(astronomy_shop|hotel_res|social_net)\w*$")
 
@@ -31,6 +32,11 @@ class Problems(BaseModel, frozen=True):
 
 def load_problems() -> Problems:
     return Problems.model_validate_json(FILE.read_text("utf-8"))
+
+
+def load_descriptions() -> dict[str, str]:
+    """Say in a few words what each fault of the rematch breaks. Written after the match."""
+    return TypeAdapter(dict[str, str]).validate_json(DESCRIPTIONS.read_text("utf-8"))
 
 
 def draw(names: Iterable[str]) -> list[str]:

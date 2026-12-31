@@ -1,19 +1,26 @@
 """The rematch with HolmesGPT on SREGym."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
 from firstfault.holmes.meter import Meter
+from firstfault.runs import Outcome
+from firstfault.scoring.score import Score
 from firstfault.settings import ModelSettings
 from firstfault.sregym.problems import draw, load_problems
 from firstfault.sregym.results import (
+    GradedRun,
     GradedStore,
     GradeError,
     grade_runs,
+    import_causes,
     import_runs,
+    missing_runs,
     read_calls,
+    site_rematch,
     to_markdown,
 )
 
@@ -84,8 +91,11 @@ def test_played_faults_are_graded_and_compared(played: Path, tmp_path: Path) -> 
     python.write_text(JUDGE)
     python.chmod(0o755)
     results = GradedStore(tmp_path / "results")
+    earlier = shutil.copytree(played, tmp_path / "earlier")
+    for path in earlier.rglob("*-1.json"):
+        path.write_text(path.read_text().replace("The", "At first, the"))
 
-    broken = import_runs(played, read_calls(tmp_path / "calls.jsonl"), MODEL.name, results)
+    broken = import_runs([played], read_calls(tmp_path / "calls.jsonl"), MODEL.name, results)
     with Meter(MODEL) as meter:
         grade_runs(results, tmp_path / "sregym", meter)
 
@@ -98,9 +108,28 @@ def test_played_faults_are_graded_and_compared(played: Path, tmp_path: Path) -> 
     assert [vote.passed for vote in right.votes] == [True, False, True]
     assert [run.score and run.score.value for run in (right, wrong, silent)] == [1, 0, 0]
     assert (len(wrong.votes), len(silent.votes)) == (3, 0)
+    assert missing_runs(results) == [
+        "FirstFault 0.3.0rc1 has 1 of 3 runs of bank_closed",
+        "HolmesGPT 0.50.0 has 2 of 3 runs of bank_closed",
+    ]
+
+    # Taking the same runs over again keeps their grades, even if there was an earlier attempt.
+    import_runs([earlier, played], read_calls(tmp_path / "calls.jsonl"), MODEL.name, results)
     text = to_markdown(results.load())
     assert "| All faults | 1 | 100.0% | 0.0% | +100.0 (+100.0 to +100.0) |" in text
     assert "| bank_closed | 100% | 0% |" in text
+
+
+def test_a_fault_without_a_single_good_run_is_not_forgotten(played: Path, tmp_path: Path) -> None:
+    (tmp_path / "calls.jsonl").write_text("")
+    for path in played.rglob("*-?.json"):
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"answer": ""}))
+    results = GradedStore(tmp_path / "results")
+
+    # None of these runs asked the model anything, so none of them has failed.
+    broken = import_runs([played], read_calls(tmp_path / "calls.jsonl"), MODEL.name, results)
+
+    assert (len(broken), len(missing_runs(results))) == (5, 2)
 
 
 def test_an_answer_keeps_waiting_if_the_judge_stops(played: Path, tmp_path: Path) -> None:
@@ -110,9 +139,39 @@ def test_an_answer_keeps_waiting_if_the_judge_stops(played: Path, tmp_path: Path
     python.chmod(0o755)
     (tmp_path / "calls.jsonl").write_text("")
     results = GradedStore(tmp_path / "results")
-    import_runs(played, read_calls(tmp_path / "calls.jsonl"), MODEL.name, results)
+    import_runs([played], read_calls(tmp_path / "calls.jsonl"), MODEL.name, results)
 
     with Meter(MODEL) as meter, pytest.raises(GradeError):
         grade_runs(results, tmp_path / "sregym", meter)
 
-    assert all(run.score is None for run in results.load())
+    assert all(run.score is None for run in results.load() if run.outcome.answer)
+
+
+def test_a_later_version_is_shown_next_to_the_match(tmp_path: Path) -> None:
+    results = GradedStore(tmp_path / "results", repeats=1)
+    folder = tmp_path / "saved" / "bank_closed"
+    folder.mkdir(parents=True)
+    (folder / "fault-spec.json").write_text('{"root_cause": "The bank is closed"}')
+    for agent, value in (("firstfault", 0), ("holmesgpt", 1), ("firstfault-9.0", 1)):
+        run = GradedRun(
+            agent=agent,
+            incident="bank_closed",
+            repeat=1,
+            model="made-up",
+            outcome=Outcome(answer="It is closed.", finished=True),
+            turns=1,
+            seconds=1,
+            input_tokens=1,
+            output_tokens=1,
+            public_cost_usd=0,
+            score=Score(value=value),
+        )
+        results.add(run)
+
+    import_causes([folder], results)
+
+    assert not missing_runs(results)
+    shown = site_rematch(results.load(), {"bank_closed": "The bank is closed"})
+    assert shown.standings[-1].label == "FirstFault 9.0, made after seeing these faults"
+    assert shown.lead.mean == -1
+    assert shown.faults[0].passed == {"firstfault": 0, "holmesgpt": 1, "firstfault-9.0": 1}

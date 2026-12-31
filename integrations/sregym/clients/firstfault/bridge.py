@@ -36,6 +36,8 @@ def answer(path: str, query: dict[str, str], ask: Ask) -> dict[str, Any]:
             seconds = round(float(query["end"]) - float(query["start"]))
             subquery = f"{query['query']}[{seconds}s:{query['step']}s]"
             return {"data": _read(ask("prometheus", "get_metrics", query=subquery))}
+        case "/prometheus/api/v1/query":
+            return {"data": _read(ask("prometheus", "get_metrics", query=query["query"]))}
         case "/prometheus/api/v1/alerts":
             firing = ask("prometheus", "get_alerts")
             alerts = [] if firing == "No firing alerts" else _read(firing)

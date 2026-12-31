@@ -9,6 +9,7 @@ and JUDGE_API_KEY choose the model.
 
 import json
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -17,16 +18,23 @@ sys.path.insert(0, str(Path.cwd()))
 from sregym.conductor.oracles.llm_as_a_judge.llm_as_a_judge_oracle import LLMAsAJudgeOracle
 
 PARALLEL = 6
+ATTEMPTS = 5
+PAUSE_SECONDS = 30
 
 
 def grade(line: str) -> str:
     task = json.loads(line)
-    verdict = LLMAsAJudgeOracle(problem=None, expected=task["root_cause"]).evaluate(task["answer"])
-    reports: list[dict[str, Any]] = verdict.get("oracles") or [verdict]
-    answers = [{item["id"]: item["answer"] for item in each["checklist"]} for each in reports]
-    return json.dumps(
-        {"passed": verdict["success"], "score": verdict["accuracy"], "checklists": answers}
-    )
+    judge = LLMAsAJudgeOracle(problem=None, expected=task["root_cause"])
+    for _ in range(ATTEMPTS):
+        verdict = judge.evaluate(task["answer"])
+        reports: list[dict[str, Any]] = verdict.get("oracles") or [verdict]
+        answers = [{item["id"]: item["answer"] for item in each["checklist"]} for each in reports]
+        # If its questions have no answers, the judge has failed, and not the tool.
+        if all(answers):
+            passed, score = verdict["success"], verdict["accuracy"]
+            return json.dumps({"passed": passed, "score": score, "checklists": answers})
+        time.sleep(PAUSE_SECONDS)
+    raise RuntimeError("The judge gave no verdict")
 
 
 def main() -> None:

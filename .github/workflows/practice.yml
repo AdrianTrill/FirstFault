@@ -41,10 +41,25 @@ jobs:
       - run: bash integrations/sregym/run.sh save ${{ matrix.problem }} --model openai/none --stages mitigation
       - if: always()
         run: df -h /; free -g; kubectl get pods --all-namespaces | head -80
-      - if: always()
-        uses: actions/upload-artifact@v7.0.2
+      - name: Keep what FirstFault read, and what was broken
+        run: |
+          spec=$(find data/sregym/source/results -name fault-spec.json | tail -1)
+          mkdir -p saved
+          mv "$(find "$(dirname "$spec")" -type d -name saved)" saved/${{ matrix.problem }}
+          mv "$spec" saved/${{ matrix.problem }}/
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ matrix.problem }}
-          path: data/sregym/source/results
-          include-hidden-files: true
+          name: fault-${{ matrix.problem }}
+          path: saved
+          retention-days: 5
+
+  merge:
+    needs: save
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact/merge@v7.0.2
+        with:
+          name: faults
+          pattern: fault-*
+          delete-merged: true
           retention-days: 5

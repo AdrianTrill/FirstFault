@@ -1,6 +1,6 @@
 #!/bin/bash
 # Lets SREGym break something, and starts one of FirstFault's programs there.
-#   run.sh <driver|save|rematch> <problem> [options of SREGym...]
+#   run.sh <driver|save|rematch|apart> <problem> [options of SREGym...]
 set -euo pipefail
 program=$1 problem=$2
 shift 2
@@ -12,7 +12,7 @@ cat > "$SREGYM_AGENT_REGISTRY" <<YAML
 agents:
   - name: firstfault
     kickoff_command: python -m clients.firstfault.$program
-    install_script: $([ "$program" = rematch ] && echo install-holmesgpt.sh || echo null)
+    install_script: $([[ "$program" =~ ^(rematch|apart)$ ]] && echo install-holmesgpt.sh || echo null)
     agent_version: "0.50.0"
     kickoff_env:
       HOLMES_CONTEXT_WINDOW: "${MODEL_CONTEXT_WINDOW:-262144}"

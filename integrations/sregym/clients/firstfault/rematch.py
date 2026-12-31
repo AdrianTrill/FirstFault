@@ -37,7 +37,7 @@ def holmesgpt(app: App, model_url: str, logs: Path) -> str:
     prompt = DIAGNOSE.format(application=application_text(app), minutes=SECONDS // 60)
     run = HolmesRun(logs, os.environ["AGENT_MODEL_ID"])
     with TemporaryDirectory(prefix="holmes-") as workspace:
-        # It writes a file when it starts, and reads it back. Copies that share it disturb each other.
+        # It writes a file when it starts, and reads it back. Copies that share it would clash.
         os.environ["HOLMES_CONFIGPATH_DIR"] = workspace
         return run.run_stage("diagnosis", prompt, SECONDS, Path(workspace)) or ""
 

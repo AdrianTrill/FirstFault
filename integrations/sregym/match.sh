@@ -10,6 +10,7 @@ cd "$(dirname "$0")/../.."
 [ $# -gt 0 ] || mapfile -t problems < <(jq -r '.locked[]' src/firstfault/sregym/problems.json)
 [ $# -eq 0 ] || problems=("$@")
 results=$(cd "${SREGYM:-data/sregym/source}" && pwd)/results
+mkdir -p "$results"
 export AGENT_API_KEY=none JUDGE_API_KEY=none JUDGE_API_BASE=$METER/judge/v1
 
 note() { echo "$(date -u +%FT%TZ) $*" >> "$folder/$log"; }
@@ -22,16 +23,21 @@ done &
 trap "kill $!" EXIT
 
 for index in "${!problems[@]}"; do
-  # The tools see the address of the model. So it has a number instead of the fault's name.
   number=$(printf %02d $((index + 1)))
   [ ! -e "$folder/$number/complete" ] || continue
   log=progress.log note "$number starts"
-  AGENT_API_BASE=$METER/$number bash integrations/sregym/run.sh rematch "${problems[$index]}" \
+  touch "$folder/started"
+  # The tools see the address of the model. So it has numbers instead of the fault's name, and the
+  # time, because a fault can be played again.
+  AGENT_API_BASE=$METER/$number-$(date -u +%m%d%H%M%S) bash integrations/sregym/run.sh rematch "${problems[$index]}" \
     --model "openai/$MODEL" --stages diagnosis --agent-timeout 3600 > "$folder/$number.log" 2>&1 || true
   rm -rf "${folder:?}/$number"
-  newest=$(find "$results" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -n | tail -1)
-  cp -r "${newest#* }/firstfault" "$folder/$number"
-  runs=$(find "$folder/$number" -path '*/rematch/*-[0-9].json' | wc -l)
+  # If the setup breaks early, SREGym leaves no results.
+  new=$(find "$results" -mindepth 1 -maxdepth 1 -type d -newer "$folder/started" | tail -1)
+  mkdir "$folder/$number"
+  [ -z "$new" ] || cp -r "$new/firstfault/." "$folder/$number"
+  runs=$(find "$folder/$number" -path '*/rematch/*-[0-9].json' \
+    -exec jq --raw-output 'select(has("error") | not) | .tool' {} + | wc -l)
   [ "$runs" -ne 6 ] || touch "$folder/$number/complete"
   log=progress.log note "$number has $runs runs"
 done

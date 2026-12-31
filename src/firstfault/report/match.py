@@ -33,6 +33,12 @@ class Comparison(BaseModel, frozen=True):
     lead: Interval
 
 
+def tools_in(runs: Sequence[RunRecord], players: Collection[str]) -> list[str]:
+    """The players of the match first, and later versions of FirstFault after them."""
+    played = {run.agent for run in runs}
+    return [*(tool for tool in players if tool in played), *sorted(played - {*players})]
+
+
 def by_case(runs: Sequence[RunRecord], tool: str) -> dict[str, float]:
     """The share of a tool's runs that passed, for every case."""
     found: dict[str, list[float]] = {}

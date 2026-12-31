@@ -15,6 +15,7 @@ from firstfault.report.match import (
     standing,
     standings_table,
     table,
+    tools_in,
 )
 from firstfault.report.statistics import Interval
 
@@ -30,12 +31,6 @@ def label_of(tool: str) -> str:
     """Later versions are called after their number, such as firstfault-0.2.0."""
     number = tool.removeprefix("firstfault-")
     return LABELS.get(tool, f"FirstFault {number}, made after seeing these cases")
-
-
-def tools_in(runs: Sequence[JudgedRun]) -> list[str]:
-    """The players of the match first, and later versions after them."""
-    played = {run.agent for run in runs}
-    return [*(tool for tool in LABELS if tool in played), *sorted(played - LABELS.keys())]
 
 
 class CaseScores(BaseModel, frozen=True):
@@ -75,7 +70,7 @@ def compare_groups(
 def site_match(
     runs: Sequence[JudgedRun], selection: Selection, questions: Mapping[str, str]
 ) -> SiteMatch:
-    *_, latest = tools_in(runs)
+    *_, latest = tools_in(runs, LABELS)
     shown = [FIRSTFAULT, HOLMESGPT, latest]
     scores = {tool: by_case(runs, tool) for tool in shown}
     return SiteMatch(
@@ -94,7 +89,7 @@ def site_match(
 
 
 def to_markdown(runs: Sequence[JudgedRun], selection: Selection) -> str:
-    played = tools_in(runs)
+    played = tools_in(runs, LABELS)
     scores = {tool: by_case(runs, tool) for tool in played}
     parts = [
         standings_table([_standing(runs, tool) for tool in played]),
