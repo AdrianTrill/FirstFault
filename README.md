@@ -345,7 +345,7 @@ HolmesGPT failed 5 runs. In one of them, it waited half an hour for a search tha
 
 ### Reading is not the same as touching
 
-FirstFault only reads. HolmesGPT also runs commands inside containers: 267 of them in this match, in 32 of its 51 runs. That is how it found the password.
+FirstFault only reads. HolmesGPT also runs commands inside containers: [267 of them](results/sregym/commands-in-containers.json) in this match, in 32 of its 51 runs. That is how it found the password.
 
 It also has a price. On the Kafka fault, all three of its runs started programs inside the Kafka container at the same time. The memory ran out, Kafka was killed twice, and its queue was empty afterwards. Two of the runs noticed and said so. FirstFault was looking at the same cluster, and took the crash for a second fault. That cost it all three runs.
 
