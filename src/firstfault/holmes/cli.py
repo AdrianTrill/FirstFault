@@ -11,9 +11,10 @@ from firstfault.holmes.cluster import Cluster, OverloadError, SetupError
 from firstfault.holmes.judge import JudgedStore, judge_runs
 from firstfault.holmes.match import Match
 from firstfault.holmes.meter import Meter
-from firstfault.holmes.results import FIRSTFAULT, SUCCESSOR, to_markdown
+from firstfault.holmes.results import FIRSTFAULT, SUCCESSOR, site_match, to_markdown
 from firstfault.holmes.tools import FirstFault, HolmesGPT, install
 from firstfault.model import ModelClient
+from firstfault.report.export import SITE_DATA
 from firstfault.settings import REPOSITORY, ModelSettings
 
 app = typer.Typer(
@@ -66,8 +67,13 @@ def score(trial: Trial = False) -> None:
 
 @app.command()
 def report(trial: Trial = False) -> None:
-    """Show how often each tool passed, and save it next to the runs."""
-    results = TRIAL if trial else RESULTS
-    text = to_markdown(results.load(), load_selection())
+    """Show how often each tool passed, and save it next to the runs and for the website."""
+    results, selection = TRIAL if trial else RESULTS, load_selection()
+    runs = results.load()
+    text = to_markdown(runs, selection)
     (results.root / "summary.md").write_text(text, "utf-8")
     typer.echo(text)
+    if not trial:
+        questions = {name: load_case(name).question for name in selection.chosen}
+        numbers = site_match(runs, selection, questions).model_dump_json(indent=1)
+        (SITE_DATA / "holmesgpt.json").write_text(numbers + "\n", "utf-8")

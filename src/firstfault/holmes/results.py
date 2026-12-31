@@ -13,7 +13,7 @@ FIRSTFAULT, HOLMESGPT, SUCCESSOR = "firstfault", "holmesgpt", "firstfault-next"
 LABELS = {
     FIRSTFAULT: "FirstFault 0.1.0",
     HOLMESGPT: "HolmesGPT 0.50.0",
-    SUCCESSOR: "FirstFault 0.2.0, made after seeing these cases",
+    SUCCESSOR: "FirstFault 0.2.0rc1, made after seeing these cases",
 }
 
 
@@ -39,6 +39,22 @@ class Comparison(BaseModel, frozen=True):
     firstfault: float
     holmesgpt: float
     lead: Interval
+
+
+class CaseScores(BaseModel, frozen=True):
+    """How often each tool passed one case."""
+
+    case: str
+    question: str
+    passed: dict[str, float]
+
+
+class SiteMatch(BaseModel, frozen=True):
+    """What the website shows."""
+
+    standings: list[Standing]
+    lead: Interval
+    cases: list[CaseScores]
 
 
 def by_case(runs: Sequence[JudgedRun], tool: str) -> dict[str, float]:
@@ -93,6 +109,26 @@ def _compare(
         firstfault=mean(our_part.values()),
         holmesgpt=mean(their_part.values()),
         lead=paired_difference(our_part, their_part),
+    )
+
+
+def site_match(
+    runs: Sequence[JudgedRun], selection: Selection, questions: Mapping[str, str]
+) -> SiteMatch:
+    played = [tool for tool in LABELS if by_case(runs, tool)]
+    scores = {tool: by_case(runs, tool) for tool in played}
+    return SiteMatch(
+        standings=[standing(runs, tool) for tool in played],
+        lead=compare(runs, selection)[0].lead,
+        cases=[
+            CaseScores(
+                case=case,
+                question=questions[case],
+                passed={tool: scores[tool][case] for tool in played},
+            )
+            for case in selection.chosen
+            if all(case in scores[tool] for tool in played)
+        ],
     )
 
 

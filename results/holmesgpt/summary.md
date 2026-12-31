@@ -2,7 +2,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | FirstFault 0.1.0 | 76.6% (65.2% to 87.2%) | 32 | 7 | 109 | 21 | $0.015 |
 | HolmesGPT 0.50.0 | 89.4% (81.6% to 96.5%) | 40 | 2 | 71 | 6 | $0.005 |
-| FirstFault 0.2.0, made after seeing these cases | 84.4% (73.8% to 93.6%) | 38 | 6 | 75 | 17 | $0.012 |
+| FirstFault 0.2.0rc1, made after seeing these cases | 84.4% (73.8% to 93.6%) | 38 | 6 | 75 | 17 | $0.012 |
 
 | Cases | Number | FirstFault 0.1.0 | HolmesGPT 0.50.0 | FirstFault's lead |
 | --- | --- | --- | --- | --- |
@@ -10,13 +10,13 @@
 | Only the cause is graded | 41 | 78.9% | 91.1% | -12.2 (-23.6 to -1.6) |
 | The wording is graded too | 6 | 61.1% | 77.8% | -16.7 (-38.9 to +0.0) |
 
-| Cases | Number | FirstFault 0.2.0, made after seeing these cases | HolmesGPT 0.50.0 | FirstFault's lead |
+| Cases | Number | FirstFault 0.2.0rc1, made after seeing these cases | HolmesGPT 0.50.0 | FirstFault's lead |
 | --- | --- | --- | --- | --- |
 | All cases | 47 | 84.4% | 89.4% | -5.0 (-14.9 to +3.5) |
 | Only the cause is graded | 41 | 86.2% | 91.1% | -4.9 (-15.4 to +4.9) |
 | The wording is graded too | 6 | 72.2% | 77.8% | -5.6 (-16.7 to +0.0) |
 
-| Case | FirstFault 0.1.0 | HolmesGPT 0.50.0 | FirstFault 0.2.0, made after seeing these cases |
+| Case | FirstFault 0.1.0 | HolmesGPT 0.50.0 | FirstFault 0.2.0rc1, made after seeing these cases |
 | --- | --- | --- | --- |
 | 02_what_is_wrong_with_pod | 100% | 100% | 100% |
 | 09_crashpod | 100% | 100% | 100% |

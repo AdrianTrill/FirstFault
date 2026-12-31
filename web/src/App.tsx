@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { AgainstHolmes } from './components/AgainstHolmes.tsx'
 import { Flaw } from './components/Flaw.tsx'
 import { Hero } from './components/Hero.tsx'
 import { TryIt } from './components/TryIt.tsx'
@@ -6,14 +7,16 @@ import { Method } from './components/Method.tsx'
 import { ReplayPlayer } from './components/ReplayPlayer.tsx'
 import { ResultsSection } from './components/ResultsSection.tsx'
 import { SecondBenchmark } from './components/SecondBenchmark.tsx'
+import holmesgptJson from './data/holmesgpt.json'
 import rcaevalJson from './data/rcaeval.json'
 import replayJson from './data/replay.json'
 import resultsJson from './data/results.json'
-import type { Player, Replay, Results } from './types.ts'
+import type { Match, Player, Replay, Results } from './types.ts'
 
 const replay = replayJson as Replay
 const results = resultsJson as Results
 const players = rcaevalJson as unknown as Player[]
+const match = holmesgptJson as unknown as Match
 
 /** The browser looks for the part of the page in a link before React has drawn it. */
 function useLinkedPart() {
@@ -43,6 +46,7 @@ export default function App() {
         <ResultsSection results={results} />
         <Flaw results={results} />
         <SecondBenchmark players={players} />
+        <AgainstHolmes match={match} />
         <TryIt />
         <Method />
       </main>

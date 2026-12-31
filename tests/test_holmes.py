@@ -21,7 +21,14 @@ from firstfault.holmes.cluster import MARK, Cluster, OverloadError, SetupError
 from firstfault.holmes.judge import JudgedRun, JudgedStore, JudgeError, judge_runs
 from firstfault.holmes.match import Match
 from firstfault.holmes.meter import Meter
-from firstfault.holmes.results import FIRSTFAULT, HOLMESGPT, SUCCESSOR, compare, to_markdown
+from firstfault.holmes.results import (
+    FIRSTFAULT,
+    HOLMESGPT,
+    SUCCESSOR,
+    compare,
+    site_match,
+    to_markdown,
+)
 from firstfault.holmes.tools import Start
 from firstfault.runs import Outcome
 from firstfault.scoring.score import Score
@@ -400,6 +407,11 @@ def test_the_report_pairs_both_tools_by_case() -> None:
     later = [played(SUCCESSOR, case, "Yes", 1.0) for case in (cause, wording)]
     assert compare([*runs, *later], selection, SUCCESSOR)[0].lead.mean == 0.5
     assert f"| {cause} | 100% | 0% | 100% |" in to_markdown([*runs, *later], selection)
+
+    site = site_match([*runs, *later], selection, {cause: "Why?", wording: "How sure?"})
+    assert [each.tool for each in site.standings] == [FIRSTFAULT, HOLMESGPT, SUCCESSOR]
+    shares = {each.question: each.passed[HOLMESGPT] for each in site.cases}
+    assert shares == {"Why?": 0, "How sure?": 1}
 
 
 @pytest.fixture
