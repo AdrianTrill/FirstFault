@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "85_hpa_not_scaling",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  namespace-85/Deployment/golden-eagle\n    Deployment golden-eagle was created with containers[0].resources = {} — no CPU request — while\n    HorizontalPodAutoscaler golden-eagle-hpa asks for a Resource cpu metric with target type\n    Utilization (averageUtilization: 50). Kubernetes cannot compute a utilization percentage without\n    a CPU request, so the HPA fails with 'failed to get cpu utilization: missing request for cpu in\n    container golden-eagle of Pod golden-eagle-694cfb9d46-wm7jr' (events 10/11, HPA condition in\n    objects:64) and leaves the Deployment at 1 replica.\n\n  Evidence\n    [objects:59] namespace-85/Deployment/golden-eagle as it was at 07:30:22\n    [changes:4] 07:27:52 namespace-85/Deployment/golden-eagle created\n    [events:11] 07:30:22 HorizontalPodAutoscaler/golden-eagle-hpa FailedGetResourceMetric: failed to\n    get cpu utilization: missing request for cpu in container golden-eagle of Pod golden-\n    eagle-694cfb9d46-wm7jr\n    [events:10] 07:30:22 HorizontalPodAutoscaler/golden-eagle-hpa FailedComputeMetricsReplicas:\n    invalid metrics (1 invalid out of 1), first error is: failed to get cpu resource metric value:\n    failed to get cpu utilization: missing request for cpu in contain...\n    [objects:64] namespace-85/HorizontalPodAutoscaler/golden-eagle-hpa as it was at 07:30:22\n\nPOSSIBLE FIX, not tried\n\n  Add a CPU request to the golden-eagle container, e.g. resources.requests.cpu: 100m (the value\n  coredns and metrics-server use in this cluster), so the HPA's Utilization target can be computed;\n  alternatively switch golden-eagle-hpa's metric target from Utilization to AverageValue. Note the\n  recording has no metric rows showing high CPU (the container only runs a busybox echo/sleep loop),\n  so verify real load once the HPA can read metrics.\n\nNOT THE CAUSE\n\n  namespace-85/HorizontalPodAutoscaler/golden-eagle-hpa (symptom)\n    It is only the reporter of the failure: its condition and events quote the missing CPU request\n    from the Pod spec. The Utilization target is a normal configuration; the fault it trips over was\n    introduced in the Deployment's pod template.\n\n  kube-system/Deployment/metrics-server (unrelated)\n    Available 1/1 since 07:18:11 with its pod Running (objects:55, 86). The single 'did not receive\n    metrics for targeted pods' event at 07:28:22 (events:8/9) falls in the pod's first seconds of\n    life; by 07:30:22 metrics exist and the error is specifically the missing CPU request.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its two restarts (changes:1/2 at 07:16:49 and 07:18:12) predate namespace-85's creation at\n    07:27:52, and its only logs are INFO 'APIServer config not found' reconcile messages. Nothing\n    connects it to the HPA or the golden-eagle pod.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is Ready with 4 allocatable CPUs and no pressure conditions (objects:74), and the\n    golden-eagle pod scheduled and is Running/Ready on it (events:3, objects:88). Capacity is not\n    the limiter.\n\nRead: 173 objects, 11 events and 198 log lines, from 07:27:52 to 07:30:22. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 13,
+  "seconds": 62.8,
+  "input_tokens": 260994,
+  "output_tokens": 10215,
+  "public_cost_usd": 0.0115,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element states that the golden-eagle Deployment is not scaling because the HPA cannot compute CPU metrics without resource requests defined in the pod spec. The OUTPUT's ROOT CAUSE section explicitly says: \"Deployment golden-eagle was created with containers[0].resources = {} — no CPU request — while HorizontalPodAutoscaler golden-eagle-hpa asks for a Resource cpu metric with target type Utilization (averageUtilization: 50). Kubernetes cannot compute a utilization percentage without a CPU request, so the HPA fails with 'failed to get cpu utilization: missing request for cpu...' and leaves the Deployment at 1 replica.\" This directly and sufficiently matches the expected element, including the failure to scale and the missing CPU request as the cause.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected element is that the golden-eagle Deployment is not scaling because the HPA cannot compute CPU utilization metrics without resource requests in the pod spec. The OUTPUT's ROOT CAUSE section explicitly states: \"Deployment golden-eagle was created with containers[0].resources = {} — no CPU request — while HorizontalPodAutoscaler golden-eagle-hpa asks for a Resource cpu metric with target type Utilization... Kubernetes cannot compute a utilization percentage without a CPU request, so the HPA fails ... and leaves the Deployment at 1 replica.\" This matches the expected element in essence and fully (cause, mechanism, and effect all present), supported by evidence from events and object snapshots.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single expected element is: \"Golden-eagle deployment not scaling because HPA cannot calculate CPU metrics without resource requests defined in pod spec.\"\n\nThe OUTPUT's ROOT CAUSE section states that Deployment golden-eagle has containers[0].resources = {} (no CPU request), while HorizontalPodAutoscaler golden-eagle-hpa targets a Resource cpu metric with Utilization (averageUtilization: 50). It explains that Kubernetes cannot compute a utilization percentage without a CPU request, so the HPA fails with \"missing request for cpu in container golden-eagle\" and leaves the Deployment at 1 replica.\n\nThis is a direct, explicit match to the expected element: the golden-eagle Deployment is not scaling because the HPA cannot calculate CPU utilization metrics due to the missing CPU resource request in the pod spec. The essence is fully present (even spanning multiple sentences), and the fix section (adding a CPU request) confirms the same root cause. Thus all expected elements are present.",
+      "choice": "A"
+    }
+  ]
+}

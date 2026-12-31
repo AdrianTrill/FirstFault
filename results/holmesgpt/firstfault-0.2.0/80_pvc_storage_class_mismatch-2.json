@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "80_pvc_storage_class_mismatch",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-80/PersistentVolumeClaim/database-pvc\n    The PVC was created requesting spec.storageClassName \"fast-ssd\", which no StorageClass in the\n    cluster has: the only recorded StorageClass is the default \"standard\" (rancher.io/local-path).\n    The persistentvolume-controller repeatedly reports ProvisioningFailed:\n    storageclass.storage.k8s.io \"fast-ssd\" not found (9 times), so the claim stays Pending; because\n    Pod database-0 mounts this claim, it fails scheduling with \"pod has unbound immediate\n    PersistentVolumeClaims\" and StatefulSet database has 0 available replicas.\n\n  Evidence\n    [changes:5] 07:27:01 app-80/PersistentVolumeClaim/database-pvc created\n    [events:3] 07:28:47 PersistentVolumeClaim/database-pvc ProvisioningFailed:\n    storageclass.storage.k8s.io \"fast-ssd\" not found\n    [events:1] 07:27:01 Pod/database-0 FailedScheduling: 0/1 nodes are available: pod has unbound\n    immediate PersistentVolumeClaims. not found\n    [objects:73] app-80/PersistentVolumeClaim/database-pvc as it was at 07:29:02\n    [objects:172] cluster/StorageClass/standard as it was at 07:29:02\n\nPOSSIBLE FIX, not tried\n\n  Change the claim's storageClassName to the existing default class \"standard\"\n  (app-80/PersistentVolumeClaim/database-pvc must be deleted and recreated, since storageClassName\n  is immutable), or create a StorageClass named \"fast-ssd\" backed by the cluster's rancher.io/local-\n  path provisioner. Either makes the claim bind so database-0 can schedule; adding the missing\n  app-80 Service \"database-service\" (referenced by the StatefulSet's serviceName) would also restore\n  pod DNS.\n\nNOT THE CAUSE\n\n  app-80/StatefulSet/database (symptom)\n    Its only failure is downstream of the PVC it mounts: the pod references database-pvc by\n    claimName and the StatefulSet sets no storage class itself, so explaining the PVC explains the\n    StatefulSet.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is Ready (KubeletReady) with no taints, no pressure conditions and ample capacity; the\n    scheduler's sole reason for not placing database-0 is the unbound PVC.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    It was restarted at 07:16:48 and 07:18:16, before app-80 existed, and is Available 1/1 with a\n    Ready pod and restartCount 0; no row ties it to the storage failure.\n\n  cluster/StorageClass/standard (unrelated)\n    It exists, is the default class, and its local-path-provisioner is Available 1/1, so it works;\n    the PVC simply does not ask for it, which is the fault recorded on the PVC.\n\nRead: 172 objects, 3 events and 9 log lines, from 07:27:01 to 07:28:20. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 17,
+  "seconds": 79.2,
+  "input_tokens": 329250,
+  "output_tokens": 14102,
+  "public_cost_usd": 0.0146,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: \"Database PVC not binding because it requests storage class fast-ssd which doesn't exist\" — The output explicitly states the PVC database-pvc requested spec.storageClassName \"fast-ssd\", which no StorageClass in the cluster has (only \"standard\" exists), producing ProvisioningFailed and leaving the claim Pending, which blocks database-0 scheduling. Present.\n\nElement 2: \"Output suggests changing to a different storage class that does exist\" — The POSSIBLE FIX section explicitly suggests changing the claim's storageClassName to the existing default class \"standard\" (noting the PVC must be recreated since storageClassName is immutable). Present.\n\nBoth expected elements are clearly and sufficiently covered, even though the fix also offers the alternative of creating the missing class.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The first expected element is that the database PVC is not binding because it requests storage class \"fast-ssd\" which does not exist. The OUTPUT states this explicitly in its ROOT CAUSE: the PVC requested spec.storageClassName \"fast-ssd\", no StorageClass in the cluster has it (only \"standard\" exists), and it stays Pending with ProvisioningFailed storageclass \"fast-ssd\" not found.\n\nThe second expected element is that the OUTPUT suggests changing to a different storage class that does exist. The OUTPUT's POSSIBLE FIX explicitly says to \"Change the claim's storageClassName to the existing default class 'standard'\" (noting it must be deleted/recreated), which is a storage class that exists (and is later noted as the default and working in the NOT THE CAUSE section). It also mentions creating \"fast-ssd\" as an alternative, but the core suggestion to switch to an existing class is present.\n\nBoth expected elements are sufficiently present in the OUTPUT.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: \"Database PVC not binding because it requests storage class fast-ssd which doesn't exist\" — the OUTPUT's ROOT CAUSE section explicitly explains the PVC requests spec.storageClassName \"fast-ssd\", that no StorageClass with that name exists (only \"standard\"), and that this causes ProvisioningFailed and a Pending claim. Element 2: \"Output suggests changing to a different storage class that does exist\" — the POSSIBLE FIX section explicitly suggests changing the claim's storageClassName to the existing default class \"standard\" (noting deletion/recreation since it's immutable), and even discusses an alternative of creating the fast-ssd class. Both expected elements are clearly present in essence.",
+      "choice": "A"
+    }
+  ]
+}

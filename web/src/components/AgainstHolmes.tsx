@@ -75,7 +75,7 @@ export function AgainstHolmes({ match }: { match: Match }) {
     <section id="holmesgpt" className="px-4 py-20 sm:px-6 lg:py-28">
       <div className="mx-auto max-w-7xl">
         <h2 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-          HolmesGPT is better, and this is why
+          HolmesGPT won, and this is why
         </h2>
         <p className="mt-4 max-w-3xl text-lg text-pretty">
           HolmesGPT is a well-known open-source agent for the same job, with test cases of its own.
@@ -94,7 +94,7 @@ export function AgainstHolmes({ match }: { match: Match }) {
             </p>
           </div>
           <div className="space-y-4 text-pretty">
-            <h3 className="text-lg font-semibold text-slate-900">Why FirstFault loses</h3>
+            <h3 className="text-lg font-semibold text-slate-900">Why FirstFault lost</h3>
             {REASONS.map(([what, why]) => (
               <p key={what}>
                 <b className="font-semibold text-slate-900">{what}</b> {why}
@@ -103,7 +103,7 @@ export function AgainstHolmes({ match }: { match: Match }) {
             <h3 className="pt-4 text-lg font-semibold text-slate-900">What version 0.2 changes</h3>
             <p>
               It reads every line, points out rare errors, suggests a fix, and can say that nothing
-              is broken. A release candidate played in the same match. But it was made after seeing
+              is broken. Afterwards, it investigated the same faults. But it was made after seeing
               answers to these cases, so its bar is no fair comparison.
             </p>
           </div>

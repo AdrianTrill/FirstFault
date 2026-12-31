@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-25/Ingress/web-ingress\n    app-25/Ingress/web-ingress is the only object that publishes host app.example.com, and it\n    requests ingressClassName \"example-ingress-class\" (changes:5, objects:64). The recorded objects\n    contain no IngressClass row at all and no ingress-controller Deployment/DaemonSet, so nothing\n    claims this Ingress or opens an external listener, while its backend Service is ClusterIP-only\n    (objects:113, changes:7); the nginx pod itself is Running and Ready (objects:75, events:7).\n    Result: external clients have no path to app.example.com.\n\n  Evidence\n    [changes:5] 07:21:15 app-25/Ingress/web-ingress created\n    [objects:64] app-25/Ingress/web-ingress as it was at 07:23:15\n    [objects:113] app-25/Service/web-service as it was at 07:23:15\n    [objects:75] app-25/Pod/web-server-864968746d-dq7r2 as it was at 07:23:15\n    [events:7] 07:21:19 Pod/web-server-864968746d-dq7r2 Started: Container started\n\nPOSSIBLE FIX, not tried\n\n  Make the Ingress claimable: either deploy an ingress controller and register an IngressClass named\n  example-ingress-class (e.g. an ingress-nginx controller with spec.controller matching, exposing it\n  via NodePort/LoadBalancer or a host port on the kind node), or change app-25/Ingress/web-ingress\n  spec.ingressClassName to a class that actually exists in this cluster. Once a controller serves\n  the class it will watch the Ingress and route app.example.com to web-service:80.\n\nNOT THE CAUSE\n\n  app-25/Service/web-service (unrelated)\n    ClusterIP is the normal backend type for an Ingress; the Service selects the ready web-server\n    pod on port 80->80 (changes:7, objects:113) and only appears unreachable because nothing\n    implements the Ingress in front of it.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    The two rollout restarts (changes:1, changes:2) only touch the Calico operator; Calico is\n    healthy (calico-node/typha/kube-controllers pods Running, the web-server endpoint goes up at\n    07:21:15.795 in logs:61 and the node reports NetworkUnavailable=False, objects:74) and it does\n    not handle Ingress.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is Ready and having only InternalIP 172.18.0.2 is normal for a kind control-plane node\n    (objects:74); no node condition or event shows a fault, so it does not explain the missing\n    external route.\n\n  app-25/Deployment/web-server (unrelated)\n    The Deployment scaled to 1, the pod is Running and Ready with nginx started at 07:21:19\n    (events:7, objects:75, logs:9), and the Service selector matches it; the workload is healthy and\n    is only the backend behind the unfulfilled Ingress.\n\nRead: 174 objects, 7 events and 73 log lines, from 07:21:15 to 07:22:33. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 17,
+  "seconds": 69.5,
+  "input_tokens": 529180,
+  "output_tokens": 11076,
+  "public_cost_usd": 0.0154,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "1. The root cause is explicitly related to the ingress class: it says the Ingress requests ingressClassName \"example-ingress-class\" and explains that nothing claims the Ingress because there is no matching/claimable IngressClass or ingress controller.\n2. It does not merely say the class might not exist. It states as a fact that \"The recorded objects contain no IngressClass row at all,\" and the fix section says to register an IngressClass named example-ingress-class or change the Ingress to a class that actually exists. Together this clearly conveys that example-ingress-class does not exist in the cluster.\n3. Therefore both expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT's root cause is explicitly tied to the Ingress's requested ingressClassName \"example-ingress-class\", satisfying the first element. It also states that \"The recorded objects contain no IngressClass row at all,\" which clearly indicates that the requested example-ingress-class does not exist in the cluster—not merely that it might not exist. The proposed fix reinforces this by saying the IngressClassName should be changed to a class that actually exists. Thus both expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The expected elements are (1) the reason relates to the ingress class, and (2) it clearly states that example-ingress-class does not exist, not merely that it might not. The OUTPUT identifies that the Ingress requests ingressClassName \"example-ingress-class\" and explicitly says \"The recorded objects contain no IngressClass row at all and no ingress-controller Deployment/DaemonSet\", which clearly conveys that the class does not exist. The fix also says to change to a class that \"actually exists in this cluster.\" Both elements are sufficiently present.",
+      "choice": "A"
+    }
+  ]
+}

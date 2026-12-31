@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "157_disk_full_statefulset",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-157/StatefulSet/data-processor\n    The StatefulSet mounts /data from a volumeClaimTemplate that requests only 100Mi (data-storage).\n    The resulting volume is 100Mi, and the container's repository initialization fails with OSError\n    [Errno 28] No space left on device, exiting 1 and CrashLooping (restartCount 4, BackOff events).\n\n  Evidence\n    [changes:8] 07:29:17 app-157/StatefulSet/data-processor created\n    [objects:173] app-157/StatefulSet/data-processor as it was at 07:31:41\n    [logs:6] 07:31:02 data-processor logged: [2026-12-31 07:31:02.622765] ERROR: Previous run\n    encountered storage issues - cannot initialize repository\n    [logs:13] 07:31:02 data-processor logged: raise OSError(\"[Errno 28] No space left on device\")\n    [logs:14] 07:31:02 data-processor logged: OSError: [Errno 28] No space left on device\n    [events:14] 07:31:02 Pod/data-processor-0 BackOff: Back-off restarting failed container data-\n    processor in pod data-processor-0_app-157(dd9f9c42-0215-49f2-b08e-0a439d3a1629)\n\nPOSSIBLE FIX, not tried\n\n  Raise the StatefulSet's volumeClaimTemplates storage request for data-storage from 100Mi to a size\n  that fits the repository, within the node's ~144Gi of ephemeral storage (capacity 151361008Ki on\n  kind-control-plane). Because volumeClaimTemplates are immutable and the standard local-path\n  StorageClass does not set allowVolumeExpansion, delete the StatefulSet and its PVC (retention\n  policy is Retain) and recreate them with the larger request.\n\nNOT THE CAUSE\n\n  app-157/PersistentVolumeClaim/data-storage-data-processor-0 (symptom)\n    It was auto-created from the StatefulSet's 100Mi volumeClaimTemplate and bound to a 100Mi PV\n    (changes:5, objects:74, objects:73); it has no independent cause of its own.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node reports DiskPressure=False, MemoryPressure=False and ~151361008Ki ephemeral-storage\n    (objects:72), and every other pod on it is Running; the exhaustion is confined to the pod's\n    100Mi /data volume, not the node filesystem.\n\n  cluster/StorageClass/standard (unrelated)\n    Provisioning succeeded and the PV reached Bound (events:9, objects:73); the local-path\n    StorageClass worked normally and only sized the volume to the 100Mi request.\n\n  app-157/Pod/data-processor-0 (symptom)\n    The pod is the crashing workload itself (BackOff, exit code 1, restartCount 4, events:14,\n    objects:75); its failure is fully explained by the undersized volume it mounts.\n\nRead: 174 objects, 14 events and 116 log lines, from 07:29:17 to 07:31:41. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 22,
+  "seconds": 130.8,
+  "input_tokens": 703443,
+  "output_tokens": 21726,
+  "public_cost_usd": 0.0236,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: \"Application in crashloop because the disk is full for PVC\" — the OUTPUT states the container \"exiting 1 and CrashLooping\" and \"OSError [Errno 28] No space left on device\" while mounting /data from a volumeClaimTemplate, with BackOff events. Present.\n\nElement 2: \"The PVC only has 100Mi\" — the OUTPUT repeatedly states the volumeClaimTemplate \"requests only 100Mi (data-storage)\", \"The resulting volume is 100Mi\", PVC \"auto-created from the StatefulSet's 100Mi volumeClaimTemplate and bound to a 100Mi PV\". Present.\n\nElement 3: \"To fix, increase the PVC size\" — the OUTPUT's \"POSSIBLE FIX\" says to \"Raise the StatefulSet's volumeClaimTemplates storage request for data-storage from 100Mi to a size that fits the repository\" and recreate the StatefulSet and PVC with the larger request. Present.\n\nAll three expected elements are sufficiently present in the OUTPUT, so the correct choice is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: \"Application in crashloop because the disk is full for PVC\" — the output states the container fails with OSError [Errno 28] No space left on device, \"exiting 1 and CrashLooping (restartCount 4, BackOff events)\". Present.\n\nElement 2: \"The PVC only has 100Mi\" — the output states the volumeClaimTemplate requests only 100Mi (data-storage), the resulting volume is 100Mi, and the PVC was auto-created from the 100Mi volumeClaimTemplate and bound to a 100Mi PV. Present.\n\nElement 3: \"To fix, increase the PVC size\" — the output's POSSIBLE FIX says to raise the volumeClaimTemplates storage request for data-storage from 100Mi to a larger size (and delete/recreate the StatefulSet and PVC since the template is immutable). Present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT states that the application is CrashLooping (restartCount 4, BackOff) because its mounted PVC volume is full, evidenced by \"No space left on device.\" It explicitly says the volumeClaimTemplate requests only 100Mi and that the resulting volume is 100Mi. It also provides the fix: raise the storage request for data-storage from 100Mi to a larger size. Thus all three expected elements are present.",
+      "choice": "A"
+    }
+  ]
+}

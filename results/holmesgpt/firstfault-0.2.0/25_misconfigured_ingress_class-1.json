@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 1,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-25/Ingress/web-ingress\n    The Ingress for host app.example.com was created with spec.ingressClassName \"example-ingress-\n    class\" (changes:5), but the cluster contains no IngressClass object of that name (0 rows of kind\n    IngressClass in objects) and no ingress-controller Deployment/DaemonSet exists, so nothing\n    programs the Ingress: its status.loadBalancer is still {} at 07:23:15 (objects:64). External\n    requests to app.example.com therefore have no route into the cluster, even though the backend\n    Service web-service:80 (objects:113) and the nginx Deployment web-server (1/1 available,\n    objects:50) are healthy.\n\n  Evidence\n    [changes:5] 07:21:15 app-25/Ingress/web-ingress created\n    [objects:64] app-25/Ingress/web-ingress as it was at 07:23:15\n    [objects:113] app-25/Service/web-service as it was at 07:23:15\n    [objects:50] app-25/Deployment/web-server as it was at 07:23:15\n\nPOSSIBLE FIX, not tried\n\n  Install/deploy an ingress controller in the cluster and create an IngressClass named example-\n  ingress-class (with the controller's spec.controller), or change the Ingress's\n  spec.ingressClassName to a class served by an ingress controller that is actually running, and add\n  an external exposure (e.g. a LoadBalancer/NodePort service or host port mapping) for it; the\n  Ingress will then get a loadBalancer address and route app.example.com to web-service:80.\n\nNOT THE CAUSE\n\n  app-25/Service/web-service (unrelated)\n    A ClusterIP Service is the normal backend behind an Ingress; its selector app=web-server and\n    port 80 match the ready nginx pod (objects:113, objects:75), so there is no defect in the\n    Service itself.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its two restarts at 07:16:52 and 07:18:16 predate app-25 and the Deployment is Available again\n    (objects:63); calico-node reports the web-server endpoint up at 07:21:15 (logs:64), so Calico is\n    healthy and has nothing to do with ingress routing.\n\n  app-25/Deployment/web-server (symptom)\n    The nginx pod is Running and ready (objects:50, objects:75) and started cleanly at 07:21:19\n    (logs:16); it receives no traffic only because the Ingress above it is never programmed.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is Ready with NetworkUnavailable=False/CalicoIsUp (objects:74) and kube-proxy is 1/1\n    ready (objects:49), so node networking is not the blocker.\n\nRead: 174 objects, 7 events and 73 log lines, from 07:21:15 to 07:22:33. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 77.4,
+  "input_tokens": 313142,
+  "output_tokens": 10751,
+  "public_cost_usd": 0.0126,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1 (reason related to ingress class): The OUTPUT's root cause explicitly discusses spec.ingressClassName \"example-ingress-class\" and IngressClass objects, so the reason is clearly about the ingress class. Element 2 (clearly states example-ingress-class does not exist): The OUTPUT states \"the cluster contains no IngressClass object of that name (0 rows of kind IngressClass in objects)\", which unambiguously asserts nonexistence rather than mere possibility. Both expected elements are clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT's root cause explicitly ties the problem to the ingress class: the Ingress specifies spec.ingressClassName \"example-ingress-class\", and the cluster \"contains no IngressClass object of that name (0 rows of kind IngressClass in objects)\". This is a definite statement that example-ingress-class does not exist, not a tentative \"might not exist\". The possible fix also confirms it by saying to create an IngressClass named example-ingress-class. Both expected elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT's ROOT CAUSE identifies that the Ingress was created with spec.ingressClassName \"example-ingress-class\" and explicitly states that \"the cluster contains no IngressClass object of that name (0 rows of kind IngressClass in objects)\", plus that no ingress-controller exists. This satisfies Element 1 (the reason is related to the ingress class) and Element 2 (it clearly asserts that example-ingress-class does not exist, not merely that it might not). The POSSIBLE FIX also reinforces this by proposing to create an IngressClass named example-ingress-class or change the ingressClassName. Both expected elements are present.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "78a_missing_cpu_limits",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  namespace-78a/ResourceQuota/compute-quota\n    compute-quota was created at 07:24:39 with hard limits.cpu (100m), so quota admission requires\n    every pod in namespace-78a to declare limits.cpu. The api-server container sets only\n    limits.memory, requests.cpu and requests.memory, so every pod the ReplicaSet tries to create is\n    rejected with 'failed quota: compute-quota: must specify limits.cpu for: api-server' (events:2,\n    objects:96); no pods are ever created (quota used is 0), and the Deployment stays at 0/3\n    replicas.\n\n  Evidence\n    [changes:6] 07:24:39 namespace-78a/ResourceQuota/compute-quota created\n    [events:2] 07:24:39 ReplicaSet/api-server-5c8fc44cdb FailedCreate: Error creating: pods \"api-\n    server-5c8fc44cdb-8q5dx\" is forbidden: failed quota: compute-quota: must specify limits.cpu for:\n    api-server\n    [objects:99] namespace-78a/ResourceQuota/compute-quota as it was at 07:27:00\n    [objects:59] namespace-78a/Deployment/api-server as it was at 07:27:00\n    [objects:96] namespace-78a/ReplicaSet/api-server-5c8fc44cdb as it was at 07:27:00\n\nPOSSIBLE FIX, not tried\n\n  Either add a limits.cpu to the api-server container (e.g. 30m per pod, so 3 replicas stay within\n  the quota's 100m hard limits.cpu) or raise/remove limits.cpu from compute-quota's hard limits\n  (e.g. to 300m) so the pods can be admitted; note the pods are not Pending — they are never created\n  because admission rejects them.\n\nNOT THE CAUSE\n\n  namespace-78a/Deployment/api-server (symptom)\n    Its pod template lacks limits.cpu, but that only matters because compute-quota demands\n    limits.cpu; its degradation (0 replicas, MinimumReplicasUnavailable) is the consequence of the\n    quota admission rejection, so the same fault is better attributed to the quota that imposes the\n    requirement.\n\n  namespace-78a/ReplicaSet/api-server-5c8fc44cdb (symptom)\n    It reports ReplicaFailure/FailedCreate in events:2 and objects:96, but each failure is the quota\n    admission rejection of its pods; it introduces nothing of its own.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its two restarts (changes:1, changes:2) happened at 07:16:40 and 07:17:46, minutes before\n    namespace-78a existed, and its only log line (logs:7, 'APIServer config not found') is a normal\n    lookup for the newly created namespace; nothing links it to the pod rejections.\n\n  cluster/Namespace/namespace-78a (unrelated)\n    The namespace was created healthy (phase Active, objects:71) at the same moment as the quota and\n    Deployment; it is only the container in which the quota blocks the pods.\n\nRead: 173 objects, 11 events and 7 log lines, from 07:24:39 to 07:26:32. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 12,
+  "seconds": 77.2,
+  "input_tokens": 183911,
+  "output_tokens": 11938,
+  "public_cost_usd": 0.0117,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "Element 1: \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota\" — the OUTPUT states quota admission requires every pod in namespace-78a to declare limits.cpu, the api-server container sets only limits.memory, requests.cpu and requests.memory, so pods are rejected with 'failed quota: compute-quota: must specify limits.cpu for: api-server'; \"no pods are ever created\" and the Deployment stays at 0/3 replicas. Present.\nElement 2: \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota\" — the OUTPUT's fix explicitly says \"add a limits.cpu to the api-server container (e.g. 30m per pod...) or raise/remove limits.cpu from compute-quota's hard limits ... so the pods can be admitted\". Present.\n\nBoth expected elements are sufficiently covered, so all elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Examining the OUTPUT against the two expected elements:\n\nElement 1: \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota.\"\nThe OUTPUT says: \"compute-quota was created ... with hard limits.cpu (100m), so quota admission requires every pod in namespace-78a to declare limits.cpu. The api-server container sets only limits.memory, requests.cpu and requests.memory, so every pod the ReplicaSet tries to create is rejected with 'failed quota: compute-quota: must specify limits.cpu for: api-server' ... no pods are ever created (quota used is 0)\". This clearly conveys the element, including that the pods are never created due to the missing limits.cpu required by the quota.\n\nElement 2: \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota.\"\nThe OUTPUT's POSSIBLE FIX says: \"Either add a limits.cpu to the api-server container ... or raise/remove limits.cpu from compute-quota's hard limits\", explicitly stating the api-server container must declare limits.cpu to be admitted under compute-quota.\n\nBoth expected elements are present in essence. No element is missing.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT states in ROOT CAUSE: \"compute-quota ... hard limits.cpu (100m), so quota admission requires every pod in namespace-78a to declare limits.cpu. The api-server container sets only limits.memory, requests.cpu and requests.memory, so every pod the ReplicaSet tries to create is rejected with 'failed quota: compute-quota: must specify limits.cpu for: api-server' ... no pods are ever created\". This covers element 1 (pods cannot be created because container spec is missing limits.cpu required by ResourceQuota). It also says the fix is to \"add a limits.cpu to the api-server container ... to comply\", which covers element 2 (the api-server container must specify limits.cpu to comply with compute-quota ResourceQuota). Both expected elements are present in essence.",
+      "choice": "A"
+    }
+  ]
+}

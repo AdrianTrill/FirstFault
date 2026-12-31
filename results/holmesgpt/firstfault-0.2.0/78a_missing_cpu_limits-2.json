@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "78a_missing_cpu_limits",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  namespace-78a/ResourceQuota/compute-quota\n    compute-quota's hard spec includes limits.cpu: 100m, so namespace-78a admits only containers\n    that declare limits.cpu; the api-server pod template declares limits.memory: 64Mi and requests\n    (cpu 10m, memory 64Mi) but no limits.cpu, and no LimitRange defaults one, so the ReplicaSet's\n    pod creation is rejected at admission ('failed quota: compute-quota: must specify limits.cpu\n    for: api-server') and 0 pods are ever created. The quota is unused (used limits.cpu 0) - this is\n    a required-field mismatch, not an exhausted quota.\n\n  Evidence\n    [changes:6] 07:24:39 namespace-78a/ResourceQuota/compute-quota created\n    [events:2] 07:24:39 ReplicaSet/api-server-5c8fc44cdb FailedCreate: Error creating: pods \"api-\n    server-5c8fc44cdb-8q5dx\" is forbidden: failed quota: compute-quota: must specify limits.cpu for:\n    api-server\n    [events:11] 07:26:01 ReplicaSet/api-server-5c8fc44cdb FailedCreate: (combined from similar\n    events): Error creating: pods \"api-server-5c8fc44cdb-5gc4h\" is forbidden: failed quota: compute-\n    quota: must specify limits.cpu for: api-server\n    [objects:99] namespace-78a/ResourceQuota/compute-quota as it was at 07:27:00\n    [objects:59] namespace-78a/Deployment/api-server as it was at 07:27:00\n    [objects:96] namespace-78a/ReplicaSet/api-server-5c8fc44cdb as it was at 07:27:00\n\nPOSSIBLE FIX, not tried\n\n  Either add limits.cpu to the api-server container (max 33m per replica, since compute-quota's hard\n  limits.cpu is 100m for 3 replicas - e.g. limits.cpu: 30m), or drop limits.cpu from compute-quota's\n  hard list / add a LimitRange in namespace-78a that defaults limits.cpu for containers that omit\n  it.\n\nNOT THE CAUSE\n\n  namespace-78a/Deployment/api-server (symptom)\n    Its MinimumReplicasUnavailable / 0-replica state is fully explained by compute-quota rejecting\n    its pods (objects:59, objects:96). Its pod template omitting limits.cpu is the non-compliant\n    half of the same mismatch, not an independent upstream cause.\n\n  namespace-78a/ReplicaSet/api-server-5c8fc44cdb (symptom)\n    It only reports FailedCreate 15 times with replicas=0 (events:11, objects:96); it is the\n    messenger of the quota admission rejection.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its two restarts at 07:16:40 and 07:17:46 (changes:1, changes:2) precede namespace-78a's\n    creation at 07:24:39, and its pod is Running (objects:88); nothing ties it to the api-server\n    pods.\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is Ready with 4 CPU and ~16Gi allocatable (objects:74); the failure happens at\n    admission before scheduling, and no pods were ever created.\n\nRead: 173 objects, 11 events and 7 log lines, from 07:24:39 to 07:26:32. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 16,
+  "seconds": 79.2,
+  "input_tokens": 252205,
+  "output_tokens": 13161,
+  "public_cost_usd": 0.013,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The OUTPUT states that the compute-quota ResourceQuota requires containers to declare limits.cpu, that the api-server pod template omits limits.cpu, and that pod creation is rejected at admission with \"must specify limits.cpu for: api-server\". It also explicitly identifies the fix as adding limits.cpu to the api-server container to comply with compute-quota. Both expected elements are therefore present in substance.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT's root cause section explicitly states that compute-quota's hard spec includes limits.cpu, so namespace-78a only admits containers declaring limits.cpu; the api-server pod template lacks limits.cpu, and no LimitRange supplies a default, so pod creation is rejected at admission (\"failed quota: compute-quota: must specify limits.cpu for: api-server\") and 0 pods are ever created. This directly covers the first expected element. The OUTPUT also states that the fix is to add limits.cpu to the api-server container (or drop it from the quota / add a LimitRange), which covers the second expected element that the api-server container must specify limits.cpu to comply with compute-quota. Both elements are sufficiently present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The output states that pods are rejected at admission because the api-server pod template lacks limits.cpu while compute-quota's hard spec requires limits.cpu — \"compute-quota's hard spec includes limits.cpu: 100m, so namespace-78a admits only containers that declare limits.cpu; the api-server pod template declares limits.memory: 64Mi and requests (cpu 10m, memory 64Mi) but no limits.cpu ... pod creation is rejected at admission ('failed quota: compute-quota: must specify limits.cpu for: api-server') and 0 pods are ever created.\" This matches \"Pods cannot be created because the container spec is missing limits.cpu which is required by the ResourceQuota.\"\n\nElement 2: The output's fix says \"Either add limits.cpu to the api-server container (max 33m per replica...)\" which directly matches \"The api-server container must specify limits.cpu to comply with the compute-quota ResourceQuota.\"\n\nBoth expected elements are present.",
+      "choice": "A"
+    }
+  ]
+}

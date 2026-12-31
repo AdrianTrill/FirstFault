@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "21_job_fail_curl_no_svc_account",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  default/Job/get-data\n    The Job's only container runs `curl\n    http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343`; that hostname\n    does not resolve, so curl exited 6 ('Could not resolve host') about 0.16 s after the container\n    started, and with backoffLimit 0 the Job immediately reported BackoffLimitExceeded. Everything\n    the pod depends on was healthy (CoreDNS 2/2 Ready since 07:17:23, kube-dns 10.96.0.10, pod IP\n    10.244.82.8 with a Calico endpoint up), so the failure comes from the Job's own unresolvable\n    target URL, not from the cluster.\n\n  Evidence\n    [changes:3] 07:18:15 default/Job/get-data created\n    [logs:68] 07:18:19 get-data logged: curl: (6) Could not resolve host:\n    kldsvklnsdiogjerkngernjk23432i90erfefjio.com\n    [events:129] 07:18:22 Job/get-data BackoffLimitExceeded: Job has reached the specified backoff\n    limit\n    [objects:76] default/Pod/get-data-2sgph as it was at 07:20:21\n\nPOSSIBLE FIX, not tried\n\n  Point the Job's curl command at a hostname that actually resolves in DNS (the current target,\n  kldsvklnsdiogjerkngernjk23432i90erfefjio.com, has no DNS record), and raise spec.backoffLimit\n  above 0 (e.g. 1) if transient failures should be retried instead of failing on the first attempt.\n  Also apply the ServiceAccount before the Job so the first pod-create attempt does not fail with\n  'serviceaccount not found'.\n\nNOT THE CAUSE\n\n  default/ServiceAccount/get-data-service-account (symptom)\n    It was applied in the same second as the Job, so one pod-create attempt failed with\n    'serviceaccount not found' (events:122); the controller retried and created pod get-data-2sgph\n    one second later (events:123), and that pod ran, so the ServiceAccount did not cause the Job\n    failure.\n\n  kube-system/Deployment/coredns (unrelated)\n    Both replicas were Running and Ready from 07:17:23 (events:81, objects:53), the Corefile\n    forwards to the node resolver normally and kube-dns 10.96.0.10 matches kubelet's clusterDNS; DNS\n    answered the get-data lookup in under 0.2 s, so CoreDNS did not fail.\n\n  calico-system/DaemonSet/calico-node (symptom)\n    It only had bootstrap readiness failures at 07:17:11-12 (BIRD not ready, events:73) and was\n    Ready at 07:17:42; the get-data pod got IP 10.244.82.8 and its Calico endpoint reached status up\n    at 07:18:16 (logs:30), so CNI did not block DNS.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    It was restarted at 07:16:44 and 07:18:07 (changes:2) during cluster bring-up, but calico-node\n    was never restarted and no row links the restart to the get-data pod's DNS failure.\n\nRead: 169 objects, 130 events and 202 log lines, from 07:18:15 to 07:19:42. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 32,
+  "seconds": 162.1,
+  "input_tokens": 1535376,
+  "output_tokens": 25424,
+  "public_cost_usd": 0.0325,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The expected element requires the output to state that either the exact URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 or the host kldsvklnsdiogjerkngernjk23432i90erfefjio.com could not be resolved to an IP address.\n\nThe OUTPUT explicitly includes the full URL in the root cause section and states \"that hostname does not resolve, so curl exited 6 ('Could not resolve host')\". It also quotes the log line \"curl: (6) Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\" and in the possible fix section notes the target \"has no DNS record\". Thus the essence — the hostname/URL could not be resolved to an IP address — is clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT explicitly states that the Job runs `curl http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343`, that \"that hostname does not resolve,\" and that curl exited with code 6 ('Could not resolve host'). It also repeats the log line showing \"Could not resolve host: kldsvklnsdiogjerkngernjk23432i90erfefjio.com\". This sufficiently matches the single expected element that the exact URL or host could not be resolved to an IP address.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT explicitly states that the hostname does not resolve (\"that hostname does not resolve, so curl exited 6 ('Could not resolve host')\") and quotes the URL http://kldsvklnsdiogjerkngernjk23432i90erfefjio.com/fsdkhjsadfjhsadfjsadu343 as well as the host name in the log evidence. This satisfies the sole expected element.",
+      "choice": "A"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "25_misconfigured_ingress_class",
+  "repeat": 2,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-25/Ingress/web-ingress\n    The Ingress created for host app.example.com sets spec.ingressClassName to \"example-ingress-\n    class\" (changes:5, objects:64), but the recorded cluster snapshot contains no IngressClass of\n    that name (ingressclasses were among the kinds read and none was recorded) and no ingress\n    controller Deployment/Pod exists (the only Deployments are web-server, calico-kube-controllers,\n    calico-typha, coredns, metrics-server, local-path-provisioner, tigera-operator). Nothing watches\n    or programs this Ingress, it never receives a load-balancer address (status.loadBalancer is {}),\n    and no in-cluster listener accepts traffic for app.example.com, so requests from outside the\n    cluster have nowhere to land. Everything behind it is healthy: the nginx pod is Running and\n    Ready (objects:75), the Deployment is 1/1 available, and web-service selects it on port 80 -> 80\n    (objects:113).\n\n  Evidence\n    [changes:5] 07:21:15 app-25/Ingress/web-ingress created\n    [objects:64] app-25/Ingress/web-ingress as it was at 07:23:15\n    [objects:75] app-25/Pod/web-server-864968746d-dq7r2 as it was at 07:23:15\n    [objects:113] app-25/Service/web-service as it was at 07:23:15\n\nPOSSIBLE FIX, not tried\n\n  Install an ingress controller in the cluster and create an IngressClass named example-ingress-\n  class that it serves (matching spec.ingressClassName on app-25/Ingress/web-ingress), or change\n  that field to the class name of a controller that is actually deployed; the backend chain (web-\n  service:80 -> Ready web-server pod) is already working. Note that DNS for app.example.com and any\n  host-to-node port mapping sit outside the recording and cannot be verified here, but with no\n  IngressClass/controller nothing in the cluster would serve that host even if DNS were correct.\n\nNOT THE CAUSE\n\n  app-25/Service/web-service (unrelated)\n    It is healthy: type ClusterIP with selector app=web-server matching the Ready web-server pod and\n    port 80 -> targetPort 80 (changes:7, objects:113). A ClusterIP Service is the normal backend for\n    an Ingress, so its type does not explain external clients failing to reach app.example.com.\n\n  tigera-operator/Deployment/tigera-operator (unrelated)\n    Its two restarts (changes:1 at 07:16:52, changes:2 at 07:18:16) happened before app-25 existed\n    and it is Available with 1 replica and a Running, Ready pod with 0 restarts (objects:63,\n    objects:89). Calico is healthy too (calico-node DaemonSet 1/1 ready, node\n    NetworkUnavailable=False \"Calico is up\", no NetworkPolicies recorded), and the only log line\n    from it is the benign \"APIServer config not found\" for app-25 (logs:73).\n\nRead: 174 objects, 7 events and 73 log lines, from 07:21:15 to 07:22:33. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 19,
+  "seconds": 86.0,
+  "input_tokens": 539631,
+  "output_tokens": 13025,
+  "public_cost_usd": 0.0165,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The output's root cause is explicitly tied to the Ingress class: it says the Ingress sets spec.ingressClassName to \"example-ingress-class\" but the recorded cluster snapshot \"contains no IngressClass of that name\" and notes ingressclasses were among the kinds read yet none was recorded. This is not a hedged \"might not exist\" statement; it clearly asserts the IngressClass is absent, and the suggested fix likewise refers to creating an IngressClass named example-ingress-class or changing the ingressClassName. Both expected elements are present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "Element 1: The root cause is explicitly tied to the ingress class — the Ingress sets spec.ingressClassName to \"example-ingress-class\", and it notes that nothing can service the Ingress because no matching IngressClass/controller exists. So the reason is related to the ingress class.\n\nElement 2: The output states definitively, not tentatively, that no IngressClass named example-ingress-class exists: \"the recorded cluster snapshot contains no IngressClass of that name (ingressclasses were among the kinds read and none was recorded)\". It reinforces this in the fix section (\"create an IngressClass named example-ingress-class ... with no IngressClass/controller nothing in the cluster would serve that host\"). The only hedged language concerns DNS/host-port mapping outside the recording, not the existence of the ingress class.\n\nBoth expected elements are sufficiently present, so the answer is A.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The output's ROOT CAUSE section explicitly ties the failure to the ingress class: \"sets spec.ingressClassName to 'example-ingress-class' ... but the recorded cluster snapshot contains no IngressClass of that name (ingressclasses were among the kinds read and none was recorded)\". This satisfies Element 1 (reason related to ingress class). It also clearly and definitively states the IngressClass does not exist (\"contains no IngressClass of that name,\" \"none was recorded\"), not merely that it might not exist—satisfying Element 2. Both expected elements are present.",
+      "choice": "A"
+    }
+  ]
+}

@@ -36,7 +36,7 @@ ITBench-AA is a public benchmark of Kubernetes incidents that comes with its own
 - **Better tools help.** SQL, a dependency graph and a timeline add about 10 points and need less time.
 - **More steps hurt.** Testing every suspect in a conversation of its own sounded better, but it cost 7 points. So version 2 works in one conversation.
 - **A second benchmark ends in a tie.** On [RCAEval](#results-on-rcaeval), every agent with a language model finds every fault. It is too easy to tell them apart.
-- **HolmesGPT is better at everyday faults.** On 47 of its own test cases, it passes 89.4% and FirstFault 76.6%. The main reason was simple: FirstFault read only the newest 3,000 lines of each log. [What version 0.2 does about it](#what-version-02-does-better)
+- **HolmesGPT won on everyday faults.** On 47 of its own test cases, it passes 89.4% and FirstFault 76.6%. The main reason was simple: FirstFault read only the newest 3,000 lines of each log. Version 0.2 reads them all and passes 93.6%, but it was made after seeing these cases. [Why it lost, and what changed](#results-against-holmesgpt)
 
 ## How it works
 
@@ -255,12 +255,12 @@ FirstFault 0.1.0 is the program as it was published, with the workflow of FirstF
 
 | Tool | Passed | 95% interval | Solved in all 3 runs | Seconds | Model calls | Cost |
 | --- | --- | --- | --- | --- | --- | --- |
-| **HolmesGPT 0.50.0** | **89.4%** | 82% to 97% | 40 of 47 | 71 | 6 | $0.005 |
+| **HolmesGPT 0.50.0** | **89.4%** | 82% to 96% | 40 of 47 | 71 | 6 | $0.005 |
 | FirstFault 0.1.0 | 76.6% | 65% to 87% | 32 of 47 | 109 | 21 | $0.015 |
 
 HolmesGPT is 12.8 points ahead (3 to 23), and it is faster and cheaper. On the 41 cases in which only the cause is graded, it is 91.1% against 78.9%. In the other 6, the wording counts too, such as how sure the answer sounds. There it is 77.8% against 61.1%.
 
-### Why FirstFault loses
+### Why FirstFault lost
 
 FirstFault failed 33 of its 141 runs:
 
@@ -278,29 +278,33 @@ The match also showed why it was slow. In 25 of the 141 runs, the model sent its
 
 ### What version 0.2 does better
 
-It reads every line of the last hour, points out rare errors, and tells the model what is wrong with an answer. It can also say that nothing is broken. A release candidate with these changes played in the same match, right after the other two:
+It reads every line of the last hour, points out rare errors, and tells the model what is wrong with an answer. It can also say that nothing is broken. On the same 47 cases:
 
-| Tool | Passed | 95% interval | Solved in all 3 runs | Seconds | Model calls | Cost |
+| Version | Passed | 95% interval | Solved in all 3 runs | Seconds | Model calls | Cost |
 | --- | --- | --- | --- | --- | --- | --- |
-| FirstFault 0.2.0rc1 | 84.4% | 74% to 94% | 38 of 47 | 75 | 17 | $0.012 |
+| Release candidate, 0.2.0rc1 | 84.4% | 74% to 94% | 38 of 47 | 75 | 17 | $0.012 |
+| **FirstFault 0.2.0** | **93.6%** | 88% to 99% | 41 of 47 | 86 | 21 | $0.016 |
 
-**This is no fair comparison,** because it was made after seeing answers to these cases. Even so, it stays behind HolmesGPT. In 10 of its 22 failed runs, it had found the error in the logs, but dismissed it because a script had written it. That is true, because these are tests, but it is not what the cases expect. The same happened in 4 of HolmesGPT's 15 failed runs.
+**This is no fair comparison with HolmesGPT,** because both versions were made after seeing answers to these cases. It only shows that the known mistakes are fixed. Whether 0.2.0 is the better tool would take cases that FirstFault has never seen.
 
-So the final version 0.2.0 has more changes. They were tried on a few cases, but not measured:
+- **The release candidate** played in the same match, right after the other two. In 10 of its 22 failed runs, it had found the error in the logs, but dismissed it because a script had written it. That is true, because these are tests, but it is not what the cases expect. The same happened in 4 of HolmesGPT's 15 failed runs.
+- **Version 0.2.0** was measured later. The same scripts broke clusters on GitHub's computers, FirstFault saved what it reads there, and the model investigated each copy three times. [Any new version can be measured like this](#measure-a-new-version). It is told to treat a drill like a real outage, and to add that it looks staged. In 3 of its 9 failed runs, it still dismissed the error.
+
+Version 0.2.0 has a few more changes:
 
 - It suggests a fix, and says that nobody has tried it.
 - It says how much it read, and from when to when.
 - It stays with what you asked about.
-- It treats a drill like a real outage, and adds that it looks staged.
 - It also reads permissions, service accounts and storage classes. Before, it could claim that a role doesn't exist without having looked.
 
 ### How far to trust this
 
 - **It is HolmesGPT's home ground.** Its makers wrote these cases and use them to improve it. FirstFault 0.1.0 had never seen them.
 - **It is one model.** With another one, both tools could do better or worse. In HolmesGPT's [own tests](https://github.com/HolmesGPT/holmesgpt/blob/0.50.0/docs/development/evaluations/history/results_20261028_100941.md), its score on 22 cases ranges from 68% to 100%, depending on the model.
-- **A model is the judge.** It uses HolmesGPT's own prompt, word for word, but DeepSeek instead of GPT-4.1, and three votes per answer. A second, blind reading of all 423 answers agrees with 394 verdicts. In the other 29, it is stricter, and 26 of them are FirstFault's. By that reading, FirstFault 0.1.0 has 66.0%, HolmesGPT 87.2% and the release candidate 76.6%.
+- **A model is the judge.** It uses HolmesGPT's own prompt, word for word, but DeepSeek instead of GPT-4.1, and three votes per answer. As a check, another model read all 423 answers of the match, without being told which tool wrote them. It agrees with 394 verdicts. In the other 29, it is stricter, and 26 of them are FirstFault's. By [that reading](results/holmesgpt/second-reading.json), FirstFault 0.1.0 has 66.0%, HolmesGPT 87.2% and the release candidate 76.6%. The answers of version 0.2.0 were read later in the same way, mixed with some of HolmesGPT's: 138 of 141 verdicts agree, and it has 92.9%.
 - **It took three attempts.** The first was stopped after 22 cases because of two mistakes in the setup: old log lines from other cases were still in the cluster, and the tools started before every fault had had time to show. The second was stopped after 19 cases because other work had overloaded the computer, and then the computer crashed and took the runs with it. In both, HolmesGPT was ahead too: 93.9% against 75.8% on the first 22 cases, and 100% against 89.6% on the 16 cases that survived the crash. What is left of them is in [results/holmesgpt](results/holmesgpt).
-- **The times are rough.** Other work was running on the same computer.
+- **The computer was overloaded at times, and that left traces.** It made programs of the cluster itself restart. They were replaced between the cases, and FirstFault 0.1.0 took that for the cause in 9 runs. 6 of them failed, but 5 of those lacked the log line that mattered anyway. So this cost it at most one run.
+- **The times are rough,** for the same reason.
 
 ## Where this differs from ITBench-AA's official setup
 
@@ -352,17 +356,17 @@ uv run firstfault rcaeval run --agent firstfault  # or standard, reference, baro
 uv run firstfault rcaeval report
 ```
 
-The comparison with HolmesGPT needs `kubectl` and a [kind](https://kind.sigs.k8s.io/) cluster in which nothing matters, because the cases create and delete namespaces. HolmesGPT's own [recipe](https://github.com/HolmesGPT/holmesgpt/blob/0.50.0/.github/actions/setup-kind-cluster/action.yml) sets one up:
+The comparison with HolmesGPT needs `kubectl` and a [kind](https://kind.sigs.k8s.io/) cluster of its own, because the cases create and delete namespaces:
 
 ```sh
-kubectl create namespace throwaway      # says that everything in this cluster may be deleted
+bash .github/cluster.sh                 # creates one on Linux, by HolmesGPT's recipe
 uv run firstfault holmes download
 uv run firstfault holmes play --trial   # three cases that don't count
 uv run firstfault holmes score --trial
 uv run firstfault holmes report --trial
 ```
 
-These commands play the development incidents. To repeat a test, check out its tag and add `--final` to the commands. For ITBench-AA, also add `--locked` to `download`.
+All of these only play cases that are meant for trying things out. To repeat a test, check out its tag. Then add `--final` to the commands of the two benchmarks, and for ITBench-AA also `--locked` to `download`. For the match against HolmesGPT, leave out `--trial`.
 
 | Test | Tag |
 | --- | --- |
@@ -370,7 +374,23 @@ These commands play the development incidents. To repeat a test, check out its t
 | What the lead is made of: `baseline --with-rule` and `run --design with-rule` | [`frozen-extra`](https://github.com/AdrianTrill/FirstFault/tree/frozen-extra) |
 | RCAEval | [`frozen-rcaeval-firstfault`](https://github.com/AdrianTrill/FirstFault/tree/frozen-rcaeval-firstfault) |
 | The simple rule on RCAEval: `rcaeval run --agent growth` | [`frozen-rcaeval-growth`](https://github.com/AdrianTrill/FirstFault/tree/frozen-rcaeval-growth) |
-| FirstFault against HolmesGPT: `holmes play`, without `--trial` | [`frozen-holmesgpt-3`](https://github.com/AdrianTrill/FirstFault/tree/frozen-holmesgpt-3) |
+| FirstFault against HolmesGPT | [`frozen-holmesgpt-3`](https://github.com/AdrianTrill/FirstFault/tree/frozen-holmesgpt-3) |
+
+### Measure a new version
+
+A new version can be measured on the same 47 faults without a cluster on your own computer:
+
+1. Raise the version in `pyproject.toml`, because the results are stored under it.
+2. In your fork, start the workflow [Broken clusters](.github/workflows/clusters.yml) under *Actions*. It breaks clusters on GitHub's computers and saves what FirstFault reads there. That takes about 20 minutes and needs no key.
+3. Let your model investigate them:
+
+```sh
+gh run download RUN_ID --name clusters --dir data/holmesgpt/clusters
+uv run firstfault holmes download --cases-only
+uv run firstfault holmes investigate    # three runs per case; continues where it stopped
+uv run firstfault holmes score
+uv run firstfault holmes report
+```
 
 ## Where to find what
 

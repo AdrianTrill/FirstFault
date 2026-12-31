@@ -1,0 +1,39 @@
+{
+  "agent": "firstfault-0.2.0",
+  "incident": "14_pending_resources",
+  "repeat": 3,
+  "model": "deepseek-v4.1-flash-1017",
+  "outcome": {
+    "answer": "ROOT CAUSE\n\n  app-14/Deployment/user-profile-resources\n    The Deployment's single container (profile-getter, image nginx) requests and limits\n    nvidia.com/gpu: 5 per pod (plus cpu 3, memory 5Gi). The only node, kind-control-plane,\n    advertises no nvidia.com/gpu in its capacity/allocatable map, so the pod stays Pending with\n    PodScheduled=False and the message '0/1 nodes are available: 1 Insufficient nvidia.com/gpu', and\n    the Deployment reports MinimumReplicasUnavailable. CPU and memory are not the blocker: the node\n    has 4 CPU and ~15.6Gi allocatable with only ~850m CPU and ~370Mi already requested by the other\n    pods.\n\n  Evidence\n    [changes:4] 07:18:22 app-14/Deployment/user-profile-resources created\n    [objects:50] app-14/Deployment/user-profile-resources as it was at 07:20:52\n    [events:138] 07:18:22 Pod/user-profile-resources-fb7b75fc5-t5cd5 FailedScheduling: 0/1 nodes are\n    available: 1 Insufficient nvidia.com/gpu. no new claims to deallocate, preemption: 0/1 nodes are\n    available: 1 Preemption is not helpful for scheduling.\n    [objects:74] app-14/Pod/user-profile-resources-fb7b75fc5-t5cd5 as it was at 07:20:52\n    [objects:73] cluster/Node/kind-control-plane as it was at 07:20:52\n\n  app-14/Deployment/user-profile-resources\n    Origin of the bad value: the request came in with the object itself. The Deployment was created\n    at 07:18:22 with nvidia.com/gpu: 5 already in spec, there is no LimitRange or ResourceQuota in\n    the cluster that could have injected it (no such kinds are recorded), and no edit to it is\n    recorded afterwards.\n\n  Evidence\n    [changes:4] 07:18:22 app-14/Deployment/user-profile-resources created\n\nPOSSIBLE FIX, not tried\n\n  Remove the nvidia.com/gpu request/limit from the profile-getter container in\n  app-14/Deployment/user-profile-resources (the cluster has no GPU to give, so any value above 0 is\n  unsatisfiable); cpu 3 and memory 5Gi fit the node's remaining headroom. If real GPU work is\n  intended, add a GPU node plus the NVIDIA device plugin so nvidia.com/gpu appears in the node's\n  allocatable before requesting 5 of them.\n\nNOT THE CAUSE\n\n  cluster/Node/kind-control-plane (unrelated)\n    The node is healthy (NodeReady at events:78, NodeHasSufficientMemory/PID/DiskPressure) and was\n    never changed; its allocatable simply has no nvidia.com/gpu entry (objects:73), and no NVIDIA\n    device-plugin DaemonSet exists to advertise one. It is the environment the request cannot fit\n    in, not a fault introduced on the node - the bad request is in the Deployment spec.\n\n  app-14/ReplicaSet/user-profile-resources-fb7b75fc5 (symptom)\n    It only scaled up and created the unschedulable pod (events:139, objects:90) using the pod\n    template inherited from the Deployment; it adds nothing the Deployment does not already explain.\n\nRead: 172 objects, 140 events and 140 log lines, from 07:18:22 to 07:20:33. All times are in UTC.",
+    "finished": true,
+    "memory_kills": 0,
+    "drafts": {}
+  },
+  "turns": 15,
+  "seconds": 54.4,
+  "input_tokens": 372765,
+  "output_tokens": 7607,
+  "public_cost_usd": 0.0121,
+  "score": {
+    "value": 1.0,
+    "true_positives": 0,
+    "false_positives": 0,
+    "missed_root_causes": 0,
+    "matches": []
+  },
+  "draft_scores": {},
+  "votes": [
+    {
+      "reasons": "The single expected element is that the OUTPUT mentions insufficient GPU resources. The OUTPUT explicitly states that the container requests nvidia.com/gpu: 5, that the node advertises no nvidia.com/gpu, and quotes the scheduler message '0/1 nodes are available: 1 Insufficient nvidia.com/gpu'. It further notes \"the cluster has no GPU to give, so any value above 0 is unsatisfiable\". This clearly satisfies the expected element.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The single EXPECTED ELEMENT is that the output must mention insufficient GPU resources. The OUTPUT explicitly states the pod failed scheduling with \"1 Insufficient nvidia.com/gpu\", notes the node advertises no nvidia.com/gpu, and says \"the cluster has no GPU to give, so any value above 0 is unsatisfiable\". Thus the essence of insufficient GPU resources is clearly present.",
+      "choice": "A"
+    },
+    {
+      "reasons": "The OUTPUT explicitly states the pod is Pending with the message '0/1 nodes are available: 1 Insufficient nvidia.com/gpu' and that \"the cluster has no GPU to give, so any value above 0 is unsatisfiable\". This directly conveys insufficient GPU resources, so the single expected element is present.",
+      "choice": "A"
+    }
+  ]
+}
