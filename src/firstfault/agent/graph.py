@@ -52,7 +52,7 @@ def build_graph(connection: duckdb.DuckDBPyConnection) -> Graph:
     for (namespace, service), workload in behind.items():
         graph.add_edge(_id(namespace, "Service", service), workload, why="sends traffic to it")
     for (kind, namespace, _), body in objects.items():
-        owner = _owner(namespace, body, objects) if kind == "Pod" else None
+        owner = owner_of(namespace, body, objects) if kind == "Pod" else None
         if owner and (host := body.get("spec", {}).get("nodeName")):
             graph.add_edge(owner, _id("", "Node", host), why="runs on it")
     for source, target, why in _permissions_and_storage(objects):
@@ -133,7 +133,7 @@ def _permissions_and_storage(
             )
 
 
-def _owner(namespace: str, pod: Any, objects: dict[tuple[str, str, str], Any]) -> str | None:
+def owner_of(namespace: str, pod: Any, objects: dict[tuple[str, str, str], Any]) -> str | None:
     """Find the workload that a pod belongs to, looking through its replica set."""
     for reference in pod["metadata"].get("ownerReferences") or []:
         kind, name = reference["kind"], reference["name"]

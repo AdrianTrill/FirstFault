@@ -15,6 +15,12 @@ with (here / "calls.txt").open("a") as calls:
     calls.write(" ".join(sys.argv[1:]) + "\\n")
 if sys.argv[1] == "config":
     sys.exit(print("arn:made-up/shop"))
+if sys.argv[1] == "api-resources":
+    sys.exit(print((here / "extensions.txt").read_text()))
+if sys.argv[2] == "secrets":
+    sys.exit(print((here / "certificates.txt").read_text(), end=""))
+if sys.argv[1] == "logs" and (here / "no-logs.txt").exists():
+    sys.exit((here / "no-logs.txt").read_text())
 name = "logs.txt" if sys.argv[1] == "logs" else sys.argv[2].split(",")[0] + ".json"
 off_limits = (here / "off-limits.txt").read_text().split()
 if "everything" in off_limits and "--all-namespaces" in sys.argv:
@@ -44,6 +50,8 @@ class Cluster:
         (folder / "kubectl").chmod(0o755)
         self.show([deployment("web", 2), *replica_sets("web"), config_map("off", version="1")])
         self.refuse()
+        self.extend({})
+        (folder / "certificates.txt").write_text("")
         (folder / "nothing.json").write_text('{"items": []}')
         old = {"metadata": {"name": "web.0"}, "message": "Long ago", "lastTimestamp": LONG_AGO}
         event = {
@@ -61,8 +69,14 @@ class Cluster:
         (folder / "logs.txt").write_text(f"{local.isoformat()} ERROR cannot reach cart:81\n")
 
     def show(self, objects: list[Json]) -> None:
-        pod = _object("Pod", "web-2-abc12", owner="rs-2")
+        pod = _object("Pod", "web-2-abc12", owner="web-2")
         (self.folder / "deployments.json").write_text(json.dumps({"items": [*objects, pod]}))
+
+    def extend(self, objects: dict[str, list[Json]]) -> None:
+        """Add custom resources, by the full name of their kind."""
+        (self.folder / "extensions.txt").write_text("\n".join(["pods", "jobs.batch", *objects]))
+        for name, items in objects.items():
+            (self.folder / f"{name}.json").write_text(json.dumps({"items": items}))
 
     def refuse(self, *kinds: str) -> None:
         """Put some kinds off limits, or everything unless a namespace is named."""
@@ -89,7 +103,6 @@ def replica_sets(name: str) -> list[Json]:
     sets = []
     for revision, created in ((1, FIRST), (2, EDIT)):
         body = _object("ReplicaSet", f"{name}-{revision}", created=created, owner=name)
-        body["metadata"]["uid"] = f"rs-{revision}"
         body["metadata"]["annotations"] = {"deployment.kubernetes.io/revision": str(revision)}
         body["spec"] = {"template": _template(revision)}
         body["spec"]["template"]["metadata"]["labels"]["pod-template-hash"] = str(revision)
@@ -128,5 +141,6 @@ def _object(kind: str, name: str, created: str = FIRST, owner: str = "") -> Json
         "creationTimestamp": created,
     }
     if owner:
-        metadata["ownerReferences"] = [{"uid": owner, "kind": "ReplicaSet", "name": owner}]
+        owner_kind = "Deployment" if kind == "ReplicaSet" else "ReplicaSet"
+        metadata["ownerReferences"] = [{"uid": owner, "kind": owner_kind, "name": owner}]
     return {"kind": kind, "metadata": metadata}

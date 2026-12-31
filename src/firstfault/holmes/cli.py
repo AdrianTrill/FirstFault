@@ -12,10 +12,11 @@ from firstfault.holmes.judge import JudgedStore, judge_runs
 from firstfault.holmes.match import Match
 from firstfault.holmes.meter import Meter
 from firstfault.holmes.results import FIRSTFAULT, SUCCESSOR, site_match, to_markdown
-from firstfault.holmes.saved import investigate_saved, save_cluster
+from firstfault.holmes.saved import CLUSTERS, save_case
 from firstfault.holmes.tools import FirstFault, HolmesGPT, install
 from firstfault.model import ModelClient
 from firstfault.report.export import SITE_DATA
+from firstfault.saved import investigate_saved
 from firstfault.settings import REPOSITORY, ModelSettings
 
 app = typer.Typer(
@@ -64,15 +65,15 @@ def save(
     """Break the current cluster in 47 ways, and save what FirstFault reads there."""
     cluster = _open_cluster()
     for name in load_selection().chosen[part::parts]:
-        save_cluster(cluster, load_case(name))
+        save_case(cluster, load_case(name))
 
 
 @app.command()
 def investigate() -> None:
     """Let the working copy investigate the saved clusters. Its makers know these cases."""
-    cases = [load_case(name) for name in load_selection().chosen]
+    questions = {name: load_case(name).question for name in load_selection().chosen}
     with Meter(ModelSettings()) as meter:
-        asyncio.run(investigate_saved(meter, RESULTS, cases))
+        asyncio.run(investigate_saved(meter, RESULTS, questions, CLUSTERS))
 
 
 @app.command()

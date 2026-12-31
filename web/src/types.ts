@@ -86,6 +86,8 @@ export interface Replay {
   /** False if the answer is only the best lead. */
   proven: boolean
   /** What the model suggests, if it was asked to. */
+  /** Empty in investigations by older versions. */
+  summary: string
   fix: string
   /** When the root cause set in. */
   began: string | null

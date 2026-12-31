@@ -19,11 +19,12 @@ from firstfault.demo.recording import Recording
 from firstfault.demo.story import PROBLEM
 from firstfault.harness import MAX_TURNS
 from firstfault.live.client import ModelError, OwnModel
-from firstfault.live.collect import Scope, collect, record_objects
-from firstfault.live.investigate import Narrator
+from firstfault.live.collect import Scope, collect, read_gaps, record_objects
+from firstfault.live.investigate import Narrator, draw
 from firstfault.live.investigate import investigate as investigate_incident
 from firstfault.live.kubectl import ClusterError, Kubectl
 from firstfault.live.page import Page, write_page
+from firstfault.live.settle import wait_for_effects
 from firstfault.model import Conversations
 from firstfault.settings import ModelSettings
 
@@ -85,6 +86,9 @@ def investigate(
     thorough: Annotated[
         bool, typer.Option("--thorough", help="Take more time, as in the benchmark.")
     ] = False,
+    wait: Annotated[
+        bool, typer.Option(help="Give an edit of the last two minutes time to show its effects.")
+    ] = True,
     context: Context = "",
     open_page: Annotated[
         bool, typer.Option("--open", help="Show the result in your browser.")
@@ -97,15 +101,20 @@ def investigate(
     place = _open_store(cluster)
     folder = _new_folder(place)
     scope = Scope(minutes, kubectl.namespaces, prometheus, jaeger)
+    recording = place / "recording.jsonl"
     typer.echo(f"Reading the cluster, {cluster}")
     try:
-        counts = collect(kubectl, scope, folder, place / "recording.jsonl")
+        if wait:
+            record_objects(wait_for_effects(kubectl, typer.echo), recording)
+        counts = collect(kubectl, scope, folder, recording)
     except ClusterError as error:
         advice = "\nName the namespaces that you may read with --namespace." * bool(kubectl.refused)
         raise _stop(f"Could not read the cluster: {error}{advice}") from error
     _show_counts(counts)
     if kubectl.refused:
         typer.echo(f"  You may not read {', '.join(sorted(kubectl.refused))}")
+    for what, why in read_gaps(folder).telemetry.items():
+        typer.echo(f"  Without the {what}: {why}")
     typer.echo("Investigating")
     assignment = Assignment(folder, problem, cluster, open_page)
     transcript = Narrator(folder / "transcript.jsonl")
@@ -190,10 +199,11 @@ def _solve(
     minutes, seconds = divmod(round(transcript.seconds), 60)
     took = f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
     typer.echo(f"\n{answer.report}\n\n{assignment.run} took {took}.")
-    if answer.replay is None:
+    replay = draw(folder, transcript.path, answer.result)
+    if replay is None:
         return
     path = folder / "report.html"
-    write_page(Page(problem=problem, source=assignment.source, replay=answer.replay), path)
+    write_page(Page(problem=problem, source=assignment.source, replay=replay), path)
     typer.echo(f"See how it got there: {path.as_uri()}")
     if assignment.open_page:
         webbrowser.open(path.as_uri())

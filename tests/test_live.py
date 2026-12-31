@@ -1,9 +1,13 @@
 """Collecting a running cluster, tested with a stand-in for kubectl."""
 
 import re
+from base64 import b64encode
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from itertools import groupby
 from pathlib import Path
+from urllib.error import URLError
 
 import duckdb
 import pytest
@@ -16,27 +20,35 @@ from firstfault.agent.graph import build_graph
 from firstfault.agent.timeline import build_timeline
 from firstfault.data.load import load_incident
 from firstfault.live import logs, telemetry
+from firstfault.live.certificates import valid_until
 from firstfault.live.collect import Gaps, Scope, collect, read_gaps, record_objects
 from firstfault.live.history import REVISION, earlier_versions
-from firstfault.live.investigate import Narrator, investigate
-from firstfault.live.kubectl import BUILT_IN, ClusterError, Kubectl
+from firstfault.live.investigate import Narrator, draw, investigate
+from firstfault.live.kubectl import BUILT_IN, MOST_OF_A_KIND, ClusterError, Kubectl
 from firstfault.live.report import SENTENCES, describe
+from firstfault.live.settle import wait_for_effects
 from firstfault.sandbox.database import open_locked
 
 SCOPE = Scope(minutes=60)
+# Both were made for these tests. One expired in 2020, and one lasts until 2060.
+CERTIFICATE = (
+    "MIIBCjCBsaADAgECAgEHMAoGCCqGSM49BAMCMA8xDTALBgNVBAMMBHNob3AwHhcNMjAwMTAxMDAwMDAwWhcNMjAwMjAx"
+    "MDAwMDAwWjAPMQ0wCwYDVQQDDARzaG9wMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsG94O9R5zUDDkPbuFcwe7Klv"
+    "d7BLDT5c/k5pjyfTEFjkkSUWnF//kXofWMozm6EM6efo9anADxGqu/eK4fT8sjAKBggqhkjOPQQDAgNIADBFAiEAj3KW"
+    "3JtVv1qgNZlodaKBrpNBwqS+R676iBKYZwj4OYoCIHkPQHLphlQvGIXyBks8sxo1UiJUkxInwr848Oz1drS4"
+)
+LASTING = (
+    "MIIBCzCBs6ADAgECAgEHMAoGCCqGSM49BAMCMA8xDTALBgNVBAMMBHNob3AwIBcNMzAwMTAxMDAwMDAwWhgPMjA2MDAy"
+    "MDEwMDAwMDBaMA8xDTALBgNVBAMMBHNob3AwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASwb3g71HnNQMOQ9u4VzB7s"
+    "qW93sEsNPlz+TmmPJ9MQWOSRJRacX/+Reh9YyjOboQzp5+j1qcAPEaq794rh9PyyMAoGCCqGSM49BAMCA0cAMEQCIF0Q"
+    "MJT3ShEyzJanadlatj88ueXteYMgTKD3S+c5SsgbAiBaECPoxRRNoyKFxA0EypBQJWI0GFJFl31u8m7Eu0El4Q=="
+)
 WEB, FLAGS = "shop/Deployment/web", "shop/ConfigMap/flags"
 
 
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
-
-
-@pytest.fixture
-def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Cluster:
-    made_up = Cluster(tmp_path / "bin")
-    monkeypatch.setenv("PATH", made_up.path())
-    return made_up
 
 
 @pytest.fixture
@@ -182,11 +194,35 @@ def test_confidential_values_are_never_written_down(
     assert changed[0][3] != changed[0][4]
 
 
-def test_the_cluster_is_only_read_and_secrets_are_not_asked_for(
+def test_the_cluster_is_only_read_and_secrets_only_for_their_certificates(
     connection: duckdb.DuckDBPyConnection, cluster: Cluster
 ) -> None:
-    assert {call.split()[0] for call in cluster.calls()} == {"get", "logs"}
-    assert not any("secret" in call for call in cluster.calls())
+    assert {call.split()[0] for call in cluster.calls()} == {"api-resources", "get", "logs"}
+    for call in cluster.calls():
+        if "secret" in call:
+            assert re.findall(r"\.data[^}]*", call) == [r".data.tls\.crt"]
+
+
+@pytest.mark.parametrize(
+    ("certificate", "end"),
+    [(CERTIFICATE, "2020-02-01T00:00:00Z"), (LASTING, "2060-02-01T00:00:00Z")],
+)
+def test_a_certificate_tells_until_when_it_is_valid(certificate: str, end: str) -> None:
+    pem = f"-----BEGIN CERTIFICATE-----\n{certificate}\n-----END CERTIFICATE-----\n"
+
+    assert valid_until(b64encode(pem.encode()).decode()) == end
+    for broken in (pem[:90] + pem[180:], "no certificate"):
+        assert not valid_until(b64encode(broken.encode()).decode())
+
+
+def test_custom_resources_are_read_but_not_the_books_of_extensions(cluster: Cluster) -> None:
+    routes = [plain("Route", f"route-{number}") for number in range(MOST_OF_A_KIND + 1)]
+    cluster.extend({"routes.example.com": routes, "ciliumendpoints.cilium.io": []})
+
+    found = [body["metadata"]["name"] for body in Kubectl().objects() if body["kind"] == "Route"]
+
+    assert found == [route["metadata"]["name"] for route in routes[:MOST_OF_A_KIND]]
+    assert not any("cilium" in call for call in cluster.calls())
 
 
 def test_logs_belong_to_the_deployment_behind_the_pod(
@@ -242,6 +278,55 @@ async def test_everybody_is_told_which_logs_are_missing_their_beginning(
     assert "beginning is missing for the log of shop/web-2-abc12" in " ".join(answer.report.split())
 
 
+@pytest.mark.anyio
+async def test_it_is_a_fact_if_the_logs_of_a_running_pod_cannot_be_read(
+    cluster: Cluster, tmp_path: Path
+) -> None:
+    refused = "dial tcp 10.0.0.1:10250: connect: connection refused"
+    address = "https://10.0.0.1:10250/containerLogs/shop/web-3"
+    (cluster.folder / "no-logs.txt").write_text(f'Error from server: Get "{address}": {refused}')
+    states = [{"running": {}}, {"waiting": {"reason": "ContainerCreating"}}]
+    pods = [
+        plain(
+            "Pod", f"web-{number}", status={"containerStatuses": [{"name": "web", "state": state}]}
+        )
+        for number, state in enumerate(states, 3)
+    ]
+    cluster.show([deployment("web", 2), *pods])
+    suspect = {"name": WEB, "claim": "It is down.", "citations": ["objects:1"]}
+    model = FakeModel(use("list_suspects", suspects=[suspect]))
+
+    collect(Kubectl(), SCOPE, tmp_path / "incident", tmp_path / "recording.jsonl")
+    answer = await investigate(
+        tmp_path / "incident", "", model, Narrator(tmp_path / "run.jsonl"), 1
+    )
+
+    assert read_gaps(tmp_path / "incident") == Gaps(unread={refused: ["shop/web-3"]})
+    assert f"1 running pods, shop/web-3: {refused}" in str(model.calls[0][0][1].content)
+    assert "The logs of 1 running pods could not be read" in " ".join(answer.report.split())
+
+
+def test_a_fresh_edit_gets_time_to_show_its_effects(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waited: list[float] = []
+    said: list[str] = []
+    monkeypatch.setattr("time.sleep", waited.append)
+    recent = f"{datetime.now(UTC) - timedelta(seconds=30):%Y-%m-%dT%H:%M:%SZ}"
+    book = plain("IPAMBlock", "10-0-0-0-26")
+    managers = [{"manager": "Go-http-client", "time": recent}]
+    book["metadata"] |= {"creationTimestamp": recent, "managedFields": managers}
+    cluster.show([*_objects(cluster), book])
+    wait_for_effects(Kubectl(), said.append)
+    assert not waited
+
+    cluster.show([*_objects(cluster), config_map("on", version="2", edited=recent)])
+    wait_for_effects(Kubectl(), said.append)
+
+    assert waited == [pytest.approx(90, abs=5)]
+    assert "ConfigMap flags was edited" in said[0]
+
+
 def test_a_cluster_that_cannot_be_read_is_reported_in_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -271,6 +356,7 @@ async def test_the_report_names_the_cause_with_its_evidence(
             "name_root_causes",
             root_causes=[cause],
             dropped=[{"name": FLAGS, "verdict": "unrelated", "reason": "No service reads it."}],
+            summary="web fails since its cart address was edited.",
             fix="Set CART_ADDR back to cart:80.",
         ),
     )
@@ -280,19 +366,24 @@ async def test_the_report_names_the_cause_with_its_evidence(
     )
 
     report = answer.report
-    assert report.startswith(f"ROOT CAUSE\n\n  {WEB}\n    It calls a closed port.")
+    assert report.startswith(
+        "IN SHORT\n\n  web fails since its cart address was edited.\n\n"
+        f"ROOT CAUSE\n\n  {WEB}\n    It calls a closed port."
+    )
     assert "env[CART_ADDR].value: cart:80 -> cart:81" in " ".join(report.split())
     assert "POSSIBLE FIX, not tried\n\n  Set CART_ADDR back to cart:80." in report
     assert f"  {FLAGS} (unrelated)\n    No service reads it." in report
     assert "objects, 1 events and 1 log lines, from " in report
-    assert "The person on call says: The shop is down" in str(model.calls[0][0][1].content)
-    assert answer.replay
-    assert answer.replay.proven
-    assert answer.replay.fix == "Set CART_ADDR back to cart:80."
-    assert [(edit.old, edit.new) for edit in answer.replay.edits] == [("cart:80", "cart:81")]
-    assert "changes:1" in answer.replay.rows
-    assert "objects:1" not in answer.replay.rows
-    signals = [node.vitals.signal for node in answer.replay.nodes if node.id == WEB]
+    assert "\n\nThe shop is down\n\n" in str(model.calls[0][0][1].content)
+    replay = draw(tmp_path / "incident", tmp_path / "run.jsonl", answer.result)
+    assert replay
+    assert replay.proven
+    assert replay.summary == "web fails since its cart address was edited."
+    assert replay.fix == "Set CART_ADDR back to cart:80."
+    assert [(edit.old, edit.new) for edit in replay.edits] == [("cart:80", "cart:81")]
+    assert "changes:1" in replay.rows
+    assert "objects:1" not in replay.rows
+    signals = [node.vitals.signal for node in replay.nodes if node.id == WEB]
     assert [signal and signal.measure for signal in signals] == ["errors logged"]
 
 
@@ -325,7 +416,7 @@ async def test_nothing_is_blamed_if_everything_works(
         "  The new address answers"
     )
     assert "env[CART_ADDR].value: cart:80 -> cart:81" in " ".join(answer.report.split())
-    assert answer.replay is None
+    assert draw(tmp_path / "incident", tmp_path / "run.jsonl", answer.result) is None
 
 
 @pytest.mark.anyio
@@ -374,8 +465,9 @@ async def test_the_page_shows_the_same_answer_as_the_terminal(
     )
 
     assert f"ROOT CAUSE\n\n  {WEB}" in answer.report
-    assert answer.replay
-    assert [cause.name for cause in answer.replay.root_causes] == [WEB]
+    replay = draw(tmp_path / "incident", tmp_path / "run.jsonl", answer.result)
+    assert replay
+    assert [cause.name for cause in replay.root_causes] == [WEB]
 
 
 def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -407,6 +499,24 @@ def test_spans_and_metrics_are_translated(monkeypatch: pytest.MonkeyPatch) -> No
     assert row["Timestamp"] == "1970-01-01 00:00:01.000000"
     assert (metric["service_name"], metric["bucket_le"], metric["value"]) == ("web", "+Inf", "7")
     assert metric["tags"] == {"service_name": "web", "le": "+Inf", "span_name": "GetCart"}
+
+
+def test_a_busy_monitoring_server_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    alerts = BytesIO(b'{"data": {"alerts": [{"state": "firing"}]}}')
+    replies: list[BytesIO | URLError] = [URLError("busy"), alerts, *[URLError("gone")] * 3]
+
+    def reply(url: str, timeout: int) -> BytesIO:
+        answer = replies.pop(0)
+        if isinstance(answer, URLError):
+            raise answer
+        return answer
+
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    monkeypatch.setattr(telemetry, "urlopen", reply)
+
+    assert [*telemetry.read_alerts("http://prometheus")] == [{"state": "firing"}]
+    with pytest.raises(ClusterError, match=r"^http://prometheus did not answer: .*gone"):
+        next(telemetry.read_alerts("http://prometheus"))
 
 
 ADDRESS = "spec.template.spec.containers.0.env.0.value"
@@ -463,6 +573,35 @@ def test_scaling_is_told_apart_from_a_slow_rollout() -> None:
     sizes = _history(body, *events, path="spec.replicas")
 
     assert sizes == [("00", 2), ("10", 2), ("20", 0)]
+
+
+@pytest.mark.parametrize(
+    ("steps", "sizes"),
+    [
+        # It was edited right after it was created.
+        ([("web-1", 0, 1, 0), ("web-2", 0, 1, 1), ("web-1", 1, 0, 2)], [1]),
+        # The old pod makes room for the new one.
+        ([("web-1", 1, 0, 9), ("web-2", 0, 1, 10)], [1]),
+        # Two old pods do so one after the other.
+        ([("web-1", 2, 1, 9), ("web-2", 0, 1, 10), ("web-1", 1, 0, 11), ("web-2", 1, 2, 12)], [2]),
+        # It was stopped, edited, and only started again after a while.
+        ([("web-1", 1, 0, 5), ("web-2", 0, 1, 10)], [1, 0, 1]),
+        # Another size came with the edit.
+        ([("web-2", 0, 3, 10), ("web-1", 1, 0, 11)], [1, 3]),
+        # The first events are missing.
+        ([("web-2", 2, 1, 11)], [4]),
+    ],
+)
+def test_only_what_a_rollout_leads_to_is_scaling(
+    steps: list[tuple[str, int, int, int]], sizes: list[int]
+) -> None:
+    body = deployment("web", 2)
+    body["metadata"]["creationTimestamp"] = _at(0)
+    body["spec"]["replicas"] = sizes[-1]
+
+    found = _history(body, *(_scaled(*step) for step in steps), path="spec.replicas")
+
+    assert [size for size, _ in groupby(size for _, size in found)] == sizes
 
 
 def test_a_rollback_is_dated_by_its_own_edit() -> None:

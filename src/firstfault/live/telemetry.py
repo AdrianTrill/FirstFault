@@ -1,7 +1,8 @@
 """Reads metrics and alerts from Prometheus and traces from Jaeger, if the cluster has them."""
 
 import json
-from collections.abc import Iterator
+import time
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.error import URLError
@@ -20,6 +21,8 @@ METRICS = (
 STEP_SECONDS = 30
 MOST_TRACES = 400
 SECONDS = 60
+# How long to wait before asking a server again that didn't answer.
+PAUSES = (2, 6)
 COLUMNS = {
     "pod_name": ("pod", "k8s_pod_name"),
     "service_name": ("service_name",),
@@ -47,12 +50,12 @@ def read_metrics(prometheus: str, start: datetime, end: datetime) -> Iterator[Ro
             for column, names in COLUMNS.items()
         }
         for moment, value in series["values"]:
-            time = _time(float(moment))
-            yield {"timestamp": time, "metric_name": name, "value": value, **known, "tags": labels}
+            at = _time(float(moment))
+            yield {"timestamp": at, "metric_name": name, "value": value, **known, "tags": labels}
 
 
-def read_alerts(prometheus: str) -> Json:
-    return _get(f"{prometheus.rstrip('/')}/api/v1/alerts")
+def read_alerts(prometheus: str) -> Iterator[Json]:
+    yield from _get(f"{prometheus.rstrip('/')}/api/v1/alerts")["data"]["alerts"]
 
 
 def read_spans(jaeger: str, start: datetime, end: datetime) -> Iterator[Row]:
@@ -98,10 +101,14 @@ def _time(seconds: float) -> str:
     return moment.isoformat(sep=" ", timespec="microseconds")
 
 
-def _get(url: str) -> Json:
+def _get(url: str, pauses: Sequence[float] = PAUSES) -> Json:
+    """A busy server may turn a request away, so ask again before giving up."""
     try:
         with urlopen(url, timeout=SECONDS) as reply:
             return dict(json.load(reply))
     except (URLError, TimeoutError, ValueError) as error:
+        if pauses:
+            time.sleep(pauses[0])
+            return _get(url, pauses[1:])
         address = url.split("/api/")[0]
         raise ClusterError(f"{address} did not answer: {error}") from error

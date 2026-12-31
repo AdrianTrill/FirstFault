@@ -105,7 +105,8 @@ class Replay(BaseModel):
     root_causes: list[Finding]
     # False if the model said that it is only the best lead.
     proven: bool
-    # What the model suggests, if it was asked to.
+    # What only the investigation of a live cluster asks for.
+    summary: str
     fix: str
     # The first change or event that the root cause cites.
     began: datetime | None
@@ -163,6 +164,7 @@ def build_replay(
         suspects=_judge(suspects, conclusion, graph),
         root_causes=conclusion.root_causes,
         proven=conclusion.proven,
+        summary=conclusion.summary,
         fix=conclusion.fix,
         began=began,
         edits=_edits(connection, conclusion.root_causes),

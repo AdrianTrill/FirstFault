@@ -1,6 +1,6 @@
 """Writes the result of an investigation for people to read in a terminal."""
 
-from collections.abc import Collection, Iterable
+from collections.abc import Iterable
 from textwrap import wrap
 
 import duckdb
@@ -8,6 +8,7 @@ import duckdb
 from firstfault.agent.checklist import OpenConclusion
 from firstfault.agent.evidence import CITATION
 from firstfault.agent.investigation import Result
+from firstfault.live.collect import Gaps
 
 WIDTH = 100
 LONGEST_ROW = 240
@@ -19,6 +20,9 @@ SENTENCES = {
         || '/' || kind || '/' || name || ' ' || action || ' '
         || CASE action WHEN 'updated' THEN field || ': ' || old_value || ' -> ' || new_value
             ELSE '' END""",
+    "container_usage": """strftime(time, '%H:%M:%S') || ' ' || pod || ' ' || container || ' used '
+        || coalesce(cpu_millicores || 'm CPU, ', '') || coalesce(memory_mib || ' MiB memory', '')
+        || coalesce(', throttled in ' || round(100 * throttled_share) || '% of the time', '')""",
     "events": """strftime(time, '%H:%M:%S') || ' ' || kind || '/' || name || ' ' || reason || ': '
         || message""",
     "logs": "strftime(time, '%H:%M:%S') || ' ' || service || ' logged: ' || body",
@@ -34,9 +38,8 @@ SENTENCES = {
 
 
 def write_report(
-    connection: duckdb.DuckDBPyConnection, result: Result, problem: str, cut: Collection[str]
+    connection: duckdb.DuckDBPyConnection, result: Result, problem: str, gaps: Gaps
 ) -> str:
-    """`cut` names the logs that are missing their beginning."""
     conclusion = result.conclusion if isinstance(result.conclusion, OpenConclusion) else None
     instead = conclusion.instead if conclusion else ""
     named = conclusion.not_found if conclusion else []
@@ -47,6 +50,8 @@ def write_report(
         note = f"There is no {' or '.join(unknown)} in this cluster. This is what comes closest."
         lines += [*_paragraph(note, ""), ""]
     if result.root_causes:
+        if conclusion and conclusion.summary:
+            lines += ["IN SHORT", "", *_paragraph(conclusion.summary, "  "), ""]
         proven = conclusion is not None and conclusion.proven
         lines.append("ROOT CAUSE" if proven else "BEST LEAD, not proven by the evidence")
     else:
@@ -62,10 +67,10 @@ def write_report(
         lines += ["", "NOT THE CAUSE"]
         for other in dropped:
             lines += ["", f"  {other.name} ({other.verdict})", *_paragraph(other.reason, "    ")]
-    return "\n".join([*lines, "", *_paragraph(_scope(connection, cut), "")])
+    return "\n".join([*lines, "", *_paragraph(_scope(connection, gaps), "")])
 
 
-def _scope(connection: duckdb.DuckDBPyConnection, cut: Collection[str]) -> str:
+def _scope(connection: duckdb.DuckDBPyConnection, gaps: Gaps) -> str:
     """Say what the answer rests on, because what was not read can't be in it."""
     query = """
         SELECT (SELECT count(*) FROM objects), (SELECT count(*) FROM events), count(*),
@@ -75,8 +80,10 @@ def _scope(connection: duckdb.DuckDBPyConnection, cut: Collection[str]) -> str:
     text = f"Read: {objects:,} objects, {events:,} events and {lines:,} log lines"
     if lines:
         text += f", from {first} to {last}"
-    if cut:
-        text += f". The beginning is missing for the log of {', '.join(cut)}"
+    if gaps.logs:
+        text += f". The beginning is missing for the log of {', '.join(gaps.logs)}"
+    if unread := sum(len(pods) for pods in gaps.unread.values()):
+        text += f". The logs of {unread} running pods could not be read"
     return f"{text}. All times are in UTC."
 
 

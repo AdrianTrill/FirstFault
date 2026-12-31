@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 # Controllers write these in response to other changes, so they are effects and not causes.
-IGNORED_KINDS = {"Endpoints", "EndpointSlice", "Lease", "VolumeAttachment"}
+IGNORED_KINDS = {"Endpoints", "EndpointSlice", "IPAMBlock", "Lease", "VolumeAttachment"}
 IGNORED_FIELDS = {"status", "metadata"}
 IGNORED_ANNOTATIONS = {
     "deployment.kubernetes.io/revision",
@@ -81,6 +81,9 @@ def find_changes(versions: Sequence[Version], recording_start: str) -> list[Chan
 def _desired_state(body: Json) -> Json:
     """Keep what someone asked for, without what the cluster reports back."""
     state = {key: value for key, value in body.items() if key not in IGNORED_FIELDS}
+    if body.get("kind") == "Namespace":
+        # It only holds the name of a finalizer.
+        state.pop("spec", None)
     metadata = body.get("metadata", {})
     annotations = metadata.get("annotations") or {}
     state["labels"] = metadata.get("labels") or {}

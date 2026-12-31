@@ -39,6 +39,11 @@ export function Investigation({ page: { problem, source, replay } }: { page: Pag
               {!replay.proven && (
                 <p className="mt-3 font-medium text-amber-200">The evidence doesn’t prove it.</p>
               )}
+              {replay.summary && (
+                <p className="mt-4 text-xl font-medium text-pretty wrap-anywhere text-white">
+                  {withoutRows(replay.summary)}
+                </p>
+              )}
               {replay.root_causes.map(({ name, claim }) => (
                 <p key={name} className="mt-4 text-lg text-pretty wrap-anywhere">
                   {withoutRows(claim)}

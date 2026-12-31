@@ -4,7 +4,10 @@ import re
 
 import duckdb
 
-TABLES = ("alerts", "changes", "events", "logs", "metrics", "objects", "service_health", "spans")
+TABLES = (
+    *("alerts", "changes", "container_usage", "events", "logs", "metrics", "objects"),
+    *("service_health", "spans"),
+)
 CITATION = re.compile(rf"({'|'.join(TABLES)}):(\d+)")
 # Queries rename and combine row numbers, so they can be in any column, alone or as a list.
 NUMBERS = re.compile(r"\[?\d+(?:, ?\d+)*\]?")

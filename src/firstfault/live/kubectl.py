@@ -3,8 +3,12 @@
 import json
 import re
 import subprocess
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
+
+from firstfault.live.certificates import valid_until
 
 type Json = dict[str, Any]
 
@@ -15,6 +19,24 @@ KINDS = (
     *("resourcequotas", "limitranges", "horizontalpodautoscalers", "poddisruptionbudgets"),
     *("persistentvolumeclaims", "persistentvolumes", "storageclasses", "namespaces", "nodes"),
     *("serviceaccounts", "roles", "rolebindings", "clusterroles", "clusterrolebindings"),
+    *("mutatingwebhookconfigurations", "validatingwebhookconfigurations", "endpointslices"),
+    *("priorityclasses", "runtimeclasses", "replicationcontrollers"),
+)
+# Kinds of any other group were added by an extension, such as a certificate or a route.
+GROUPS = {
+    *("", "apps", "autoscaling", "batch", "policy", "apiextensions.k8s.io", "node.k8s.io"),
+    *("admissionregistration.k8s.io", "apiregistration.k8s.io", "certificates.k8s.io"),
+    *("coordination.k8s.io", "discovery.k8s.io", "events.k8s.io", "flowcontrol.apiserver.k8s.io"),
+    *("metrics.k8s.io", "networking.k8s.io", "rbac.authorization.k8s.io", "resource.k8s.io"),
+    *("scheduling.k8s.io", "storage.k8s.io", "storagemigration.k8s.io"),
+}
+# In these, extensions keep books about every pod.
+BOOKS = re.compile(r"^(ipamhandle|blockaffinit|cilium(endpoint|identit)|.*reports?\.)")
+MOST_OF_A_KIND = 500
+# All that is ever printed of a secret: its name, and the certificate that every visitor gets too.
+CERTIFICATES = (
+    r"{range .items[*]}{.metadata.namespace} {.metadata.name} {.metadata.creationTimestamp} "
+    r"{.metadata.uid} {.data.tls\.crt}{'\n'}{end}"
 )
 # Marks the dozens of roles that come with Kubernetes.
 BUILT_IN = "kubernetes.io/bootstrapping"
@@ -39,7 +61,10 @@ class Kubectl:
 
     def objects(self) -> list[Json]:
         found = self._list(",".join(KINDS))
-        return [body for body in found if BUILT_IN not in (body["metadata"].get("labels") or {})]
+        if kinds := self._extensions():
+            found += _first_of_each_kind(self._get(",".join(kinds), "--all-namespaces")[0])
+        found = [body for body in found if BUILT_IN not in (body["metadata"].get("labels") or {})]
+        return [*found, *self._certificates()]
 
     def events(self) -> list[Json]:
         return self._list("events")
@@ -58,6 +83,32 @@ class Kubectl:
             f"--tail={lines}",
             *(["--previous"] if previous else []),
         )
+
+    def _certificates(self) -> Iterator[Json]:
+        """Describe the secrets that hold a certificate, without what else is in them."""
+        only = ("--all-namespaces", "--field-selector=type=kubernetes.io/tls")
+        found = self._call("get", "secrets", *only, f"--output=jsonpath={CERTIFICATES}").stdout
+        for line in found.splitlines():
+            namespace, name, created, uid, *certificate = line.split(" ")
+            yield {
+                "kind": "Secret",
+                "type": "kubernetes.io/tls",
+                "metadata": {
+                    "name": name,
+                    "namespace": namespace,
+                    "uid": uid,
+                    "creationTimestamp": created,
+                    "resourceVersion": uid,
+                },
+                "certificateValidUntil": valid_until("".join(certificate)) or "(not readable)",
+            }
+
+    def _extensions(self) -> list[str]:
+        """List the kinds that don't come with Kubernetes. A broken one doesn't hide the others."""
+        names = self._call("api-resources", "--verbs=list", "--output=name").stdout.split()
+        return [
+            name for name in names if name.partition(".")[2] not in GROUPS and not BOOKS.match(name)
+        ]
 
     def _list(self, kinds: str) -> list[Json]:
         items, problem = self._get(kinds, "--all-namespaces")
@@ -96,6 +147,17 @@ class Kubectl:
             raise ClusterError("kubectl is not installed") from error
         except subprocess.TimeoutExpired as error:
             raise ClusterError(f"kubectl {verb} took more than {SECONDS} seconds") from error
+
+
+def _first_of_each_kind(items: list[Json]) -> list[Json]:
+    """An extension can hold any number of objects, so none may crowd out the rest."""
+    seen: Counter[str] = Counter()
+    kept = []
+    for item in items:
+        seen[item.get("kind", "")] += 1
+        if seen[item.get("kind", "")] <= MOST_OF_A_KIND:
+            kept.append(item)
+    return kept
 
 
 def _key(item: Json) -> tuple[str, str, str]:

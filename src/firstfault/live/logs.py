@@ -3,7 +3,6 @@
 import re
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 
@@ -26,6 +25,8 @@ class Log:
     lines: list[str]
     # True if the pod wrote more in the period than was read.
     cut: bool = False
+    # Why the log can't be read, although the pod runs. It is a fact about the cluster, too.
+    problem: str = ""
 
     @property
     def name(self) -> str:
@@ -54,26 +55,27 @@ class Log:
 def read_logs(kubectl: Kubectl, pods: Sequence[Json], minutes: int) -> Iterator[Log]:
     with ThreadPoolExecutor(READERS) as readers:
         newest = [*readers.map(partial(_read, kubectl, minutes, LINES_PER_POD), pods)]
-        long = sum(len(lines) >= LINES_PER_POD for lines in newest)
+        long = sum(len(log.lines) >= LINES_PER_POD for log in newest)
         share = max(LINES_PER_POD, SHARED_LINES // max(long, 1))
 
-        def complete(pod: Json, lines: list[str]) -> Log:
-            if len(lines) < LINES_PER_POD:
-                return Log(pod, lines)
-            longer = _read(kubectl, minutes, share, pod)
-            return Log(pod, longer or lines, cut=not longer or len(longer) >= share)
+        def complete(log: Log) -> Log:
+            if len(log.lines) < LINES_PER_POD:
+                return log
+            longer = _read(kubectl, minutes, share, log.pod).lines
+            return Log(log.pod, longer or log.lines, cut=not longer or len(longer) >= share)
 
-        yield from readers.map(complete, pods, newest)
+        yield from readers.map(complete, newest)
 
 
-def _read(kubectl: Kubectl, minutes: int, lines: int, pod: Json) -> list[str]:
+def _read(kubectl: Kubectl, minutes: int, lines: int, pod: Json) -> Log:
     metadata = pod["metadata"]
     statuses = pod.get("status", {}).get("containerStatuses") or []
     restarted = any(status.get("restartCount") for status in statuses)
+    runs = any("running" in (status.get("state") or {}) for status in statuses)
     found: list[str] = []
+    problem = ""
     for previous in (True, False) if restarted else (False,):
-        # A container that never started has no log. Its events say why.
-        with suppress(ClusterError):
+        try:
             found += kubectl.logs(
                 metadata.get("namespace", ""),
                 metadata["name"],
@@ -81,4 +83,9 @@ def _read(kubectl: Kubectl, minutes: int, lines: int, pod: Json) -> list[str]:
                 lines=lines,
                 previous=previous,
             ).splitlines()
-    return found
+        except ClusterError as error:
+            # A container that never started has no log. Its events say why.
+            if runs and not previous:
+                # The address of the log comes first, and is different for every pod.
+                problem = str(error).rpartition('": ')[2]
+    return Log(pod, found, problem=problem)

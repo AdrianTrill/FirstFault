@@ -133,3 +133,9 @@ def test_nothing_jumped_if_the_start_of_the_fault_is_unknown(
 
     assert signal
     assert signal.jumped is None
+
+
+def test_a_service_that_only_the_traces_know_has_vitals_too(
+    outage: duckdb.DuckDBPyConnection,
+) -> None:
+    assert read_vitals(outage, "service/web", BEGAN).signal

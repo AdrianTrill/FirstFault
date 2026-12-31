@@ -1,5 +1,8 @@
-// Rows in brackets, such as (alerts:5, objects:26). The evidence shows them.
-const ROWS = /\s*\([a-z_]+:\d+[^)]*\)/g
+const ROW =
+  '(?:alerts|changes|container_usage|events|logs|metrics|objects|service_health|spans):\\d+'
+// Rows in brackets, such as (alerts:5, objects:26), alone or after other words. The evidence shows
+// them.
+const ROWS = new RegExp(`\\s*\\((?:see )?${ROW}[^)]*\\)|[,;]\\s*${ROW}(?=[^(]*\\))`, 'g')
 // A sentence can start with the name of a service, which is in small letters.
 const NEXT_SENTENCE = /(?<=[.!?])(?<!\b(?:e\.g|i\.e|vs|approx)\.)\s+(?=[A-Za-z])/
 

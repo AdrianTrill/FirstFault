@@ -4,7 +4,7 @@ The version that took the final test on ITBench-AA had separate steps. It scored
 conversation, so it now only lives under the tag `frozen`.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -50,6 +50,9 @@ RULES = (
 )
 
 
+type Toolbox = Callable[[duckdb.DuckDBPyConnection, Graph, set[str]], list[Tool[Any, None]]]
+
+
 class Design(StrEnum):
     """FirstFault and its simpler versions, which measure what each part adds."""
 
@@ -77,6 +80,7 @@ class Case:
     client: Conversations
     transcript: Transcript
     tools: str = PROMPTS["tools"]
+    toolbox: Toolbox = make_tools
     max_turns: int = MAX_TURNS
     # The rows that the model has seen, such as changes:12.
     shown: set[str] = field(init=False)
@@ -92,7 +96,7 @@ class Case:
             self.client.new_conversation(),
             "firstfault",
             max_turns=self.max_turns,
-            tools=[*make_tools(self.connection, self.graph, self.shown), *also],
+            tools=[*self.toolbox(self.connection, self.graph, self.shown), *also],
             finish_tool=answer,
             logger=self.transcript,
         )

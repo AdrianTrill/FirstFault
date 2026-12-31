@@ -50,8 +50,8 @@ PROBLEMS = """
     QUALIFY row_number() OVER (
         PARTITION BY patterns.namespace, patterns.service ORDER BY patterns.lines DESC, example
     ) <= 4
-    ORDER BY patterns.first, example LIMIT 40
 """
+MOST_PROBLEMS = 40
 LOG_CELL = 500
 
 
@@ -70,7 +70,7 @@ def collect_entries(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
         *_changes(connection),
         *_alerts(connection),
         *_events(connection),
-        *_health(connection),
+        *health_entries(connection),
     ]
     return sorted(entries, key=lambda entry: entry.start)
 
@@ -83,19 +83,19 @@ def build_timeline(connection: duckdb.DuckDBPyConnection, *, with_logs: bool = F
     )
     entries = collect_entries(connection)
     if with_logs:
-        entries = sorted([*entries, *_problems(connection)], key=lambda entry: entry.start)
+        entries = sorted([*entries, *problem_entries(connection)], key=lambda entry: entry.start)
     early = [e for e in entries if e.start < recording_start + timedelta(minutes=1)]
     later = [e for e in entries if e.start >= recording_start + timedelta(minutes=1)]
     return "\n".join(
         [
             "WHAT EACH TABLE COVERS (times are UTC)",
-            *(f"{name}: {_span(start, end)}, {rows} rows" for name, start, end, rows in coverage),
+            *(f"{name}: {span(start, end)}, {rows} rows" for name, start, end, rows in coverage),
             "",
             "ALREADY PRESENT WHEN THE RECORDING BEGAN",
-            *(_line(entry) for entry in early),
+            *(line(entry) for entry in early),
             "",
             "TIMELINE",
-            *(_line(entry) for entry in later),
+            *(line(entry) for entry in later),
         ]
     )
 
@@ -105,22 +105,12 @@ def _changes(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
     rows = connection.execute("""
         SELECT time, row_id, action, kind, namespace, name, field, old_value, new_value
         FROM changes ORDER BY row_id""").fetchall()
-    edits = [row for row in rows if row[2] == "updated"]
-    entries = [
-        Entry(
-            start=time,
-            source="change",
-            ref=f"changes:{row_id}",
-            text=f"{_entity(namespace, kind, name)} {_edit(field, old, new)}"
-            f"{_company(time, edits)}",
-        )
-        for time, row_id, _, kind, namespace, name, field, old, new in edits
-    ]
+    entries = edit_entries(connection)
     created: dict[tuple[str, datetime], list[tuple[datetime, int, str]]] = {}
     for time, row_id, action, kind, namespace, name, _, _, new in rows:
         if action == "created":
             window = time.replace(minute=time.minute // 5 * 5, second=0, microsecond=0)
-            text = f"{_entity(namespace, kind, name)} created: {_cut(new)}"
+            text = f"{_entity(namespace, kind, name)} created: {shorten(new)}"
             created.setdefault((namespace, window), []).append((time, row_id, text))
     for (namespace, _), group in created.items():
         if len(group) < BULK:
@@ -136,17 +126,35 @@ def _changes(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
                 end=group[-1][0],
                 source="change",
                 ref=f"changes:{group[0][1]}",
-                text=f"{len(group)} objects created in {namespace or 'the cluster'}: {_cut(names)}",
+                text=f"{len(group)} objects created in {namespace or 'the cluster'}: "
+                f"{shorten(names)}",
             )
         )
     return entries
+
+
+def edit_entries(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
+    edits = connection.execute("""
+        SELECT time, row_id, action, kind, namespace, name, field, old_value, new_value
+        FROM changes WHERE action <> 'created' ORDER BY row_id""").fetchall()
+    return [
+        Entry(
+            start=time,
+            source="change",
+            ref=f"changes:{row_id}",
+            text=f"{_entity(namespace, kind, name)} "
+            f"{'was deleted' if action == 'deleted' else _edit(field, old, new)}"
+            f"{_company(time, edits)}",
+        )
+        for time, row_id, action, kind, namespace, name, field, old, new in edits
+    ]
 
 
 def _edit(field: str, old: str, new: str) -> str:
     """Name restarts for what they are, because Kubernetes records them as an annotation."""
     if field.endswith("kubectl.kubernetes.io/restartedAt"):
         return "was restarted"
-    return f"{field}: {_cut(old)} -> {_cut(new)}"
+    return f"{field}: {shorten(old)} -> {shorten(new)}"
 
 
 def _company(time: datetime, edits: Sequence[tuple[Any, ...]]) -> str:
@@ -166,7 +174,7 @@ def _alerts(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
             source="alert",
             ref=f"alerts:{row_id}",
             text=f"{name} on {'/'.join(filter(None, [namespace, subject])) or 'the cluster'}"
-            f"{f' ({count} times)' if count > 1 else ''}: {_cut(description)}",
+            f"{f' ({count} times)' if count > 1 else ''}: {shorten(description)}",
         )
         for start, end, count, row_id, name, namespace, subject, description in connection.execute(
             ALERTS
@@ -182,7 +190,7 @@ def _events(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
             end=end,
             source="event",
             ref=f"events:{row_id}",
-            text=f"{_entity(namespace, kind, name)} {reason} ({count} times): {_cut(message)}",
+            text=f"{_entity(namespace, kind, name)} {reason} ({count} times): {shorten(message)}",
         )
         for start, end, count, row_id, namespace, kind, name, reason, message in connection.execute(
             EVENTS
@@ -190,8 +198,9 @@ def _events(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
     ]
 
 
-def _problems(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
+def problem_entries(connection: duckdb.DuckDBPyConnection, *, newest: bool = False) -> list[Entry]:
     """Point at the kinds of errors in the logs, even if there is one among very many lines."""
+    order = "patterns.first DESC" if newest else "patterns.first"
     return [
         Entry(
             start=first,
@@ -199,16 +208,16 @@ def _problems(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
             source="log",
             ref=f"logs:{example}",
             text=f"{namespace}/{service} wrote {count:,} of its {total:,} lines like this: "
-            f"{_cut(body, LOG_CELL)}",
+            f"{shorten(body, LOG_CELL)}",
         )
         for first, last, count, example, namespace, service, body, total in connection.execute(
-            PROBLEMS
+            f"{PROBLEMS} ORDER BY {order}, example LIMIT {MOST_PROBLEMS}"
         ).fetchall()
         if first
     ]
 
 
-def _health(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
+def health_entries(connection: duckdb.DuckDBPyConnection) -> list[Entry]:
     """Find the minute in which each service's errors, latency or traffic shifted the most."""
     rows = connection.execute("""
         SELECT service, time, row_id, calls, coalesce(error_share, 0), p95_ms
@@ -253,15 +262,15 @@ def _entity(namespace: str, kind: str, name: str) -> str:
     return f"{namespace or 'cluster'}/{kind}/{name}"
 
 
-def _cut(text: str, length: int = CELL) -> str:
+def shorten(text: str, length: int = CELL) -> str:
     text = " ".join(text.split())
     return text if len(text) <= length else f"{text[:length]}..."
 
 
-def _span(start: datetime | None, end: datetime | None) -> str:
+def span(start: datetime | None, end: datetime | None) -> str:
     return f"{start:%Y-%m-%d %H:%M} to {end:%H:%M}" if start and end else "no rows"
 
 
-def _line(entry: Entry) -> str:
+def line(entry: Entry) -> str:
     until = f"-{entry.end:%H:%M:%S}" if entry.end and entry.end != entry.start else ""
     return f"{entry.start:%H:%M:%S}{until} [{entry.ref}] {entry.source}: {entry.text}"

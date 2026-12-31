@@ -19,7 +19,7 @@ from firstfault.live.history import (
     event_time,
     hide_confidential,
 )
-from firstfault.live.kubectl import Json, Kubectl
+from firstfault.live.kubectl import ClusterError, Json, Kubectl
 from firstfault.live.logs import read_logs
 from firstfault.live.telemetry import Row, read_alerts, read_metrics, read_spans
 
@@ -81,8 +81,12 @@ class Gaps(BaseModel):
 
     # Pods whose log is missing its beginning, and from when on it was read.
     logs: dict[str, str] = {}
+    # Why logs could not be read, and of which running pods.
+    unread: dict[str, list[str]] = {}
     # Kinds of objects that the user may not list.
     kinds: list[str] = []
+    # Metrics, alerts or traces that could not be read, and why. They often fail with the rest.
+    telemetry: dict[str, str] = {}
 
 
 def read_gaps(folder: Path) -> Gaps:
@@ -118,7 +122,7 @@ def read_recording(recording: Path) -> list[Version]:
 
 def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> dict[str, int]:
     """Write one incident folder, and return how much of everything it holds."""
-    cut: dict[str, str] = {}
+    gaps = Gaps()
     end = datetime.now(UTC)
     start = end - timedelta(minutes=scope.minutes)
     objects = kubectl.objects()
@@ -144,27 +148,41 @@ def collect(kubectl: Kubectl, scope: Scope, folder: Path, recording: Path) -> di
             ),
         ),
         "log lines": write_rows(
-            folder / "otel_logs_raw.tsv", LOG_COLUMNS, _log_rows(kubectl, scope, objects, cut)
+            folder / "otel_logs_raw.tsv", LOG_COLUMNS, _log_rows(kubectl, scope, objects, gaps)
         ),
+        **_telemetry(scope, folder, start, end, gaps.telemetry),
+    }
+    gaps.kinds.extend(sorted(kubectl.refused))
+    (folder / GAPS).write_text(gaps.model_dump_json(), "utf-8")
+    return counts
+
+
+def _telemetry(
+    scope: Scope, folder: Path, start: datetime, end: datetime, missing: dict[str, str]
+) -> dict[str, int]:
+    """Write what Jaeger and Prometheus know. If one doesn't answer, the rest still counts."""
+
+    def available(what: str, rows: Iterable[Row]) -> Iterator[Row]:
+        try:
+            yield from rows
+        except ClusterError as error:
+            missing[what] = str(error)
+
+    spans = read_spans(scope.jaeger, start, end) if scope.jaeger else ()
+    metrics = read_metrics(scope.prometheus, start, end) if scope.prometheus else ()
+    alerts = [*available("alerts", read_alerts(scope.prometheus))] if scope.prometheus else []
+    for name in ("alerts", "metrics"):
+        (folder / name).mkdir()
+    name = f"alerts_at_{end:%Y-%m-%dT%H-%M-%S}.json"
+    (folder / "alerts" / name).write_text(json.dumps(alerts), "utf-8")
+    return {
         "spans": write_rows(
-            folder / "otel_traces_raw.tsv",
-            SPAN_COLUMNS,
-            read_spans(scope.jaeger, start, end) if scope.jaeger else (),
+            folder / "otel_traces_raw.tsv", SPAN_COLUMNS, available("traces", spans)
+        ),
+        "metric values": write_rows(
+            folder / "metrics" / "prometheus.tsv", METRIC_COLUMNS, available("metrics", metrics)
         ),
     }
-    gaps = Gaps(logs=cut, kinds=sorted(kubectl.refused))
-    (folder / GAPS).write_text(gaps.model_dump_json(), "utf-8")
-    (folder / "metrics").mkdir()
-    counts["metric values"] = write_rows(
-        folder / "metrics" / "prometheus.tsv",
-        METRIC_COLUMNS,
-        read_metrics(scope.prometheus, start, end) if scope.prometheus else (),
-    )
-    if scope.prometheus:
-        (folder / "alerts").mkdir()
-        name = f"alerts_at_{end:%Y-%m-%dT%H-%M-%S}.json"
-        (folder / "alerts" / name).write_text(json.dumps(read_alerts(scope.prometheus)), "utf-8")
-    return counts
 
 
 def _relevant(
@@ -195,10 +213,8 @@ def _objects(versions: Iterable[Version], start: datetime) -> Iterator[Row]:
     yield from newest_old.values()
 
 
-def _log_rows(
-    kubectl: Kubectl, scope: Scope, objects: Iterable[Json], cut: dict[str, str]
-) -> Iterator[Row]:
-    """Return every line, and note in `cut` from when on a log was read if it has no beginning."""
+def _log_rows(kubectl: Kubectl, scope: Scope, objects: Iterable[Json], gaps: Gaps) -> Iterator[Row]:
+    """Return every line, and note which logs are incomplete."""
     bodies = [*objects]
     owners = {body["metadata"].get("uid"): body for body in bodies}
     pods = [
@@ -208,7 +224,9 @@ def _log_rows(
     ]
     for log in read_logs(kubectl, pods, scope.minutes):
         if log.cut:
-            cut[log.name] = log.start
+            gaps.logs[log.name] = log.start
+        if log.problem:
+            gaps.unread.setdefault(log.problem, []).append(log.name)
         yield from log.rows(_workload(log.pod, owners))
 
 

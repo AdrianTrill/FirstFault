@@ -9,6 +9,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime
 from hashlib import sha256
+from itertools import zip_longest
 from typing import Any
 
 from firstfault.live.kubectl import Json
@@ -21,7 +22,13 @@ UNKNOWN = "(not recorded)"
 FEW = 5
 # Seconds in which a new replica set gets its first pods.
 SETTLING = 5
-CONTROLLERS = ("kube-controller-manager", "kubelet", "kube-scheduler", "cloud-controller")
+# Seconds between the end of the old pods and the start of the new ones, if a rollout has a gap.
+HANDOVER = 60
+# The last one is what programs without a name of their own go by, such as Calico's.
+CONTROLLERS = (
+    *("kube-controller-manager", "kubelet", "kube-scheduler", "kube-apiserver"),
+    *("cloud-controller", "Go-http-client"),
+)
 SCALED = re.compile(r"Scaled (?:up|down) replica set (\S+) from (\d+) to (\d+)")
 CONFIDENTIAL = ("password", "passwd", "secret", "token", "apikey", "api_key", "credential")
 
@@ -56,7 +63,7 @@ def _versions(
     body: Json, replica_sets: Sequence[Json], events: Sequence[Json]
 ) -> Iterator[Version]:
     """Rebuild the object as it was after each edit. Values edited later are marked as unknown."""
-    edits = _edits(body)
+    edits = read_edits(body)
     uid = body["metadata"].get("uid")
     own = [
         replica_set
@@ -65,6 +72,9 @@ def _versions(
     ]
     templates = _templates(edits, own, events)
     scalings = [*_scalings(own, events)]
+    # Some events are missing if they don't lead to today's size.
+    if scalings and scalings[-1][2] != body["spec"].get("replicas", 1):
+        scalings = []
     created = plain_time(body["metadata"].get("creationTimestamp", ""))
     moments = {
         created,
@@ -90,15 +100,14 @@ def _versions(
         yield moment, version
 
 
-def _edits(body: Json) -> list[tuple[str, list[Path]]]:
+def read_edits(body: Json) -> list[tuple[str, list[Path]]]:
     """List when someone last edited which fields. The work of controllers is left out."""
     metadata = body["metadata"]
     created = metadata.get("creationTimestamp", "")
     found = []
     for entry in metadata.get("managedFields") or []:
-        by_controller = entry.get("manager", "").startswith(CONTROLLERS)
         if (
-            by_controller
+            _by_controller(entry)
             or entry.get("subresource") == "status"
             or entry.get("time", "") <= created
         ):
@@ -107,6 +116,16 @@ def _edits(body: Json) -> list[tuple[str, list[Path]]]:
         if paths:
             found.append((plain_time(entry["time"]), paths))
     return sorted(found)
+
+
+def kept_by_controllers(body: Json) -> bool:
+    """Whether nobody but controllers ever wrote it, as far as Kubernetes knows."""
+    entries = body["metadata"].get("managedFields") or []
+    return bool(entries) and all(map(_by_controller, entries))
+
+
+def _by_controller(entry: Json) -> bool:
+    return str(entry.get("manager", "")).startswith(CONTROLLERS)
 
 
 def _templates(
@@ -157,7 +176,7 @@ def _scalings(
 ) -> Iterator[tuple[str, int, int]]:
     """List when a deployment was given another size, with the old and the new one.
 
-    While a new pod template rolls out, two replica sets have pods, so those steps don't count.
+    A rollout also changes the sizes of replica sets, step by step. Only what it leads to counts.
     """
     created, sizes, reused = {}, {}, set()
     for body in replica_sets:
@@ -176,12 +195,19 @@ def _scalings(
     steps.sort()
     for _, _, name, old, _ in reversed(steps):
         sizes[name] = old
-    for time, _, name, old, new in steps:
-        alone = not any(size for other, size in sizes.items() if other != name)
-        starts = _seconds_between(created[name], time) <= SETTLING or name in reused
-        if alone and not (old == 0 and starts):
-            yield time, old, new
+    before, first = sum(sizes.values()), True
+    for (time, _, name, old, new), following in zip_longest(steps, steps[1:]):
         sizes[name] = new
+        both_run = sum(size > 0 for size in sizes.values()) > 1
+        # Some rollouts stop old pods first, and then start the new ones.
+        makes_room = new < old and following and following[2] != name
+        if both_run or (makes_room and _seconds_between(time, following[0]) <= HANDOVER):
+            continue
+        starts = first and (_seconds_between(created[name], time) <= SETTLING or name in reused)
+        after = sum(sizes.values())
+        if after != before and not (starts and before == 0):
+            yield time, before, after
+        before, first = after, False
 
 
 def event_time(event: Json) -> str:

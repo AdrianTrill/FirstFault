@@ -1,6 +1,6 @@
-"""Loads one incident into DuckDB, as eight tables whose rows can be cited by row_id.
+"""Loads one incident into DuckDB, as nine tables whose rows can be cited by row_id.
 
-A ninth one, log_patterns, only sums the logs up.
+A tenth one, log_patterns, only sums the logs up.
 
 Rows are numbered in a complete order, so a citation means the same row in every rebuild.
 """
@@ -15,10 +15,11 @@ from typing import Any
 
 import duckdb
 
-from firstfault.data import changes, health, patterns
+from firstfault.data import changes, health, patterns, usage
 from firstfault.data.changes import Change, Version, find_changes
 from firstfault.data.health import add_service_health
 from firstfault.data.patterns import add_log_patterns
+from firstfault.data.usage import add_container_usage
 
 # What an alert is about, most specific first. A pod comes last, because alerts about other
 # objects also carry the pod of the exporter that reported them.
@@ -57,15 +58,15 @@ def load_incident(incident: Path, folder: Path) -> Path:
         _load_spans(connection, incident / "otel_traces_raw.tsv")
         _load_metrics(connection, incident / "metrics")
         add_service_health(connection)
+        add_container_usage(connection)
         _load_changes(connection)
     unfinished.rename(database)
     return database
 
 
 def _code_version() -> str:
-    sources = [Path(module.__file__ or "") for module in (changes, health, patterns)] + [
-        Path(__file__)
-    ]
+    modules = (changes, health, patterns, usage)
+    sources = [*(Path(module.__file__ or "") for module in modules), Path(__file__)]
     return sha256(b"".join(source.read_bytes() for source in sources)).hexdigest()[:8]
 
 

@@ -112,14 +112,18 @@ In this recording, someone has given the cart service of Google's [demo shop](ht
 
 <img src="docs/live.gif" width="640" alt="A terminal: the shop answers with error 500, and FirstFault names the cart service as the root cause, because its Redis port was changed from 6379 to 6380. It also says why four other suspects are not the cause.">
 
-- **It reads every log line of the last hour.** Lines that differ only in numbers and ids are counted together, so one odd line among thousands stands out. If a log is too long to read in full, the model is told what is missing.
+- **It answers in three lines.** They name what fails, in what way, and what made it fail. The evidence, a possible fix and the suspects that it ruled out come after that.
+- **It starts from what is wrong.** Before the model asks its first question, code has listed every edit, everything that doesn't work, and all that is known about the objects in question.
+- **It waits for the effects.** If something was edited in the last two minutes, it first waits until the effects show. `--no-wait` skips that.
+- **It reads every log line of the last hour.** Lines that differ only in numbers and ids are counted together, so one odd line among thousands stands out. If a log can't be read, or not in full, the model is told so.
+- **It reads what extensions add,** such as certificates, routes and network pools.
 - **It doesn't need a culprit.** If everything works, or if the cause lies outside the cluster, it says so. It also tells you if a name in your question doesn't exist.
 - **It knows what was edited.** Kubernetes only shows how things are now. FirstFault rebuilds earlier versions from old replica sets, events and edit records. For some edits, such as those of config maps, only the time is known. To know the old values too, leave `firstfault record` running.
-- **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces.
+- **It can use more data.** Pass `--prometheus` for metrics and alerts, and `--jaeger` for traces. With metrics, it also tells which containers are throttled or almost out of memory, and which pod does the work of all others.
 - **It works with limited access.** Whatever you may not read is left out, and it tells you so. If you can only read some namespaces, name them with `--namespace`.
 - **It takes minutes.** `--thorough` gives it the benchmark's 100 turns and more thinking.
 - **It was only tried with one model,** DeepSeek V4.1 Flash. If another server refuses a setting, such as the reasoning effort, FirstFault does without it. If your model can't read 262,144 tokens at once, also set `MODEL_CONTEXT_WINDOW`.
-- **What the model gets to see.** Objects, events and logs of the last hour. Secrets are never read, and values with confidential names, such as `DB_PASSWORD`, are hidden. Logs are sent as they are, so use a model that you trust with them.
+- **What the model gets to see.** Objects, events and logs of the last hour. Of secrets, it only takes the public certificates, to see when they expire. Values with confidential names, such as `DB_PASSWORD`, are hidden. Logs are sent as they are, so use a model that you trust with them.
 
 ### How it differs from HolmesGPT and K8sGPT
 

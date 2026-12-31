@@ -6,6 +6,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from cluster import Cluster
 from firstfault.data.download import Incident
 from firstfault.data.load import load_incident
 from firstfault.sandbox.database import open_locked
@@ -58,3 +59,11 @@ def shop(tmp_path_factory: pytest.TempPathFactory) -> Incident:
 def shop_db(shop: Incident) -> Iterator[duckdb.DuckDBPyConnection]:
     with open_locked(load_incident(shop.snapshot, shop.databases)) as connection:
         yield connection
+
+
+@pytest.fixture
+def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Cluster:
+    """A made-up cluster that kubectl then shows."""
+    made_up = Cluster(tmp_path / "bin")
+    monkeypatch.setenv("PATH", made_up.path())
+    return made_up

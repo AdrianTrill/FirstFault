@@ -177,19 +177,22 @@ def _write_spans(path: Path, layout: Layout) -> None:
 def _write_metrics(path: Path, layout: Layout) -> None:
     """Payment gets 60 calls a minute, and from 10:06 half of them fail."""
     columns = ["metric_name", "timestamp", "value", "service_name", "bucket_le", "status_code"]
+    columns.append("pod_name")
     rows: list[tuple[str, ...]] = []
     for minute in range(12):
         time = f"2025-01-01 10:{minute:02}:30"
         for limit in ("100.0", "+Inf"):
             name = "traces_span_metrics_duration_milliseconds_bucket"
-            rows.append((name, time, str(60 * minute), "payment", limit, ""))
+            rows.append((name, time, str(60 * minute), "payment", limit, "", ""))
         if minute >= 6:
             errors = str(30 * (minute - 5))
             name = "traces_span_metrics_calls_total"
-            rows.append((name, time, errors, "payment", "", "STATUS_CODE_ERROR"))
+            rows.append((name, time, errors, "payment", "", "STATUS_CODE_ERROR", ""))
+        name = "container_memory_working_set_bytes"
+        rows.append((name, time, str(50 * 1024**2), "", "", "", POD))
     if layout == "nested":
         columns.append("tags")
-        rows = [(*row, "{'span_name': 'charge'}") for row in rows]
+        rows = [(*row, "{'span_name': 'charge', 'container': 'main'}") for row in rows]
     # The exports repeat every row.
     _write(path, columns, [row for row in rows for _ in range(4)])
 

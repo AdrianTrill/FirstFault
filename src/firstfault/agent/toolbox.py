@@ -1,4 +1,4 @@
-"""The two tools FirstFault's model gets: SQL on one incident and its dependency graph."""
+"""The tools of the benchmarks' model: SQL on one incident and its dependency graph."""
 
 import asyncio
 from difflib import get_close_matches
@@ -13,6 +13,8 @@ from firstfault.agent.graph import Graph
 
 MAX_ROWS = 50
 MAX_CELL = 400
+# A few large values, such as one whole object, may be longer.
+MAX_CHARACTERS = 16_000
 SQL_SECONDS = 30
 
 
@@ -69,7 +71,10 @@ def make_tools(
     connection: duckdb.DuckDBPyConnection, graph: Graph, shown: set[str]
 ) -> list[Tool[Any, None]]:
     """The tools add every row that they show to `shown`, so that only these can be cited."""
+    return [sql_tool(connection, shown), dependencies_tool(graph)]
 
+
+def sql_tool(connection: duckdb.DuckDBPyConnection, shown: set[str]) -> Tool[SqlInput, None]:
     async def run_sql(params: SqlInput) -> ToolResult[None]:
         try:
             output = await _query(connection, params.sql)
@@ -78,6 +83,15 @@ def make_tools(
         shown.update(shown_by(params.sql, output.rows))
         return ToolResult(content=output.render())
 
+    return Tool[SqlInput, None](
+        name="run_sql",
+        description=f"Query the incident's database. Returns at most {MAX_ROWS} rows.",
+        parameters=SqlInput,
+        executor=run_sql,
+    )
+
+
+def dependencies_tool(graph: Graph) -> Tool[DependencyInput, None]:
     def show_dependencies(params: DependencyInput) -> ToolResult[None]:
         node = find_node(graph, params.entity)
         if node is None:
@@ -85,21 +99,13 @@ def make_tools(
             return ToolResult(content=f"Not in the graph. Similar: {close}", success=False)
         return ToolResult(content=neighbours(graph, node).render())
 
-    return [
-        Tool[SqlInput, None](
-            name="run_sql",
-            description=f"Query the incident's database. Returns at most {MAX_ROWS} rows.",
-            parameters=SqlInput,
-            executor=run_sql,
-        ),
-        Tool[DependencyInput, None](
-            name="show_dependencies",
-            description="Show what an entity depends on and what needs it: calls, config, storage, "
-            "policies, nodes and custom resources.",
-            parameters=DependencyInput,
-            executor=show_dependencies,
-        ),
-    ]
+    return Tool[DependencyInput, None](
+        name="show_dependencies",
+        description="Show what an entity depends on and what needs it: calls, config, storage, "
+        "policies, nodes and custom resources.",
+        parameters=DependencyInput,
+        executor=show_dependencies,
+    )
 
 
 async def _query(connection: duckdb.DuckDBPyConnection, sql: str) -> SqlOutput:
@@ -108,9 +114,11 @@ async def _query(connection: duckdb.DuckDBPyConnection, sql: str) -> SqlOutput:
     def fetch() -> SqlOutput:
         cursor.execute(sql)
         rows = cursor.fetchmany(MAX_ROWS + 1)
+        columns = [column[0] for column in cursor.description or []]
+        room = MAX_CHARACTERS // max(len(rows) * len(columns), 1)
         return SqlOutput(
-            columns=[column[0] for column in cursor.description or []],
-            rows=[[_cell(value) for value in row] for row in rows[:MAX_ROWS]],
+            columns=columns,
+            rows=[[_cell(value, max(room, MAX_CELL)) for value in row] for row in rows[:MAX_ROWS]],
             more_rows=len(rows) > MAX_ROWS,
         )
 
@@ -122,9 +130,9 @@ async def _query(connection: duckdb.DuckDBPyConnection, sql: str) -> SqlOutput:
         cursor.close()
 
 
-def _cell(value: object) -> str:
+def _cell(value: object, length: int) -> str:
     text = " ".join(str(value).split())
-    return text if len(text) <= MAX_CELL else f"{text[:MAX_CELL]}... ({len(text)} characters)"
+    return text if len(text) <= length else f"{text[:length]}... ({len(text)} characters)"
 
 
 def neighbours(graph: Graph, node: str) -> DependencyOutput:

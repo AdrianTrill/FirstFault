@@ -77,7 +77,8 @@ class Vitals(BaseModel):
 def read_vitals(
     connection: duckdb.DuckDBPyConnection, entity: str, began: datetime | None
 ) -> Vitals:
-    _, kind, name = entity.split("/", 2)
+    # A service that only appears in the traces has no namespace.
+    *_, kind, name = entity.split("/")
     own = {"name": name, "suffix": SUFFIXES.get(kind, RUN)}
     [(first_warning,)] = connection.execute(FIRST_WARNING, own).fetchall()
     return Vitals(

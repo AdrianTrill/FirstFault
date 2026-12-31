@@ -70,10 +70,21 @@ class OpenConclusion(Conclusion):
 
     root_causes: Annotated[
         list[Finding],
-        Field(max_length=MAX_SUSPECTS),
+        Field(
+            max_length=MAX_SUSPECTS,
+            description="Usually one. Only name another if something would still be broken after "
+            "the first was put right.",
+        ),
         BeforeValidator(unwrap),
         AfterValidator(once),
     ] = []
+    summary: Annotated[
+        Text,
+        Field(
+            description="The answer for somebody who reads nothing else, in 1-2 sentences: which "
+            "Deployment or other object fails, in what way, and what made it fail."
+        ),
+    ] = ""
     instead: Annotated[
         Text,
         Field(

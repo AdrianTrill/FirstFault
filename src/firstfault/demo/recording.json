@@ -1,224 +1,87 @@
 [
  {
-  "seconds": 3.6,
+  "seconds": 5.9,
   "calls": [
    [
     "run_sql",
     {
-     "sql": "SELECT * FROM changes ORDER BY time"
+     "sql": "SELECT row_id, kind, namespace, name, json_extract_string(body,'$.spec.ports') AS ports, json_extract_string(body,'$.spec.selector') AS selector, json_extract_string(body,'$.spec.clusterIP') AS cluster_ip, json_extract_string(body,'$.metadata.labels') AS labels FROM objects WHERE kind='Service' AND namespace='shop' ORDER BY name"
     }
    ],
    [
     "run_sql",
     {
-     "sql": "SELECT * FROM alerts ORDER BY started"
+     "sql": "SELECT row_id, time, action, kind, namespace, name, field, old_value, new_value FROM changes ORDER BY row_id"
     }
    ],
    [
     "run_sql",
     {
-     "sql": "SELECT * FROM events ORDER BY time"
+     "sql": "SELECT row_id, time, kind, namespace, name, message, type, reason FROM events ORDER BY time"
     }
    ],
    [
     "run_sql",
     {
-     "sql": "SELECT row_id, namespace, service, severity, status, pattern, lines, first, last, example FROM log_patterns ORDER BY lines DESC"
+     "sql": "SELECT row_id, time, service, name, duration_ms, status, status_message, attributes FROM spans WHERE status='Error' ORDER BY time LIMIT 20"
     }
    ]
   ]
  },
  {
-  "seconds": 7.1,
+  "seconds": 9.0,
   "calls": [
    [
     "run_sql",
     {
-     "sql": "SELECT row_id, seen_at, kind, namespace, name, json_extract_string(body,'$.spec.replicas') AS replicas FROM objects ORDER BY seen_at, kind, name"
+     "sql": "SELECT service, name, status, status_message, count(*) AS n, min(time) AS first, max(time) AS last FROM spans WHERE time >= '2026-12-29 10:35:00' AND status='Error' GROUP BY 1,2,3,4 ORDER BY n DESC"
     }
    ],
    [
     "run_sql",
     {
-     "sql": "SELECT row_id, time, service, pod, severity, body, attributes FROM logs WHERE row_id = 1"
+     "sql": "SELECT row_id, time, service, name, duration_ms, status, status_message FROM spans WHERE service IN ('bank','payment') AND time >= '2026-12-29 10:36:00' ORDER BY time LIMIT 12"
     }
    ],
    [
     "run_sql",
     {
-     "sql": "SELECT row_id, time, service, pod, severity, body FROM logs WHERE service='payment' AND time BETWEEN '2026-12-29 10:35:00' AND '2026-12-29 10:37:00' ORDER BY time"
+     "sql": "SELECT row_id, kind, namespace, name, json_extract_string(body,'$.spec.template.spec.containers[0].env') AS env, json_extract_string(body,'$.status') AS status FROM objects WHERE kind='Deployment' AND namespace='shop' ORDER BY name, seen_at"
+    }
+   ],
+   [
+    "run_sql",
+    {
+     "sql": "SELECT row_id, time, service, severity, pattern, lines, first, last, example FROM log_patterns WHERE service IN ('payment','bank','checkout') ORDER BY lines DESC"
     }
    ]
   ]
  },
  {
-  "seconds": 8.5,
+  "seconds": 11.6,
   "calls": [
    [
     "run_sql",
     {
-     "sql": "SELECT row_id, seen_at, kind, name, body FROM objects WHERE row_id IN (3,6,7,26,11,1,2,10,8,16,17)"
+     "sql": "SELECT row_id, namespace, service, severity, status, pattern, lines, first, last, example FROM log_patterns WHERE service IN ('payment','bank','checkout','web') ORDER BY lines DESC"
     }
    ],
    [
     "run_sql",
     {
-     "sql": "SELECT row_id, seen_at, kind, name, body FROM objects WHERE kind='Deployment' AND name IN ('bank','search','checkout','web')"
+     "sql": "SELECT row_id, name, severity, subject, started, last_seen, description FROM alerts ORDER BY row_id"
+    }
+   ],
+   [
+    "run_sql",
+    {
+     "sql": "SELECT row_id, kind, namespace, name, json_extract_string(body,'$.endpoints') AS eps FROM objects WHERE kind='EndpointSlice' AND namespace='shop' ORDER BY name"
     }
    ]
   ]
  },
  {
-  "seconds": 13.4,
-  "calls": [
-   [
-    "run_sql",
-    {
-     "sql": "SELECT DISTINCT kind FROM objects ORDER BY kind"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, service, calls, errors, error_share, p95_ms FROM service_health WHERE service IN ('payment','bank','checkout','web','search') AND time BETWEEN '2026-12-29 10:30:00' AND '2026-12-29 10:45:00' ORDER BY service, time"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT metric, count(*) n, min(time) first, max(time) last, min(value) mn, max(value) mx FROM metrics GROUP BY metric ORDER BY metric"
-    }
-   ]
-  ]
- },
- {
-  "seconds": 15.0,
-  "calls": [
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, pod, metric, value FROM metrics WHERE metric='container_memory_working_set_bytes' AND time BETWEEN '2026-12-29 10:05:00' AND '2026-12-29 10:20:00' ORDER BY time, pod"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, service, calls, errors, error_share, p95_ms FROM service_health WHERE service='search' AND time BETWEEN '2026-12-29 10:08:00' AND '2026-12-29 10:20:00' ORDER BY time"
-    }
-   ]
-  ]
- },
- {
-  "seconds": 21.9,
-  "calls": [
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, seen_at, kind, name, json_extract_string(body,'$.metadata.managedFields') mf FROM objects WHERE json_extract_string(body,'$.metadata.managedFields') NOT IN ('[]','null') ORDER BY seen_at"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, pod, value FROM metrics WHERE metric='container_memory_working_set_bytes' AND pod LIKE 'search%' AND (time BETWEEN '2026-12-29 10:00:00' AND '2026-12-29 10:05:30' OR time BETWEEN '2026-12-29 10:09:30' AND '2026-12-29 10:20:00' OR time BETWEEN '2026-12-29 10:45:00' AND '2026-12-29 10:50:00') ORDER BY time"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT status, service, name, count(*) n, min(time) first, max(time) last FROM spans GROUP BY 1,2,3 ORDER BY status, n DESC"
-    }
-   ]
-  ]
- },
- {
-  "seconds": 24.0,
-  "calls": [
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, service, name, duration_ms, status, status_message, attributes FROM spans WHERE status='Error' AND service='payment' ORDER BY time LIMIT 3"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, service, name, duration_ms, status, attributes FROM spans WHERE trace_id = (SELECT trace_id FROM spans WHERE status='Error' AND service='payment' ORDER BY time LIMIT 1) ORDER BY time"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, service, pod, body FROM logs WHERE service='bank' AND time BETWEEN '2026-12-29 10:34:00' AND '2026-12-29 10:38:00' ORDER BY time"
-    }
-   ]
-  ]
- },
- {
-  "seconds": 26.8,
-  "calls": [
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, kind, name, body FROM objects WHERE kind='Service' ORDER BY name"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, seen_at, kind, name, body FROM objects WHERE row_id IN (14,22,7)"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, pod, metric, value FROM metrics WHERE metric LIKE '%cpu%' AND pod LIKE 'payment%' AND time BETWEEN '2026-12-29 10:33:00' AND '2026-12-29 10:40:00' ORDER BY time, pod"
-    }
-   ]
-  ]
- },
- {
-  "seconds": 29.6,
-  "calls": [
-   [
-    "show_dependencies",
-    {
-     "entity": "shop/Deployment/payment"
-    }
-   ],
-   [
-    "show_dependencies",
-    {
-     "entity": "shop/Deployment/bank"
-    }
-   ]
-  ]
- },
- {
-  "seconds": 33.4,
-  "calls": [
-   [
-    "run_sql",
-    {
-     "sql": "SELECT count(*) n, min(time), max(time) FROM logs WHERE lower(body) LIKE '%banner%' OR lower(attributes) LIKE '%banner%'"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, service, pod, severity, body FROM logs WHERE severity NOT IN ('INFO') AND service='web' AND time BETWEEN '2026-12-29 10:30:00' AND '2026-12-29 10:40:00' ORDER BY time LIMIT 10"
-    }
-   ],
-   [
-    "run_sql",
-    {
-     "sql": "SELECT row_id, time, service, calls, errors, error_share, p95_ms FROM service_health WHERE service='web' AND time BETWEEN '2026-12-29 10:33:00' AND '2026-12-29 10:50:00' ORDER BY time"
-    }
-   ]
-  ]
- },
- {
-  "seconds": 40.0,
+  "seconds": 15.4,
   "calls": [
    [
     "list_suspects",
@@ -228,50 +91,44 @@
        "name": "shop/Deployment/payment",
        "citations": [
         "changes:2",
-        "logs:1",
-        "logs:10844",
-        "spans:10843",
+        "objects:7",
         "objects:26",
-        "objects:7"
+        "spans:10843",
+        "logs:1"
        ],
-       "claim": "At 10:35:41 the payment Deployment's BANK_URL env was edited from http://bank:8080 to http://bank:8081; the new pod started at 10:36:04 with that URL (logs:1) and every Charge since fails with 'POST http://bank:8081/transfer: connection refused' after 3 retries. shop/Service/bank only exposes port 8080, so 8081 is a dead port."
+       "claim": "The BANK_URL env var was changed from http://bank:8080 to http://bank:8081 at 10:35:41. The bank Service only exposes port 8080, so the new payment pod refuses connections to bank:8081 and every charge fails."
       },
       {
        "name": "shop/Deployment/bank",
        "citations": [
-        "alerts:5",
-        "service_health:38",
-        "logs:10828",
-        "objects:11"
+        "objects:26",
+        "logs:6",
+        "alerts:5"
        ],
-       "claim": "Alternative: the NoRequests alert and zero bank traffic after 10:37 suggest bank is down. But bank's pod stayed Running and ready with restartCount 0 and its last Transfer ok was at 10:36:01, so it only stopped receiving calls after payment was repointed."
+       "claim": "Bank itself is healthy and last served transfers at 10:36:01, but receives no requests after the payment rollout; the NoRequests alert is a consequence of payment pointing at the wrong port."
       },
       {
-       "name": "shop/Service/bank",
+       "name": "shop/Deployment/checkout",
        "citations": [
-        "objects:26",
-        "logs:10200"
+        "logs:10842",
+        "spans:10843"
        ],
-       "claim": "Alternative: the bank Service may lack a port 8081 listener. It is unchanged through the recording and exposes port 8080 -> targetPort 8080, which bank served successfully all day; the deviation is payment's new URL, not the Service."
+       "claim": "Checkout returns 502 on PlaceOrder because its downstream payment fails; it is a victim, not the cause."
       },
       {
        "name": "shop/ConfigMap/web-banner",
        "citations": [
-        "changes:1",
-        "logs:10841"
+        "changes:1"
        ],
-       "claim": "The other edit in the window (banner text, 10:34:52) is a red herring: no log row mentions the banner, and web errors are exactly the POST /checkout path failing on payment."
+       "claim": "Its text edit ('Free delivery until Friday' -> 'Sunday') touches only banner copy and is not used by payment or checkout."
       },
       {
        "name": "shop/Deployment/search",
        "citations": [
         "events:1",
-        "alerts:2",
-        "logs:3745",
-        "metrics:424",
-        "service_health:219"
+        "alerts:2"
        ],
-       "claim": "search was OOMKilled at 10:12:20 after memory climbed to 264MB against a 256Mi limit, causing ~29s of 502s on /search. It recovered by 10:13 and is not on the checkout/payment path, so it is a separate earlier blip."
+       "claim": "Search had an OOM restart at 10:12 that ended by 10:17, almost 20 minutes before payment broke; its errors do not appear in the 10:36+ failure window."
       }
      ]
     }
@@ -279,7 +136,7 @@
   ]
  },
  {
-  "seconds": 43.8,
+  "seconds": 19.2,
   "calls": [
    [
     "name_root_causes",
@@ -289,40 +146,40 @@
        "name": "shop/Deployment/payment",
        "citations": [
         "changes:2",
-        "logs:1",
-        "logs:10844",
-        "spans:10843",
+        "objects:7",
         "objects:26",
-        "objects:7"
+        "logs:1",
+        "spans:10843",
+        "alerts:5"
        ],
-       "claim": "The payment Deployment was edited at 10:35:41 to set BANK_URL from http://bank:8080 to http://bank:8081. Its new pod (payment-5f7b9d4c68-tn8wv) reported 'payment is ready, using the bank at http://bank:8081' at 10:36:04 (logs:1), and every Charge from 10:36:04 on fails with 'POST http://bank:8081/transfer: connection refused, gave up after 3 attempts' (logs:10844, spans:10843), which surfaces as checkout/web 502s (100% checkout errors from 10:37). shop/Service/bank only exposes 8080 -> 8080 (objects:26), the only port bank has ever served (logs:10828), so the new value points payment at a port nothing listens on."
+       "claim": "The payment Deployment's BANK_URL env var was changed at 10:35:41 from http://bank:8080 to http://bank:8081 (changes:2), while the bank Service only listens on port 8080/targetPort 8080 (objects:26). The relaunched pod reports it is 'using the bank at http://bank:8081' (logs:1), and every Charge span fails with 'POST http://bank:8081/transfer: connection refused' (spans:10843), which makes checkout return 502 and customers unable to pay."
       }
      ],
      "dropped": [
       {
        "name": "shop/Deployment/bank",
        "verdict": "symptom",
-       "reason": "Bank's pod is Running and ready with restartCount 0 (objects:11) and its logs show 'Transfer ok' right up to 10:36:01 (logs:10828); it has no errors. The NoRequests alert (alerts:5) and zero calls from 10:37 (service_health:38) are caused by payment no longer calling it at the right port."
+       "reason": "The bank is healthy: its pod is ready and it served transfers until 10:36:01 (logs:6), then stops receiving traffic only because payment now calls the wrong port. The NoRequests alert (alerts:5) is a consequence, not a cause."
       },
       {
-       "name": "shop/Service/bank",
-       "verdict": "unrelated",
-       "reason": "The Service is unchanged through the recording and exposes port 8080 -> targetPort 8080 (objects:26), matching the port bank serves and the URL payment used successfully before; the erroneous change was to payment's BANK_URL, not the Service."
+       "name": "shop/Deployment/checkout",
+       "verdict": "symptom",
+       "reason": "Checkout fails with 'payment answered with error 502' (logs:10842) only after payment started failing; it has no change of its own and its cart calls still succeed."
       },
       {
        "name": "shop/ConfigMap/web-banner",
        "verdict": "unrelated",
-       "reason": "Only changes banner text at 10:34:52 (changes:1); no log row references the banner and web's errors are confined to the POST /checkout path that fails on payment (logs:10841)."
+       "reason": "Only cosmetic banner text changed (changes:1) and it is mounted by web for display copy, not by payment or checkout; the timing overlap is coincidental."
       },
       {
        "name": "shop/Deployment/search",
        "verdict": "unrelated",
-       "reason": "An earlier, self-healed blip: search was OOMKilled at 10:12:20 after memory reached 264MB against its 256Mi limit (events:1, metrics:424), causing ~29s of /search 502s (logs:3745) that ended by 10:13 (service_health:219). Search is not on the checkout/payment path and stays flat at ~115MB afterwards, so it does not explain customers being unable to pay."
+       "reason": "Its OOM kill and 502s occurred at 10:12-10:17 (events:1, alerts:2) and ended long before the payment outage began at 10:36; search serves successfully again afterwards."
       }
      ],
      "proven": true,
-     "fix": "Revert BANK_URL in shop/Deployment/payment back to http://bank:8080 (the port shop/Service/bank exposes and bank serves on); no port 8081 listener exists on bank, so do not expose 8081 unless bank is actually changed to listen there.",
-     "not_found": []
+     "summary": "Customers cannot pay because shop/Deployment/payment was edited to call the bank at http://bank:8081 instead of http://bank:8080; the bank Service only listens on port 8080, so every charge gets connection refused, checkout returns 502, and the bank receives no traffic.",
+     "fix": "Revert shop/Deployment/payment's BANK_URL env var to http://bank:8080 (the port the bank Service exposes, objects:26) and let the pod roll; payment charges and checkout orders should then succeed as before 10:36."
     }
    ]
   ]
