@@ -30,7 +30,7 @@ from firstfault.settings import ModelSettings
 
 STORE = Path.home() / ".firstfault"
 # Someone on call needs an answer in minutes. The benchmark allows 100 turns and more thinking.
-QUICK_TURNS = 40
+QUICK_TURNS = 60
 # With the pauses in between, this rides out about a minute of trouble.
 RETRIES = 10
 NO_MODEL = """FirstFault needs a model behind an OpenAI-compatible API. Set MODEL_BASE_URL, \
