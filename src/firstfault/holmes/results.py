@@ -1,13 +1,22 @@
 """Compares the tools: how often an answer has everything that the case's makers expect."""
 
-from collections.abc import Collection, Mapping, Sequence
-from statistics import mean
+from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel
 
 from firstfault.holmes.cases import Selection
 from firstfault.holmes.judge import JudgedRun
-from firstfault.report.statistics import Interval, confidence_interval, paired_difference
+from firstfault.report.match import (
+    Comparison,
+    Standing,
+    by_case,
+    compare,
+    comparison_table,
+    standing,
+    standings_table,
+    table,
+)
+from firstfault.report.statistics import Interval
 
 FIRSTFAULT, HOLMESGPT, SUCCESSOR = "firstfault", "holmesgpt", "firstfault-next"
 LABELS = {
@@ -29,30 +38,6 @@ def tools_in(runs: Sequence[JudgedRun]) -> list[str]:
     return [*(tool for tool in LABELS if tool in played), *sorted(played - LABELS.keys())]
 
 
-class Standing(BaseModel, frozen=True):
-    tool: str
-    label: str
-    passed: Interval
-    # Cases that it solved in every run, and in none.
-    always: int
-    never: int
-    seconds: float
-    calls: float
-    input_tokens: float
-    output_tokens: float
-    public_cost_usd: float
-
-
-class Comparison(BaseModel, frozen=True):
-    """FirstFault and HolmesGPT on some of the cases, and FirstFault's lead, paired by case."""
-
-    label: str
-    cases: int
-    firstfault: float
-    holmesgpt: float
-    lead: Interval
-
-
 class CaseScores(BaseModel, frozen=True):
     """How often each tool passed one case."""
 
@@ -69,33 +54,11 @@ class SiteMatch(BaseModel, frozen=True):
     cases: list[CaseScores]
 
 
-def by_case(runs: Sequence[JudgedRun], tool: str) -> dict[str, float]:
-    """The share of a tool's runs that passed, for every case."""
-    found: dict[str, list[float]] = {}
-    for run in runs:
-        if run.agent == tool and run.score:
-            found.setdefault(run.incident, []).append(run.score.value)
-    return {case: mean(values) for case, values in found.items()}
+def _standing(runs: Sequence[JudgedRun], tool: str) -> Standing:
+    return standing(runs, tool, label_of(tool))
 
 
-def standing(runs: Sequence[JudgedRun], tool: str) -> Standing:
-    own = [run for run in runs if run.agent == tool]
-    scores = by_case(own, tool)
-    return Standing(
-        tool=tool,
-        label=label_of(tool),
-        passed=confidence_interval(scores),
-        always=sum(score == 1 for score in scores.values()),
-        never=sum(score == 0 for score in scores.values()),
-        seconds=mean(run.seconds for run in own),
-        calls=mean(run.turns for run in own),
-        input_tokens=mean(run.input_tokens for run in own),
-        output_tokens=mean(run.output_tokens for run in own),
-        public_cost_usd=mean(run.public_cost_usd for run in own),
-    )
-
-
-def compare(
+def compare_groups(
     runs: Sequence[JudgedRun], selection: Selection, version: str = FIRSTFAULT
 ) -> list[Comparison]:
     """The first comparison is the result. The other two split it."""
@@ -106,22 +69,7 @@ def compare(
         ("Only the cause is graded", ours.keys() - wording),
         ("The wording is graded too", ours.keys() & wording),
     ]
-    return [_compare(label, ours, theirs, group) for label, group in groups if group]
-
-
-def _compare(
-    label: str, ours: Mapping[str, float], theirs: Mapping[str, float], group: Collection[str]
-) -> Comparison:
-    # Sorted, so that the resampling gives the same interval every time.
-    our_part = {case: ours[case] for case in sorted(group)}
-    their_part = {case: theirs[case] for case in sorted(group)}
-    return Comparison(
-        label=label,
-        cases=len(group),
-        firstfault=mean(our_part.values()),
-        holmesgpt=mean(their_part.values()),
-        lead=paired_difference(our_part, their_part),
-    )
+    return [compare(label, ours, theirs, group) for label, group in groups if group]
 
 
 def site_match(
@@ -131,8 +79,8 @@ def site_match(
     shown = [FIRSTFAULT, HOLMESGPT, latest]
     scores = {tool: by_case(runs, tool) for tool in shown}
     return SiteMatch(
-        standings=[standing(runs, tool) for tool in shown],
-        lead=compare(runs, selection)[0].lead,
+        standings=[_standing(runs, tool) for tool in shown],
+        lead=compare_groups(runs, selection)[0].lead,
         cases=[
             CaseScores(
                 case=case,
@@ -149,19 +97,15 @@ def to_markdown(runs: Sequence[JudgedRun], selection: Selection) -> str:
     played = tools_in(runs)
     scores = {tool: by_case(runs, tool) for tool in played}
     parts = [
-        _table(
-            ["Tool", "Passed (95% interval)", "Always", "Never", "Seconds", "Calls", "Cost"],
-            [_describe(standing(runs, tool)) for tool in played],
-        ),
+        standings_table([_standing(runs, tool) for tool in played]),
         *(
-            _table(
-                ["Cases", "Number", label_of(tool), label_of(HOLMESGPT), "FirstFault's lead"],
-                [_weigh(found) for found in compare(runs, selection, tool)],
+            comparison_table(
+                label_of(tool), label_of(HOLMESGPT), compare_groups(runs, selection, tool)
             )
             for tool in played
             if tool != HOLMESGPT
         ),
-        _table(
+        table(
             ["Case", *(label_of(tool) for tool in played)],
             [
                 [case, *(f"{scores[tool][case]:.0%}" for tool in played)]
@@ -171,30 +115,3 @@ def to_markdown(runs: Sequence[JudgedRun], selection: Selection) -> str:
         ),
     ]
     return "\n".join(parts)
-
-
-def _describe(found: Standing) -> list[str]:
-    return [
-        found.label,
-        str(found.passed),
-        str(found.always),
-        str(found.never),
-        f"{found.seconds:.0f}",
-        f"{found.calls:.0f}",
-        f"${found.public_cost_usd:.3f}",
-    ]
-
-
-def _weigh(found: Comparison) -> list[str]:
-    return [
-        found.label,
-        str(found.cases),
-        f"{found.firstfault:.1%}",
-        f"{found.holmesgpt:.1%}",
-        found.lead.in_points(),
-    ]
-
-
-def _table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
-    lines = [header, ["---"] * len(header), *rows]
-    return "".join(f"| {' | '.join(cells)} |\n" for cells in lines)

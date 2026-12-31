@@ -15,7 +15,9 @@ import yaml
 from pydantic import SecretStr
 
 from fakes import FakeModel, say, use
-from firstfault.holmes import cases, judge, saved, tools
+from firstfault import saved
+from firstfault.agent.investigation import Result
+from firstfault.holmes import cases, judge, tools
 from firstfault.holmes.cases import Case, load_case, load_selection
 from firstfault.holmes.cluster import MARK, Cluster, OverloadError, SetupError
 from firstfault.holmes.judge import JudgedRun, JudgedStore, JudgeError, judge_runs
@@ -25,10 +27,11 @@ from firstfault.holmes.results import (
     FIRSTFAULT,
     HOLMESGPT,
     SUCCESSOR,
-    compare,
+    compare_groups,
     site_match,
     to_markdown,
 )
+from firstfault.holmes.saved import save_case
 from firstfault.holmes.tools import Start
 from firstfault.live.investigate import Answer
 from firstfault.model import ModelClient
@@ -330,10 +333,11 @@ def test_a_broken_cluster_is_saved_once_and_then_cleaned(
         folder.mkdir(parents=True)
 
     monkeypatch.setattr(saved, "collect", read)
+    monkeypatch.setattr(saved, "wait_for_effects", lambda *_: [])
     cluster = Cluster()
 
-    saved.save_cluster(cluster, case, tmp_path / "clusters")
-    saved.save_cluster(cluster, case, tmp_path / "clusters")
+    save_case(cluster, case, tmp_path / "clusters")
+    save_case(cluster, case, tmp_path / "clusters")
 
     assert seen == [{MARK, "bank", "extra"}]
     assert [path.name for path in (machine / "namespaces").iterdir()] == [MARK]
@@ -345,7 +349,7 @@ async def test_the_working_copy_investigates_what_was_saved(
 ) -> None:
     async def solve(incident: Path, problem: str, client: ModelClient, *_: object) -> Answer:
         await client.generate([], {})
-        return Answer(report=f"{problem} The bank is closed.", replay=None)
+        return Answer(f"{problem} The bank is closed.", Result([], [], None))
 
     monkeypatch.setattr(saved, "investigate", solve)
     monkeypatch.setattr(saved, "load_incident", lambda *_: None)
@@ -354,7 +358,8 @@ async def test_the_working_copy_investigates_what_was_saved(
     results = JudgedStore(tmp_path / "results", repeats=2)
 
     with Meter(model_server) as meter:
-        await saved.investigate_saved(meter, results, [case], tmp_path / "clusters")
+        questions = {case.name: case.question}
+        await saved.investigate_saved(meter, results, questions, tmp_path / "clusters")
 
     first, second = results.load()
     assert (first.agent, first.repeat, second.repeat) == (saved.WORKING_COPY, 1, 2)
@@ -445,7 +450,7 @@ def test_the_report_pairs_both_tools_by_case() -> None:
         played(HOLMESGPT, wording, "Yes", 1.0),
     ]
 
-    everything, only_cause, with_wording = compare(runs, selection)
+    everything, only_cause, with_wording = compare_groups(runs, selection)
 
     assert (everything.cases, everything.lead.mean) == (2, 0)
     assert (only_cause.firstfault, only_cause.holmesgpt) == (1, 0)
@@ -453,7 +458,7 @@ def test_the_report_pairs_both_tools_by_case() -> None:
     assert f"| {cause} | 100% | 0% |" in to_markdown(runs, selection)
 
     later = [played(SUCCESSOR, case, "Yes", 1.0) for case in (cause, wording)]
-    assert compare([*runs, *later], selection, SUCCESSOR)[0].lead.mean == 0.5
+    assert compare_groups([*runs, *later], selection, SUCCESSOR)[0].lead.mean == 0.5
     assert f"| {cause} | 100% | 0% | 100% |" in to_markdown([*runs, *later], selection)
 
     latest = [run.model_copy(update={"agent": "firstfault-9.1"}) for run in later]

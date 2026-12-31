@@ -27,6 +27,7 @@ from firstfault.report.summary import standings, standings_table, to_markdown
 from firstfault.runs import RESULTS, TRANSCRIPTS, RunRecord
 from firstfault.scoring.batch import matcher_agreement, score_runs
 from firstfault.settings import ModelSettings
+from firstfault.sregym.cli import app as sregym
 
 Only = Annotated[list[str] | None, typer.Option(help="Run just this incident. Repeatable.")]
 Parallel = Annotated[int, typer.Option(help="How many runs to play at once.")]
@@ -42,6 +43,7 @@ The other agents' runs are from the final test."""
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 app.add_typer(rcaeval, name="rcaeval")
 app.add_typer(holmes, name="holmes")
+app.add_typer(sregym, name="sregym")
 app.command()(live.demo)
 app.command()(live.investigate)
 app.command()(live.record)

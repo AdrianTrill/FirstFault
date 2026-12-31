@@ -1,0 +1,50 @@
+name: Practice faults
+
+# Breaks clusters with SREGym's faults, and saves what FirstFault reads there. The model isn't
+# needed here, so neither is its key.
+on:
+  workflow_dispatch:
+    inputs:
+      problems:
+        description: A JSON list of SREGym's names, or nothing for all practice faults
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      problems: ${{ steps.list.outputs.problems }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: list
+        run: echo "problems=${PROBLEMS:-$(jq -c .practice src/firstfault/sregym/problems.json)}" >> "$GITHUB_OUTPUT"
+        env:
+          PROBLEMS: ${{ inputs.problems }}
+
+  save:
+    needs: list
+    strategy:
+      fail-fast: false
+      matrix:
+        problem: ${{ fromJSON(needs.list.outputs.problems) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Make room for the images
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - run: kind version && helm version && kubectl version --client && df -h / && free -g
+      - run: bash integrations/sregym/setup.sh
+      - run: bash integrations/sregym/run.sh save ${{ matrix.problem }} --model openai/none --stages mitigation
+      - if: always()
+        run: df -h /; free -g; kubectl get pods --all-namespaces | head -80
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ matrix.problem }}
+          path: data/sregym/source/results
+          include-hidden-files: true
+          retention-days: 5

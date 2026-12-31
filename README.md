@@ -372,7 +372,18 @@ uv run firstfault holmes score --trial
 uv run firstfault holmes report --trial
 ```
 
-All of these only play cases that are meant for trying things out. To repeat a test, check out its tag. Then add `--final` to the commands of the two benchmarks, and for ITBench-AA also `--locked` to `download`. For the match against HolmesGPT, leave out `--trial`.
+The rematch on SREGym needs a Linux computer with Docker, [kind](https://kind.sigs.k8s.io/), `kubectl`, Helm and `jq`. It was played with 8 cores and 32 GB of memory:
+
+```sh
+bash integrations/sregym/setup.sh                       # SREGym, its cluster and the tools
+uv run firstfault sregym meter --host 172.17.0.1 &      # passes the calls on to your model
+METER=http://172.17.0.1:8011 MODEL=your-model \
+  bash integrations/sregym/match.sh played missing_env_variable_astronomy_shop
+uv run firstfault sregym score played --sregym data/sregym/source --results trial
+uv run firstfault sregym report --results trial
+```
+
+All of these only play cases that are meant for trying things out. To repeat a test, check out its tag. Then add `--final` to the commands of the two benchmarks, and for ITBench-AA also `--locked` to `download`. For the match against HolmesGPT, leave out `--trial`, and for the rematch, leave out the name of the fault and `--results`.
 
 | Test | Tag |
 | --- | --- |
@@ -381,6 +392,7 @@ All of these only play cases that are meant for trying things out. To repeat a t
 | RCAEval | [`frozen-rcaeval-firstfault`](https://github.com/AdrianTrill/FirstFault/tree/frozen-rcaeval-firstfault) |
 | The simple rule on RCAEval: `rcaeval run --agent growth` | [`frozen-rcaeval-growth`](https://github.com/AdrianTrill/FirstFault/tree/frozen-rcaeval-growth) |
 | FirstFault against HolmesGPT | [`frozen-holmesgpt-3`](https://github.com/AdrianTrill/FirstFault/tree/frozen-holmesgpt-3) |
+| The rematch on SREGym | [`frozen-sregym`](https://github.com/AdrianTrill/FirstFault/tree/frozen-sregym) |
 
 ### Measure a new version
 
@@ -410,6 +422,8 @@ uv run firstfault holmes report
 | [src/firstfault/scoring](src/firstfault/scoring) | The answer matcher and the official score |
 | [src/firstfault/rcaeval](src/firstfault/rcaeval) | The second benchmark |
 | [src/firstfault/holmes](src/firstfault/holmes) | The match against HolmesGPT |
+| [src/firstfault/sregym](src/firstfault/sregym) | The faults of the rematch, and its results |
+| [integrations/sregym](integrations/sregym) | FirstFault as an agent of SREGym |
 | [src/firstfault/report](src/firstfault/report) | Intervals, tables and the website's data |
 | [results](results) | Every run of every test, with its answer and score |
 | [web](web) | The website, and the page of an investigation. Start with `npm ci` and `npm run dev`; `npm run build:page` puts the page into the Python package |
