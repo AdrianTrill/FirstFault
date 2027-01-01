@@ -7,6 +7,7 @@ It is an AI agent that finds the root cause of Kubernetes incidents. Plain code 
 [Play an investigation](https://adriantrill.github.io/FirstFault/#play) · [Watch the film](https://adriantrill.github.io/FirstFault/#film) (98 seconds, with sound) · [See the page it makes](https://adriantrill.github.io/FirstFault/example.html) · [Read the results](#results-on-itbench-aa)
 
 [![CI](https://github.com/AdrianTrill/FirstFault/actions/workflows/ci.yml/badge.svg)](https://github.com/AdrianTrill/FirstFault/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/firstfault)](https://pypi.org/project/firstfault/)
 
 [![FirstFault works through one incident: it collects facts, lists suspects, says what became of each, and names a CPU stress test as the root cause.](docs/replay.gif)](https://adriantrill.github.io/FirstFault/#play)
 
@@ -15,10 +16,10 @@ It is an AI agent that finds the root cause of Kubernetes incidents. Plain code 
 With [uv](https://docs.astral.sh/uv/) installed, this needs no cluster and no API key:
 
 ```sh
-uvx --from git+https://github.com/AdrianTrill/FirstFault firstfault demo
+uvx --python 3.12 firstfault demo
 ```
 
-It makes up the outage of a small shop, investigates it, and opens [this page](https://adriantrill.github.io/FirstFault/example.html) in your browser. Only the model's answers are a recording, taken from a real run. The 37,736 rows of data are made up on the spot, and every query and every check really runs. The first start downloads about 130 MB.
+It makes up the outage of a small shop, investigates it, and opens [this page](https://adriantrill.github.io/FirstFault/example.html) in your browser. Only the model's answers are a recording, taken from a real run. The 37,736 rows of data are made up on the spot, and every query and every check really runs. The first start downloads about 130 MB, and Python 3.12 if you don't have it.
 
 [<img src="web/src/assets/page.png" width="840" alt="The page of an investigation. It names payment as the root cause, shows that its BANK_URL was changed from port 8080 to 8081, suggests to change it back, and draws how the failure reached checkout and web. The other suspects are marked as symptom or unrelated.">](https://adriantrill.github.io/FirstFault/example.html)
 
@@ -103,7 +104,7 @@ MODEL_NAME=your-model
 Then install it, and say what goes wrong:
 
 ```sh
-uv tool install git+https://github.com/AdrianTrill/FirstFault
+uv tool install --python 3.12 firstfault
 firstfault investigate "The shop's home page shows an error" --open
 ```
 

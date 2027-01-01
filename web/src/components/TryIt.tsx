@@ -5,7 +5,7 @@ import page from '../assets/page.png'
 import { Command } from './Command.tsx'
 import { Icon } from './Icon.tsx'
 
-const RUN = `uvx --from git+${REPOSITORY} firstfault`
+const RUN = 'uvx --python 3.12 firstfault'
 // Made by the demo itself, whenever the site is published.
 const EXAMPLE = `${import.meta.env.BASE_URL}example.html`
 

@@ -4,6 +4,7 @@ import { IntervalBar } from './IntervalBar.tsx'
 import { ToolTable } from './ToolTable.tsx'
 
 const SREGYM = 'https://github.com/SREGym/SREGym'
+const RECORDINGS = 'https://huggingface.co/datasets/AdrianTrill/broken-kubernetes-clusters'
 const PLAN = `${REPOSITORY}/releases/tag/frozen-sregym`
 const DETAILS = `${REPOSITORY}#how-far-to-trust-the-rematch`
 
@@ -86,8 +87,12 @@ export function Rematch({ rematch: { standings, lead, faults } }: { rematch: Res
             <p>
               It reads the numbers that applications keep about themselves, notices repeated
               requests, and names the command that would settle an open question. Afterwards, it
-              investigated the same faults, and is about level with HolmesGPT. But it was made after
-              seeing them, so its bar is no fair comparison.
+              investigated{' '}
+              <a className="underline" href={RECORDINGS}>
+                recordings of the same faults
+              </a>
+              , and is about level with HolmesGPT. But it was made after seeing them, so its bar is
+              no fair comparison.
             </p>
           </div>
         </div>
