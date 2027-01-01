@@ -91,7 +91,8 @@ class Meter:
         except HTTPError as error:
             self.failures[run] += error.code == 429 or error.code >= 500
             self._write(run, status=error.code)
-            return error.code, error.read()
+            with error:
+                return error.code, error.read()
         # A lost connection, a timeout, or an address that doesn't answer.
         except OSError as error:
             self.failures[run] += 1

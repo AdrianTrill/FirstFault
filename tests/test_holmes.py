@@ -226,8 +226,9 @@ def test_both_tools_get_the_same_settings_and_never_the_key(model_server: ModelS
     with Meter(model_server) as meter:
         body = json.dumps({"model": "fake", "temperature": 0.0}).encode()
         urlopen(Request(f"{meter.start('run-1')}/chat/completions", body)).read()
-        with pytest.raises(HTTPError, match="503"):
+        with pytest.raises(HTTPError, match="503") as failed:
             urlopen(Request(f"{meter.start('run-2')}/chat/completions", b'{"model": "outage"}'))
+        failed.value.close()
 
     [(key, asked), _] = ModelServer.asked
     assert key == f"Bearer {KEY}"
