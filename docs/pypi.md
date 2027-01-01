@@ -11,10 +11,10 @@ It is an AI agent that finds the root cause of Kubernetes incidents. Plain code 
 With [uv](https://docs.astral.sh/uv/) installed, this needs no cluster and no API key:
 
 ```sh
-uvx firstfault demo
+uvx --python 3.12 firstfault demo
 ```
 
-It makes up the outage of a small shop, investigates it, and opens [this page](https://adriantrill.github.io/FirstFault/example.html) in your browser. Only the model's answers are a recording, taken from a real run.
+FirstFault runs on Python 3.12. If you don't have it, uv downloads it. The demo makes up the outage of a small shop, investigates it, and opens [this page](https://adriantrill.github.io/FirstFault/example.html) in your browser. Only the model's answers are a recording, taken from a real run.
 
 [![The page of an investigation. It names the payment service as the root cause, shows which setting was changed, and draws how the failure spread.](https://raw.githubusercontent.com/AdrianTrill/FirstFault/main/web/src/assets/page.png)](https://adriantrill.github.io/FirstFault/example.html)
 
@@ -31,7 +31,7 @@ MODEL_NAME=your-model
 Then install it, and say what goes wrong:
 
 ```sh
-uv tool install firstfault
+uv tool install --python 3.12 firstfault
 firstfault investigate "The shop's home page shows an error" --open
 ```
 
