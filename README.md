@@ -216,7 +216,7 @@ Three more things are off. They aren't counted above:
 - **Two names can hardly be matched.** Scenario-29 expects a name that isn't in the data, and Scenario-38 has a name pattern that isn't valid.
 - **One answer contradicts the prompt.** Scenario-102 expects the namespace, but the official prompt's own example says to name the resource quota. Both agents name the quota and score 0.
 
-The [flags](https://github.com/itbench-hub/ITBench/issues/1735) and the [traces](https://github.com/itbench-hub/ITBench/issues/1736) are reported to ITBench. Others had already reported [Scenario-31](https://github.com/itbench-hub/ITBench/issues/1339) and [Scenario-33](https://github.com/itbench-hub/ITBench/issues/1657).
+The [flags](https://github.com/itbench-hub/ITBench/issues/1735) and the [traces](https://github.com/itbench-hub/ITBench/issues/1736) are reported to ITBench, and [all 17](https://huggingface.co/datasets/ArtificialAnalysis/ITBench-AA/discussions/3) to Artificial Analysis. Others had already reported [Scenario-31](https://github.com/itbench-hub/ITBench/issues/1339) and [Scenario-33](https://github.com/itbench-hub/ITBench/issues/1657).
 
 ### FirstFault 2
 
