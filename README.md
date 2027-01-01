@@ -341,7 +341,7 @@ It found 13 faults in all three runs, and the other 4 in none:
 | A webhook gives every new pod far too little memory | FirstFault explained it completely, but blamed the program behind the webhook instead of its configuration. HolmesGPT failed 2 of its 3 runs here. |
 | One broken message blocks a Kafka queue | FirstFault found it every time, but it also blamed Kafka for running out of memory. That was true, but [HolmesGPT had caused it](#reading-is-not-the-same-as-touching). |
 
-HolmesGPT failed 5 runs. In one of them, it waited half an hour for a search that never ended, because its [time limit](https://github.com/HolmesGPT/holmesgpt/blob/0.50.0/holmes/plugins/toolsets/bash/common/bash.py#L54) doesn't stop commands with a pipe.
+HolmesGPT failed 5 runs. In one of them, it waited half an hour for a search that never ended, because its [time limit](https://github.com/HolmesGPT/holmesgpt/blob/0.50.0/holmes/plugins/toolsets/bash/common/bash.py#L54) doesn't stop commands with a pipe. I sent its makers [a fix](https://github.com/HolmesGPT/holmesgpt/pull/2934).
 
 ### Reading is not the same as touching
 
