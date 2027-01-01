@@ -98,7 +98,7 @@ def to_markdown(runs: Sequence[JudgedRun], selection: Selection) -> str:
                 label_of(tool), label_of(HOLMESGPT), compare_groups(runs, selection, tool)
             )
             for tool in played
-            if tool != HOLMESGPT
+            if tool != HOLMESGPT and HOLMESGPT in played
         ),
         table(
             ["Case", *(label_of(tool) for tool in played)],

@@ -1,6 +1,7 @@
 """The commands of the match against HolmesGPT: firstfault holmes download, play, score, report."""
 
 import asyncio
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -16,19 +17,20 @@ from firstfault.holmes.saved import CLUSTERS, save_case
 from firstfault.holmes.tools import FirstFault, HolmesGPT, install
 from firstfault.model import ModelClient
 from firstfault.report.export import SITE_DATA
-from firstfault.saved import investigate_saved
+from firstfault.runs import REPEATS
+from firstfault.saved import PARALLEL, investigate_saved
 from firstfault.settings import REPOSITORY, ModelSettings
 
 app = typer.Typer(
     no_args_is_help=True, help="A match against HolmesGPT, on HolmesGPT's own test cases."
 )
-RESULTS = JudgedStore(REPOSITORY / "results" / "holmesgpt")
-TRIAL = JudgedStore(FOLDER / "trial", repeats=1)
+RESULTS = REPOSITORY / "results" / "holmesgpt"
+TRIAL = FOLDER / "trial"
 PLAYER = FirstFault(FIRSTFAULT, "v0.1.0")
 # It was made after seeing answers to these cases, so its result is no fair comparison.
 IMPROVED = FirstFault(SUCCESSOR, "v0.2.0rc1")
 
-Trial = Annotated[bool, typer.Option("--trial", help="Use the three cases that don't count.")]
+Results = Annotated[Path, typer.Option(help="Where the runs are kept.")]
 
 
 @app.command()
@@ -43,16 +45,19 @@ def download(
 
 @app.command()
 def play(
-    trial: Trial = False,
+    trial: Annotated[
+        bool, typer.Option("--trial", help="The three cases that don't count.")
+    ] = False,
     only: Annotated[list[str] | None, typer.Option(help="Just this case. Repeatable.")] = None,
 ) -> None:
     """Break the current cluster in 47 ways, and let the tools find the cause three times each."""
     if not trial and not is_frozen(REPOSITORY):
         raise typer.BadParameter("Only frozen code may play the cases that count")
     selection, settings, cluster = load_selection(), ModelSettings(), _open_cluster()
+    results = JudgedStore(TRIAL, repeats=1) if trial else JudgedStore(RESULTS)
     with Meter(settings) as meter:
         rounds = ((PLAYER, HolmesGPT(settings.context_window)), (IMPROVED,))
-        match = Match(cluster, meter, rounds, TRIAL if trial else RESULTS, FOLDER / "records")
+        match = Match(cluster, meter, rounds, results, FOLDER / "records")
         for name in only or (selection.trial if trial else selection.chosen):
             match.play(load_case(name))
 
@@ -69,29 +74,35 @@ def save(
 
 
 @app.command()
-def investigate() -> None:
+def investigate(
+    results: Results = RESULTS,
+    repeats: Annotated[int, typer.Option(help="Runs per case.")] = REPEATS,
+    parallel: Annotated[
+        int, typer.Option(help="Runs at once. Use 1 for a model on your own computer.")
+    ] = PARALLEL,
+) -> None:
     """Let the working copy investigate the saved clusters. Its makers know these cases."""
     questions = {name: load_case(name).question for name in load_selection().chosen}
+    store = JudgedStore(results, repeats)
     with Meter(ModelSettings()) as meter:
-        asyncio.run(investigate_saved(meter, RESULTS, questions, CLUSTERS))
+        asyncio.run(investigate_saved(meter, store, questions, CLUSTERS, parallel))
 
 
 @app.command()
-def score(trial: Trial = False) -> None:
+def score(results: Results = RESULTS) -> None:
     """Judge the answers that have no verdict yet."""
     judge = ModelClient(ModelSettings(), effort="high")
-    asyncio.run(judge_runs(TRIAL if trial else RESULTS, judge))
+    asyncio.run(judge_runs(JudgedStore(results), judge))
 
 
 @app.command()
-def report(trial: Trial = False) -> None:
+def report(results: Results = RESULTS) -> None:
     """Show how often each tool passed, and save it next to the runs and for the website."""
-    results, selection = TRIAL if trial else RESULTS, load_selection()
-    runs = results.load()
+    runs, selection = JudgedStore(results).load(), load_selection()
     text = to_markdown(runs, selection)
-    (results.root / "summary.md").write_text(text, "utf-8")
+    (results / "summary.md").write_text(text, "utf-8")
     typer.echo(text)
-    if not trial:
+    if results == RESULTS:
         questions = {name: load_case(name).question for name in selection.chosen}
         numbers = site_match(runs, selection, questions).model_dump_json(indent=1)
         (SITE_DATA / "holmesgpt.json").write_text(numbers + "\n", "utf-8")

@@ -461,6 +461,8 @@ def test_the_report_pairs_both_tools_by_case() -> None:
     later = [played(SUCCESSOR, case, "Yes", 1.0) for case in (cause, wording)]
     assert compare_groups([*runs, *later], selection, SUCCESSOR)[0].lead.mean == 0.5
     assert f"| {cause} | 100% | 0% | 100% |" in to_markdown([*runs, *later], selection)
+    # Runs with another model are kept apart, without HolmesGPT.
+    assert f"| {cause} | 100% |" in to_markdown(later, selection)
 
     latest = [run.model_copy(update={"agent": "firstfault-9.1"}) for run in later]
     site = site_match([*runs, *later, *latest], selection, {cause: "Why?", wording: "How sure?"})

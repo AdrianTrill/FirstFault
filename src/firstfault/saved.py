@@ -33,13 +33,17 @@ def save(kubectl: Kubectl, scope: Scope, folder: Path) -> None:
 
 
 async def investigate_saved(
-    meter: Meter, results: RunStore, questions: Mapping[str, str], root: Path
+    meter: Meter,
+    results: RunStore,
+    questions: Mapping[str, str],
+    root: Path,
+    parallel: int = PARALLEL,
 ) -> None:
     """Play the missing runs. If the model's server fails, start again: finished runs are kept."""
     saved = [name for name in questions if (root / name / "seconds.txt").exists()]
     for name in saved:
         load_incident(root / name / "incident", root / name / "incident" / "databases")
-    slots = asyncio.Semaphore(PARALLEL)
+    slots = asyncio.Semaphore(parallel)
 
     async def play(name: str, repeat: int) -> None:
         async with slots:

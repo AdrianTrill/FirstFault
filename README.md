@@ -429,8 +429,8 @@ The comparison with HolmesGPT needs `kubectl` and a [kind](https://kind.sigs.k8s
 bash .github/cluster.sh                 # creates one on Linux, by HolmesGPT's recipe
 uv run firstfault holmes download
 uv run firstfault holmes play --trial   # three cases that don't count
-uv run firstfault holmes score --trial
-uv run firstfault holmes report --trial
+uv run firstfault holmes score --results data/holmesgpt/trial
+uv run firstfault holmes report --results data/holmesgpt/trial
 ```
 
 The rematch on SREGym needs a Linux computer with Docker, [kind](https://kind.sigs.k8s.io/), `kubectl`, Helm and `jq`. It was played with 8 cores and 32 GB of memory:
