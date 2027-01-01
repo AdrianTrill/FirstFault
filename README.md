@@ -360,7 +360,7 @@ Letting all runs share a cluster was my idea, not HolmesGPT's. So I played this 
 - It asks whether an overload would go on without the repeated calls, and leaves out faults that have nothing to do with the problem.
 - It hides passwords in more places, and no longer mistakes the work of extensions for edits. Two code reviews during the match found 39 bugs, which are fixed.
 
-On the same 17 faults, saved on GitHub's computers, version 0.3.0 finds the cause in 88.2% of its runs, about as often as HolmesGPT did. **This is no fair comparison,** because it was made after seeing these faults. Three of them still cause trouble: it never explains the cache's password, blames the repeated requests in only one of three runs, and the Kafka message in two of three.
+On the same 17 faults, [saved on GitHub's computers](https://huggingface.co/datasets/AdrianTrill/broken-kubernetes-clusters), version 0.3.0 finds the cause in 88.2% of its runs, about as often as HolmesGPT did. **This is no fair comparison,** because it was made after seeing these faults. Three of them still cause trouble: it never explains the cache's password, blames the repeated requests in only one of three runs, and the Kafka message in two of three.
 
 On HolmesGPT's own 47 cases, it passes [92.9%](#what-version-02-does-better), and in a last round it solved 17 of the 20 practice faults.
 
@@ -457,23 +457,33 @@ All of these only play cases that are meant for trying things out. To repeat a t
 
 ### Measure a new version
 
-A new version can be measured without a cluster on your own computer. GitHub's computers break the clusters and save what FirstFault reads there, which needs no key. Then your model investigates the copies. Raise the version in `pyproject.toml` first, because the results are stored under it.
-
-For the 47 faults of HolmesGPT's cases, start the workflow [Broken clusters](.github/workflows/clusters.yml) in your fork. It takes about 20 minutes.
+A new version can be measured without a cluster. The [84 broken clusters](https://huggingface.co/datasets/AdrianTrill/broken-kubernetes-clusters) that version 0.3.0 was measured on are saved on Hugging Face, and your model investigates the copies:
 
 ```sh
-gh run download RUN_ID --name clusters --dir data/holmesgpt/clusters
+uv run hf download AdrianTrill/broken-kubernetes-clusters recordings.tar.gz --repo-type dataset --local-dir data
+tar -xzf data/recordings.tar.gz -C data
+```
+
+Raise the version in `pyproject.toml` first, because the results are stored under it. For the 47 faults of HolmesGPT's cases:
+
+```sh
 uv run firstfault holmes download --cases-only
 uv run firstfault holmes investigate    # three runs per case; continues where it stopped
 uv run firstfault holmes score
 uv run firstfault holmes report
 ```
 
-For SREGym's faults, start [Practice faults](.github/workflows/practice.yml). It takes about 40 minutes, and plays the 20 practice faults unless you name others. SREGym's judge needs a copy of SREGym with its Python environment, which `integrations/sregym/setup.sh` prepares.
+SREGym's faults work in the same way: the 17 of the rematch, or the 20 in `data/sregym/practice`. SREGym's judge needs a copy of SREGym with its Python environment, which `integrations/sregym/setup.sh` prepares.
 
 ```sh
-gh run download RUN_ID --name faults --dir data/sregym/saved
-uv run firstfault sregym investigate data/sregym/saved --sregym data/sregym/source
+uv run firstfault sregym investigate data/sregym/rematch --sregym data/sregym/source
+```
+
+If the new version reads more from a cluster than the old one, record them again. Start the workflows [Broken clusters](.github/workflows/clusters.yml) and [Practice faults](.github/workflows/practice.yml) in your fork. They take about 20 and 40 minutes and need no key. The second one plays the 20 practice faults unless you name others.
+
+```sh
+gh run download RUN_ID --name clusters --dir data/holmesgpt/clusters
+gh run download RUN_ID --name faults --dir data/sregym/practice
 ```
 
 ## Where to find what
@@ -504,7 +514,9 @@ The cases of the first match, and the prompt of its judge, come from [HolmesGPT]
 
 The faults of the rematch and its judge come from [SREGym](https://github.com/SREGym/SREGym) by [Jackson Clark, Yiming Su and others](https://arxiv.org/abs/2605.07161), licensed under MIT.
 
-Both datasets are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [results](results) and the [website](https://adriantrill.github.io/FirstFault/) quote short excerpts from them.
+The recordings of 84 clusters that were broken with these cases and faults are [on Hugging Face](https://huggingface.co/datasets/AdrianTrill/broken-kubernetes-clusters), for anyone who wants to test an agent on them.
+
+ITBench-AA and RCAEval are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [results](results) and the [website](https://adriantrill.github.io/FirstFault/) quote short excerpts from them.
 
 ## License
 
