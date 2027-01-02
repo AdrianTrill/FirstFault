@@ -126,7 +126,7 @@ In this recording, someone has given the cart service of Google's [demo shop](ht
 - **It looks once.** What happens while it thinks isn't in its answer. If a failure has only just begun, ask again a few minutes later.
 - **It works with limited access.** Whatever you may not read is left out, and it tells you so. If you can only read some namespaces, name them with `--namespace`.
 - **Most answers take one to five minutes.** `--thorough` gives it the benchmark's 100 turns and more thinking.
-- **It was only tried with one model,** DeepSeek V4.1 Flash. If another server refuses a setting, such as the reasoning effort, FirstFault does without it. If your model can't read 262,144 tokens at once, also set `MODEL_CONTEXT_WINDOW`.
+- **It needs a strong model.** It was developed with DeepSeek V4.1 Flash. A small one on a laptop [isn't good enough yet](#a-small-model-on-a-laptop). If another server refuses a setting, such as the reasoning effort, FirstFault does without it. If your model can't read 262,144 tokens at once, also set `MODEL_CONTEXT_WINDOW`.
 - **What the model gets to see.** Objects, events and logs of the last hour. Of secrets, it only takes the public certificates, to see when they expire. Passwords, tokens and keys are hidden wherever a name gives them away: in variables, config files, commands and addresses. Logs are sent as they are, so use a model that you trust with them.
 
 ### How it differs from HolmesGPT and K8sGPT
@@ -318,6 +318,17 @@ Version 0.2.0 has a few more changes:
 - **The computer was overloaded at times, and that left traces.** It made programs of the cluster itself restart. They were replaced between the cases, and FirstFault 0.1.0 took that for the cause in 9 runs. 6 of them failed, but 5 of those lacked the log line that mattered anyway. So this cost it at most one run.
 - **The times are rough,** for the same reason.
 
+### A small model on a laptop
+
+Logs and settings of a cluster are often confidential, so it would be good if they never had to leave your computer. I tried that with Qwen 3.5, a free model with 9 billion parameters, on a MacBook with an M4. It investigated the same saved clusters, with one run per case and an hour for each. I stopped after 23 of the 47 cases, because the result was clear:
+
+| Model | Solved | Wrong | No answer after an hour |
+| --- | --- | --- | --- |
+| Qwen 3.5 9B on the laptop | 7 of 23 | 6 | 10 |
+| DeepSeek V4.1 Flash, three runs each | 65 of 69 | 4 | 0 |
+
+It finds simple causes, such as a missing environment variable, in 5 to 8 minutes. In harder cases, it asks one question after the other and gets nowhere. For much of the time, other programs used the laptop too, so on an idle one, some of the 10 might have got an answer. But it would still be far behind. [Every run](results/local-model/summary.md)
+
 ## The rematch with HolmesGPT
 
 The first match was on HolmesGPT's own test cases, so the rematch is on neutral ground. [SREGym](https://github.com/SREGym/SREGym), a benchmark by university researchers, breaks an application in a running cluster and asks an agent what is wrong. HolmesGPT is one of its official agents.
@@ -472,6 +483,14 @@ uv run firstfault holmes download --cases-only
 uv run firstfault holmes investigate    # three runs per case; continues where it stopped
 uv run firstfault holmes score
 uv run firstfault holmes report
+```
+
+To measure another model, name it in `.env` and keep its runs apart. A model on your own computer can only do one run at a time:
+
+```sh
+uv run firstfault holmes investigate --results results/my-model --repeats 1 --parallel 1
+uv run firstfault holmes score --results results/my-model    # with the judge's model in .env again
+uv run firstfault holmes report --results results/my-model
 ```
 
 SREGym's faults work in the same way: the 17 of the rematch, or the 20 in `data/sregym/practice`. SREGym's judge needs a copy of SREGym with its Python environment, which `integrations/sregym/setup.sh` prepares.
